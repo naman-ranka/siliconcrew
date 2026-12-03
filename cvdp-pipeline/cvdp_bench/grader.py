@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,8 +33,18 @@ NO_HARNESS, NO_RUN, NO_WORKSPACE = "NO_HARNESS", "NO_RUN", "NO_WORKSPACE"
 DEFAULT_COMMAND = "pytest -s --log-cli-level=INFO -o cache_dir=/rundir/harness/.cache /src/test_runner.py -v"
 # Harness env keys forwarded into the container (the official compose uses env_file for all of them;
 # we forward every key in the .env, this list is only the documented minimum).
-LOAD_FAIL_MARKERS = ("No module named 'cocotb.runner'", "ModuleNotFoundError",
-                     "errors during collection", "AttributeError")
+# Signatures of a cocotb-1.x harness failing under cocotb 2.x. Only these trigger the compat-shim retry:
+# a generic AttributeError (e.g. a missing DUT port) is a real failure and must not rewrite the harness.
+COMPAT_RETRY_PATTERNS = (
+    r"No module named 'cocotb\.runner'",
+    r"cannot import name 'get_runner' from 'cocotb'",
+    r"AttributeError: .*'(to_unsigned|to_signed)'",
+    r"Clock.*period.*(even|period_high)",
+)
+
+
+def needs_compat_retry(out: str) -> bool:
+    return any(re.search(p, out) for p in COMPAT_RETRY_PATTERNS)
 
 
 @dataclass
@@ -49,6 +60,7 @@ class GradeResult:
     exit_code: int | None = None
     duration_s: float | None = None
     patched: bool = False                 # cocotb-1.x compat shims applied after a load failure
+    unpatched_verdict: str | None = None  # verdict of the first, unpatched run when a retry happened
     missing_solution_files: list[str] = field(default_factory=list)
     summary: str = ""
     log_dir: str | None = None
@@ -72,31 +84,54 @@ def parse_env(env_text: str) -> dict[str, str]:
     return env
 
 
-def harness_command(row: Mapping) -> tuple[str, str | None]:
-    """Return (command, service_working_dir) from the row's docker-compose.yml, or the default.
+class UnsupportedHarness(Exception):
+    """The row's harness uses a compose layout this grader does not reproduce faithfully."""
 
-    Parsed with a tiny line scanner instead of a YAML load: compose files in the dataset are simple, and
-    this keeps the grader dependency-free. Only the first service's `command:` / `working_dir:` is used,
-    which is what the official runner executes for single-service harnesses.
+
+def harness_command(row: Mapping) -> tuple[str, str | None]:
+    """Return (shell command, working_dir) of the row's single compose service, or the default.
+
+    Multi-service compose files are refused rather than guessed at, so they surface as ERROR (and as
+    GRADER_ERROR in calibration) instead of being graded with the wrong command.
     """
-    compose = (row.get("harness") or {}).get("docker-compose.yml") or ""
-    cmd, wd = None, None
-    for line in compose.splitlines():
-        s = line.strip()
-        if s.startswith("#"):
-            continue
-        m = re.match(r"command\s*:\s*(.+)$", s)
-        if m and cmd is None:
-            cmd = m.group(1).strip().strip('"').strip("'")
-        m = re.match(r"working_dir\s*:\s*(.+)$", s)
-        if m and wd is None:
-            wd = m.group(1).strip().strip('"').strip("'")
-    return (cmd or DEFAULT_COMMAND), wd
+    import shlex
+    import yaml
+    compose = (row.get("harness") or {}).get("docker-compose.yml")
+    if not compose:
+        return DEFAULT_COMMAND, None
+    try:
+        doc = yaml.safe_load(compose) or {}
+    except yaml.YAMLError as e:
+        raise UnsupportedHarness(f"unparseable docker-compose.yml: {e}") from e
+    services = doc.get("services") or {}
+    if len(services) != 1:
+        raise UnsupportedHarness(f"expected exactly one compose service, found {sorted(services)}")
+    svc = next(iter(services.values())) or {}
+    cmd = svc.get("command")
+    if isinstance(cmd, list):
+        cmd = shlex.join(str(c) for c in cmd)
+    cmd = (cmd or "").strip()
+    return (cmd or DEFAULT_COMMAND), svc.get("working_dir")
 
 
 def sha256_text(s: str | bytes) -> str:
     b = s.encode("utf-8") if isinstance(s, str) else s
     return hashlib.sha256(b).hexdigest()
+
+
+def _inside(p: Path, root: Path) -> bool:
+    """True if `p` is not a symlink and resolves under `root` (agent workspaces are untrusted)."""
+    try:
+        return not p.is_symlink() and p.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
+
+
+def _safe_rel(rel: str) -> str:
+    parts = Path(rel).parts
+    if Path(rel).is_absolute() or ".." in parts:
+        raise ValueError(f"refusing to stage path outside the tree: {rel!r}")
+    return rel
 
 
 def solution_from_workspace(ws: Path, patch_targets: list[str]) -> tuple[dict[str, bytes], list[str]]:
@@ -105,7 +140,7 @@ def solution_from_workspace(ws: Path, patch_targets: list[str]) -> tuple[dict[st
     missing: list[str] = []
     for rel in patch_targets:
         cands = [ws / rel, ws / Path(rel).name, ws / "rtl" / Path(rel).name]
-        src = next((c for c in cands if c.is_file()), None)
+        src = next((c for c in cands if _inside(c, ws) and c.is_file()), None)
         if src is None:
             missing.append(rel)
         else:
@@ -117,7 +152,7 @@ def solution_from_workspace(ws: Path, patch_targets: list[str]) -> tuple[dict[st
         d = ws / sub
         if d.is_dir():
             for f in d.rglob("*"):
-                if f.is_file():
+                if _inside(f, ws) and f.is_file():
                     extras[f"{sub}/{f.relative_to(d).as_posix()}"] = f.read_bytes()
     return files | {f"__extra__/{k}": v for k, v in extras.items() if k not in files}, missing
 
@@ -125,20 +160,20 @@ def solution_from_workspace(ws: Path, patch_targets: list[str]) -> tuple[dict[st
 def stage(row: Mapping, solution: Mapping[str, bytes | str] | None, dest: Path) -> dict:
     """Write /src and /code trees for one problem under `dest`. Returns a manifest of staged files."""
     if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
+        shutil.rmtree(dest)                          # fail loudly rather than grade on leftovers
     (dest / "code" / "rundir").mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict] = {"src": {}, "code": {}}
 
     for rel, content in (row.get("harness") or {}).items():
         if not rel.startswith("src/"):
             continue                                 # docker-compose.yml etc. are runner config, not mounts
-        p = dest / rel
+        p = dest / _safe_rel(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(str(content), encoding="utf-8", newline="\n")
         manifest["src"][rel] = {"sha256": sha256_text(str(content)), "origin": "harness"}
 
     def _put(rel: str, data: bytes | str, origin: str, overwrite: bool = True) -> None:
-        p = dest / "code" / rel
+        p = dest / "code" / _safe_rel(rel)
         if p.exists() and not overwrite:
             return
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -191,6 +226,28 @@ def _counts_from_text(out: str) -> tuple[int, int, int]:
     return g(r"(\d+) passed"), g(r"(\d+) failed"), g(r"(\d+) errors?")
 
 
+def _counts(tests: list[dict], out: str) -> tuple[int, int, int, int]:
+    if tests:
+        return (sum(t["outcome"] == "passed" for t in tests), sum(t["outcome"] == "failed" for t in tests),
+                sum(t["outcome"] == "error" for t in tests), sum(t["outcome"] == "skipped" for t in tests))
+    p, f, e = _counts_from_text(out)
+    return p, f, e, 0
+
+
+def _verdict(proc, out: str, tests: list[dict]) -> str:
+    if proc is None:
+        return TIMEOUT
+    passed, failed, errors, _ = _counts(tests, out)
+    collection_error = re.search(r"errors? during collection|ERROR collecting", out) is not None
+    if passed > 0 and failed == 0 and errors == 0 and proc.returncode == 0:
+        return PASS
+    if collection_error and passed + failed == 0:
+        return ERROR                                 # harness never ran: environment / import problem
+    if passed + failed + errors > 0:
+        return FAIL
+    return ERROR if proc.returncode not in (0, None) else NO_RESULT
+
+
 def build_docker_cmd(dest: Path, row: Mapping, image: str, docker: str = "docker", network: str = "none",
                      extra_pytest: tuple[str, ...] = ("--junitxml=/code/rundir/junit.xml",)) -> list[str]:
     src_root = dest / "src"
@@ -205,6 +262,8 @@ def build_docker_cmd(dest: Path, row: Mapping, image: str, docker: str = "docker
            "-v", f"{(dest / 'code').resolve()}:/code",
            "-w", wd or "/code/rundir",
            "-e", "HOME=/code/rundir", "-e", "XDG_CACHE_HOME=/code/rundir/.cache"]
+    if hasattr(os, "getuid"):                        # like the official runner: files stay owned by the caller
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
     cmd += [image, "sh", "-c", command + (" " + " ".join(extra_pytest) if command.lstrip().startswith("pytest") else "")]
@@ -213,7 +272,7 @@ def build_docker_cmd(dest: Path, row: Mapping, image: str, docker: str = "docker
 
 def grade(row: Mapping, solution: Mapping[str, bytes | str] | None, image: str, work_dir: Path,
           log_dir: Path | None = None, timeout_s: int = 600, docker: str = "docker",
-          compat_patcher: Callable[[Path], None] | None = None,
+          compat_patcher: Callable[[Path], int] | None = None,
           runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
           missing: list[str] | None = None, network: str = "none") -> GradeResult:
     """Stage + run the harness for one row. Writes logs into `log_dir` when given."""
@@ -225,7 +284,11 @@ def grade(row: Mapping, solution: Mapping[str, bytes | str] | None, image: str, 
         return res
     dest = work_dir / res.problem
     manifest = stage(row, solution, dest)
-    cmd = build_docker_cmd(dest, row, image, docker, network)
+    try:
+        cmd = build_docker_cmd(dest, row, image, docker, network)
+    except UnsupportedHarness as e:
+        res.verdict, res.summary = ERROR, f"unsupported harness: {e}"
+        return res
 
     def _run() -> tuple[subprocess.CompletedProcess | None, str, float]:
         t0 = time.monotonic()
@@ -236,39 +299,25 @@ def grade(row: Mapping, solution: Mapping[str, bytes | str] | None, image: str, 
             out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
             return None, out + f"\n[grader] TIMEOUT after {timeout_s}s\n", time.monotonic() - t0
 
+    junit = dest / "code" / "rundir" / "junit.xml"
     proc, out, dur = _run()
-    if proc is not None and compat_patcher and any(m in out for m in LOAD_FAIL_MARKERS):
-        # Legacy cocotb-1.x harness under cocotb 2.x: apply compat shims and retry (unpatched first).
-        compat_patcher(dest / "src")
-        res.patched = True
-        first_out = out
-        proc, out, dur2 = _run()
-        out = first_out + "\n\n===== [grader] retry with cocotb compat shims =====\n\n" + out
-        dur += dur2
+    if proc is not None and compat_patcher and needs_compat_retry(out):
+        # Legacy cocotb-1.x harness under cocotb 2.x: rewrite the staged copy and retry, but only if the
+        # rewrite changed something. The unpatched verdict is kept in the result for audit.
+        if compat_patcher(dest / "src"):
+            res.patched = True
+            res.unpatched_verdict = _verdict(proc, out, _parse_junit(junit))
+            junit.unlink(missing_ok=True)            # never let the first run's junit feed the retry
+            first_out = out
+            proc, out, dur2 = _run()
+            out = first_out + "\n\n===== [grader] retry with cocotb compat shims =====\n\n" + out
+            dur += dur2
 
     res.duration_s = round(dur, 2)
-    junit = dest / "code" / "rundir" / "junit.xml"
     res.tests = _parse_junit(junit)
-    if res.tests:
-        res.passed = sum(t["outcome"] == "passed" for t in res.tests)
-        res.failed = sum(t["outcome"] == "failed" for t in res.tests)
-        res.errors = sum(t["outcome"] == "error" for t in res.tests)
-        res.skipped = sum(t["outcome"] == "skipped" for t in res.tests)
-    else:
-        res.passed, res.failed, res.errors = _counts_from_text(out)
-    if proc is None:
-        res.verdict = TIMEOUT
-    else:
-        res.exit_code = proc.returncode
-        collection_error = re.search(r"errors? during collection|ERROR collecting", out) is not None
-        if res.passed > 0 and res.failed == 0 and res.errors == 0 and proc.returncode == 0:
-            res.verdict = PASS
-        elif collection_error and res.passed + res.failed == 0:
-            res.verdict = ERROR                     # harness never ran: environment / import problem
-        elif res.passed + res.failed + res.errors > 0 or proc.returncode not in (0, None):
-            res.verdict = FAIL if (res.passed + res.failed + res.errors) > 0 else ERROR
-        else:
-            res.verdict = NO_RESULT
+    res.passed, res.failed, res.errors, res.skipped = _counts(res.tests, out)
+    res.exit_code = proc.returncode if proc is not None else None
+    res.verdict = _verdict(proc, out, res.tests)
     for line in reversed(out.splitlines()):
         if re.search(r"\b(passed|failed|error)\b", line):
             res.summary = line.strip().strip("= ").strip()[:160]

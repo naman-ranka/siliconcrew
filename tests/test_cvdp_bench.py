@@ -62,6 +62,38 @@ def test_harness_command_comes_from_dataset_compose():
     assert wd is None
 
 
+def test_harness_command_list_form_and_multi_service():
+    row = agentic_row()
+    row["harness"]["docker-compose.yml"] = "services:\n  d:\n    command: [pytest, /src/test_runner.py, -v]\n    working_dir: /code/rundir\n"
+    assert grader.harness_command(row) == ("pytest /src/test_runner.py -v", "/code/rundir")
+    row["harness"]["docker-compose.yml"] = "services:\n  a:\n    command: x\n  b:\n    command: y\n"
+    with pytest.raises(grader.UnsupportedHarness):
+        grader.harness_command(row)
+
+
+def test_multi_service_harness_grades_as_error_not_guess(tmp_path):
+    row = agentic_row()
+    row["harness"]["docker-compose.yml"] = "services:\n  a:\n    command: x\n  b:\n    command: y\n"
+    r = grader.grade(row, {}, "img", tmp_path, runner=lambda *a, **k: pytest.fail("must not run"))
+    assert r.verdict == "ERROR" and "unsupported harness" in r.summary
+
+
+def test_stage_refuses_paths_outside_tree(tmp_path):
+    with pytest.raises(ValueError):
+        grader.stage(agentic_row(), {"../escape.sv": "x"}, tmp_path / "p")
+
+
+def test_solution_from_workspace_skips_symlinks(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("host secret")
+    ws = tmp_path / "ws"
+    (ws / "rtl").mkdir(parents=True)
+    (ws / "rtl" / "dut.sv").symlink_to(secret)
+    (ws / "rtl" / "leak.sv").symlink_to(secret)
+    files, missing = grader.solution_from_workspace(ws, ["rtl/dut.sv"])
+    assert missing == ["rtl/dut.sv"] and not any(v == b"host secret" for v in files.values())
+
+
 def test_stage_overlays_solution_on_context_and_records_manifest(tmp_path):
     row = agentic_row()
     m = grader.stage(row, {"rtl/dut.sv": "SOLUTION", "__extra__/rtl/helper.sv": "H", "__extra__/rtl/dut.sv": "X"},
@@ -116,8 +148,45 @@ def test_compat_patcher_retry_only_on_load_failure(tmp_path):
             return subprocess.CompletedProcess(cmd, 2, stdout="No module named 'cocotb.runner'\n", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="===== 2 passed in 1s =====\n", stderr="")
     patched = []
-    r = grader.grade(agentic_row(), {}, "img", tmp_path, runner=run, compat_patcher=patched.append)
+    r = grader.grade(agentic_row(), {}, "img", tmp_path, runner=run,
+                     compat_patcher=lambda d: patched.append(d) or 1)
     assert r.patched and patched and r.verdict == "PASS" and r.passed == 2
+    assert r.unpatched_verdict == "ERROR"
+
+
+def test_compat_retry_not_triggered_by_real_failures(tmp_path):
+    """A missing DUT port raises AttributeError in cocotb: that is a FAIL, not a reason to rewrite the harness."""
+    def run(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, stdout="AttributeError: 'HierarchyObject' has no attribute 'grant_o'\n"
+                                           "===== 1 failed in 0.3s =====\n", stderr="")
+    called = []
+    r = grader.grade(agentic_row(), {}, "img", tmp_path, runner=run, compat_patcher=lambda d: called.append(d) or 1)
+    assert not called and not r.patched and r.verdict == "FAIL"
+
+
+def test_compat_retry_skipped_when_shims_change_nothing(tmp_path):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(1)
+        return subprocess.CompletedProcess(cmd, 2, stdout="No module named 'cocotb.runner'\nERROR collecting x\n", stderr="")
+    r = grader.grade(agentic_row(), {}, "img", tmp_path, runner=run, compat_patcher=lambda d: 0)
+    assert len(calls) == 1 and not r.patched and r.verdict == "ERROR"
+
+
+def test_retry_never_reads_first_runs_junit(tmp_path):
+    state = {"n": 0}
+
+    def run(cmd, **kw):
+        code = Path(next(a for a in cmd if a.endswith(":/code")).rsplit(":/code", 1)[0])
+        state["n"] += 1
+        if state["n"] == 1:
+            (code / "rundir" / "junit.xml").write_text(
+                '<testsuite><testcase classname="t" name="a"/></testsuite>')   # a stale "pass"
+            return subprocess.CompletedProcess(cmd, 2, stdout="No module named 'cocotb.runner'\n", stderr="")
+        raise subprocess.TimeoutExpired(cmd, 1)
+    r = grader.grade(agentic_row(), {}, "img", tmp_path, runner=run, compat_patcher=lambda d: 1)
+    assert r.verdict == "TIMEOUT" and r.passed == 0
 
 
 def test_text_counts_ignore_cocotb_banners():
@@ -283,3 +352,47 @@ def test_calibration_on_real_cvdp_examples(fixture, tmp_path):
     rc = cli.main(["calibrate", "--dataset", str(FIXTURES / fixture), "--out", str(tmp_path), "--jobs", "1"])
     doc = json.loads((tmp_path / "results.json").read_text())
     assert rc == 0, [(p["problem"], p["calibration"], p["detail"]) for p in doc["problems"]]
+
+
+def _fake_env(monkeypatch):
+    monkeypatch.setattr(cli.envmod, "environment", lambda image, docker="docker", probe=True: {
+        "git": {"commit": "c", "dirty": False}, "host": {}, "image_id": "sha256:i", "toolchain": {}})
+
+
+def test_run_accepts_short_ids_and_doctor_checks_the_override_image(tmp_path, monkeypatch):
+    ds_path = tmp_path / "d.jsonl"
+    ds_path.write_text(json.dumps(agentic_row(pid="cvdp_agentic_a_0001")) + "\n")
+    seen = {}
+
+    def fake_doctor(lock, profile_name, dataset, docker="docker", prof=None):
+        seen["image"] = prof["image"]
+        return {}, []
+    monkeypatch.setattr(cli.envmod, "doctor", fake_doctor)
+    _fake_env(monkeypatch)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+
+    def fake_orchestrator(cmd, cwd=None):
+        cfg = Path(cmd[cmd.index("--config") + 1]).read_text()
+        seen["config"] = cfg
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(cli.subprocess, "run", fake_orchestrator)
+    rc = cli.main(["run", "--dataset", str(ds_path), "--ids", "a_0001", "--image", "custom:tag",
+                   "--runs-root", str(runs), "--out", str(tmp_path / "out"), "--jobs", "1"])
+    assert rc == 0 and seen["image"] == "custom:tag"
+    assert "datapoint_id: cvdp_agentic_a_0001" in seen["config"]
+    doc = json.loads((tmp_path / "out" / "results.json").read_text())
+    assert doc["problems"][0]["verdict"] == "NO_RUN" and doc["provenance"]["profile"].endswith("+image-override")
+
+
+def test_grade_rejects_two_run_dirs_for_one_problem(tmp_path, monkeypatch):
+    ds_path = tmp_path / "d.jsonl"
+    ds_path.write_text(json.dumps(agentic_row(pid="cvdp_agentic_a_0001")) + "\n")
+    dirs = []
+    for i in range(2):
+        d = tmp_path / f"r{i}"
+        d.mkdir()
+        (d / "run_config.json").write_text(json.dumps({"problem": {"datapoint_id": "cvdp_agentic_a_0001"}}))
+        dirs += ["--run-dir", str(d)]
+    with pytest.raises(SystemExit):
+        cli.main(["grade", "--dataset", str(ds_path), "--out", str(tmp_path / "o"), *dirs])

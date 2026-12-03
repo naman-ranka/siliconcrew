@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ sys.path.insert(0, str(REPO / "bench-orchestrator" / "src"))
 sys.path.insert(0, str(PIPELINE))
 
 
-def _compat_patcher():
+def _compat_patcher():  # returns the number of harness files it rewrote
     from _cocotb_compat import apply_cocotb_compat_patches
     return apply_cocotb_compat_patches
 
@@ -143,8 +144,11 @@ def cmd_calibrate(args) -> int:
                 "difficulty": ds.difficulty(row), "cid": ds.cid(row),
                 "golden": res["golden"], "empty": res["empty"], "calibration": cal, "detail": detail}
 
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        problems = list(ex.map(one, rows))
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+            problems = list(ex.map(one, rows))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     defects = [p for p in problems if p["calibration"] not in ("OK", "GRADER_ERROR")]
     env_errors = [p for p in problems if p["calibration"] == "GRADER_ERROR"]
     doc = {
@@ -223,8 +227,11 @@ def grade_runs(args, lock, pname, prof, rows: list[dict], run_for: dict[str, Pat
         print(f"  {sid:<40} {entry['verdict']:<12} leak={entry['leak_status']:<8} {'COUNTED' if entry['counted'] else ''}", flush=True)
         return entry
 
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        problems = list(ex.map(one, rows))
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+            problems = list(ex.map(one, rows))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     dpath = Path(args.dataset)
     doc = {
         "schema": report.RESULTS_SCHEMA, "kind": "agent", "name": args.name, "created_at": report.now_iso(),
@@ -261,8 +268,19 @@ def cmd_grade(args) -> int:
         raise SystemExit("no problems selected")
     if args.run_dir:
         runs = [Path(r) for r in args.run_dir]
-        by_id = {((_run_config(r).get("problem") or {}).get("datapoint_id")): r for r in runs}
-        rows = [r for r in rows if r["id"] in by_id] if not args.denominator_all else rows
+        by_id: dict[str, Path] = {}
+        for r in runs:
+            did = (_run_config(r).get("problem") or {}).get("datapoint_id")
+            if did in by_id:
+                raise SystemExit(f"two --run-dir values for {did}: {by_id[did]} and {r}")
+            by_id[did] = r
+        if not args.denominator_all:
+            kept = [r for r in rows if r["id"] in by_id]
+            if len(kept) < len(rows):
+                print(f"[bench] WARNING: scoring {len(kept)} of {len(rows)} selected problems (only those with a "
+                      "--run-dir); the pass rate is over that subset. Use --denominator-all to count the rest "
+                      "as NO_RUN.", file=sys.stderr)
+            rows = kept
         run_for = {r["id"]: by_id.get(r["id"]) for r in rows}
     else:
         idx = index_runs(Path(args.runs_root))
@@ -290,13 +308,15 @@ def cmd_run(args) -> int:
     import generate_cvdp_config as gen
     lock, pname, prof = _resolve(args)
     dpath = Path(args.dataset)
-    report_, problems = envmod.doctor(lock, args.profile, dpath, _docker())
+    report_, problems = envmod.doctor(lock, args.profile, dpath, _docker(), prof=prof)
     hard = [p for p in problems if not p.startswith("WARN")]
     if hard and not args.force:
         print("\n".join("  ! " + p for p in hard))
         raise SystemExit("doctor failed; fix the environment or pass --force (results will record the drift)")
-    raw = gen.load_rows(dpath)
-    sel = gen.select_rows(raw, _ids(args.ids), args.category or None, args.max_problems)
+    rows = ds.select(ds.load(dpath), _ids(args.ids), args.category or None, args.max_problems)
+    if not rows:
+        raise SystemExit("no problems selected")
+    sel = gen.select_rows(gen.load_rows(dpath), [r["id"] for r in rows], None, 0)   # full ids, same order
     cfg = gen.build_config(rows=sel, name=args.name, dataset_yaml=gen.dataset_path_for_yaml(dpath), agent=args.agent,
                            model=args.model, flow=args.flow, mcp_server="rtl-codex", timeout=args.agent_timeout,
                            project_name=f"bench_{args.name}", project_enabled=False)
@@ -314,7 +334,6 @@ def cmd_run(args) -> int:
         print(f"[bench] orchestrator exited {rc}; grading whatever runs were produced", flush=True)
     new_runs = [runs_root / n for n in {p.name for p in runs_root.glob("cvdp-*")} - before]
     by_id = {((_run_config(r).get("problem") or {}).get("datapoint_id")): r for r in new_runs}
-    rows = ds.select(ds.load(dpath), [r["id"] for r in sel])
     run_for = {r["id"]: by_id.get(r["id"]) for r in rows}
     doc = grade_runs(args, lock, pname, prof, rows, run_for, out,
                      {"agent": args.agent, "model": args.model, "flow": args.flow, "orchestrator_exit": rc})

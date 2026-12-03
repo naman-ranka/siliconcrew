@@ -111,10 +111,15 @@ def environment(image: str, docker: str = "docker", probe: bool = True) -> dict:
     return env
 
 
-def doctor(lock: dict, profile_name: str | None, dataset: Path | None, docker: str = "docker") -> tuple[dict, list[str]]:
-    """Return (environment report, list of problems). Empty list = reproducible setup."""
+def doctor(lock: dict, profile_name: str | None, dataset: Path | None, docker: str = "docker",
+           prof: dict | None = None) -> tuple[dict, list[str]]:
+    """Return (environment report, list of problems). Empty list = reproducible setup.
+
+    `prof` overrides the lock's profile (e.g. after --image), so doctor checks the image that will grade.
+    """
     problems: list[str] = []
-    pname, prof = profile(lock, profile_name)
+    pname, locked = profile(lock, profile_name)
+    prof = prof or locked
     try:
         dv = subprocess.run([docker, "version", "--format", "{{.Server.Version}}"],
                             capture_output=True, text=True, timeout=30)
