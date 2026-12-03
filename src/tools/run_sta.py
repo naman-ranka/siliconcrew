@@ -107,15 +107,29 @@ if {$sc_new_period ne ""} {
   foreach clk $sc_clocks {
     set name [get_name $clk]
     set srcs [get_property $clk sources]
+    # Post-CTS the SDC/flow marks clocks propagated; a redefinition must not
+    # quietly fall back to ideal clocks (some OpenSTA versions reset it).
+    set was_prop 0
+    catch {set was_prop [get_property $clk is_propagated]}
     if {[llength $srcs] == 0} {
       create_clock -name $name -period $sc_new_period
     } else {
       create_clock -name $name -period $sc_new_period $srcs
     }
+    set now_prop 0
+    catch {set now_prop [get_property [get_clocks $name] is_propagated]}
+    if {$was_prop && !$now_prop} {
+      set_propagated_clock [get_clocks $name]
+    }
   }
   foreach clk [all_clocks] {
     sc_mark clock_after "[get_name $clk] [get_property $clk period]"
   }
+}
+foreach clk [all_clocks] {
+  set p 0
+  catch {set p [get_property $clk is_propagated]}
+  sc_mark clock_propagated "[get_name $clk] $p"
 }
 
 # --- parasitics --------------------------------------------------------------
@@ -129,10 +143,18 @@ if {[info procs orfs_load_parasitics] ne ""} {
   read_spef $sc_spef
   set sc_par spef
 } elseif {[info commands estimate_parasitics] ne "" && $sc_placed} {
-  if {[catch {estimate_parasitics -placement}]} {
-    if {![catch {estimate_parasitics}]} { set sc_par estimated }
-  } else {
+  # Routed stages are timed from global routing, as ORFS times them; a
+  # placement estimate there would understate wire load. Fall back (and say
+  # so) only when the result carries no global route.
+  if {$sc_routed && ![catch {estimate_parasitics -global_routing}]} {
+    set sc_par global_routing
+  } elseif {![catch {estimate_parasitics -placement}]} {
     set sc_par placement
+    if {$sc_routed} {
+      sc_mark warning "no global route in this result: parasitics estimated from placement"
+    }
+  } elseif {![catch {estimate_parasitics}]} {
+    set sc_par estimated
   }
 }
 sc_mark parasitics $sc_par
@@ -169,11 +191,16 @@ def build_tcl(
     paths: int,
     spef: str = "",
     placed: bool = False,
+    routed: bool = False,
     prelude: str = _ORFS_PRELUDE,
 ) -> str:
     """The full STA script. ``prelude`` loads the design (ORFS's by default)."""
     def q(s: str) -> str:
-        return "{" + s.replace("}", "") + "}"
+        # A braced Tcl word cannot carry an unbalanced brace or a trailing
+        # backslash safely; run paths never need either, so refuse them.
+        if any(ch in s for ch in "{}\\"):
+            raise ValueError(f"Unsupported character in path for STA: {s!r}")
+        return "{" + s + "}"
 
     head = (
         f"set sc_design_file {q(design_file)}\n"
@@ -183,6 +210,7 @@ def build_tcl(
         f"set sc_paths {int(paths)}\n"
         f"set sc_spef {q(spef)}\n"
         f"set sc_placed {1 if placed else 0}\n"
+        f"set sc_routed {1 if routed else 0}\n"
     )
     return head + prelude + _BODY
 
@@ -215,6 +243,7 @@ def parse_output(text: str, time_unit: str) -> Dict[str, Any]:
     }
     before: Dict[str, Optional[float]] = {}
     after: Dict[str, Optional[float]] = {}
+    propagated: Dict[str, bool] = {}
     for line in (text or "").splitlines():
         if not line.startswith(_MARK + " "):
             continue
@@ -227,6 +256,9 @@ def parse_output(text: str, time_unit: str) -> Dict[str, Any]:
         elif key in ("clock_before", "clock_after"):
             name, _, per = value.rpartition(" ")
             (before if key == "clock_before" else after)[name] = time_unit_to_ns(_num(per), time_unit)
+        elif key == "clock_propagated":
+            name, _, flag = value.rpartition(" ")
+            propagated[name] = flag.strip() in ("1", "true")
         elif key == "min_period":
             name, _, per = value.rpartition(" ")
             out["min_period_ns"][name] = time_unit_to_ns(_num(per), time_unit)
@@ -240,6 +272,8 @@ def parse_output(text: str, time_unit: str) -> Dict[str, Any]:
         entry = {"name": name, "period_ns": per}
         if name in after:
             entry["analyzed_period_ns"] = after[name]
+        if name in propagated:
+            entry["propagated"] = propagated[name]
         out["clocks"].append(entry)
     m = re.search(r"SC_STA_BEGIN_PATHS\n(.*?)SC_STA_END_PATHS", text or "", re.S)
     out["paths_report"] = m.group(1).strip() if m else ""
@@ -351,17 +385,22 @@ def run_sta(
 
     unit = platform_time_unit(platform)
     period_unit = None if clock_period_ns is None else ns_to_platform_time(clock_period_ns, platform)
-    sta_dir = _allocate_sta_dir(run_dir)
     placed = picked["stage"] not in ("synth", "floorplan")
-    tcl = build_tcl(
-        design_file=inside(picked["design"]),
-        sdc_file=inside(picked["sdc"]),
-        step=picked["stem"],
-        new_period=period_unit,
-        paths=paths,
-        spef=inside(picked["spef"]) if picked.get("spef") else "",
-        placed=placed,
-    )
+    routed = picked["stage"] in ("grt", "route", "finish")
+    try:
+        tcl = build_tcl(
+            design_file=inside(picked["design"]),
+            sdc_file=inside(picked["sdc"]),
+            step=picked["stem"],
+            new_period=period_unit,
+            paths=paths,
+            spef=inside(picked["spef"]) if picked.get("spef") else "",
+            placed=placed,
+            routed=routed,
+        )
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc)}
+    sta_dir = _allocate_sta_dir(run_dir)
     tcl_path = os.path.join(sta_dir, "sta.tcl")
     with open(tcl_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(tcl)

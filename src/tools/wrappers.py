@@ -1002,7 +1002,7 @@ def compare_pd_runs(child_run_id: str, parent_run_id: str = None) -> str:
     return json.dumps(result, indent=2)
 
 
-_RUN_ID_SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_RUN_ID_SAFE = re.compile(r"^(?!\.+$)[A-Za-z0-9_.-]+$")  # no ".", ".."
 
 
 @tool(parse_docstring=True)
@@ -1020,8 +1020,9 @@ def run_sta(
     a tighter clock?" (clock_period_ns), to see the actual worst paths, or to
     time an earlier stage (e.g. after cts) when the flow stopped there.
     Loads the stage result exactly as ORFS does (its liberty corner, SDC,
-    derates and parasitics: extracted SPEF at finish, estimated after
-    placement, none at synth) and returns JSON: wns_setup_ns / tns_setup_ns
+    derates and parasitics: extracted SPEF at finish, estimated from global
+    routing at grt/route, from placement before that, none at synth) and
+    returns JSON: wns_setup_ns / tns_setup_ns
     (signed, NOT clamped to 0 like report_wns), wns_hold_ns / tns_hold_ns,
     min_period_ns per clock, clocks (with analyzed_period_ns for a what-if),
     parasitics, warnings, and paths_report (the top setup paths plus the
@@ -1040,7 +1041,9 @@ def run_sta(
         max_paths: Number of worst setup paths to report (1-20).
     """
     from src.tools.run_sta import run_sta as _run_sta
-    from src.tools.synthesis_manager import get_run_dir, _read_run_meta
+    from src.tools.synthesis_manager import (
+        _UNVERIFIED_CLOCK_SOURCES, _read_run_meta, get_run_dir,
+    )
 
     workspace = get_workspace_path()
     if run_id and not _RUN_ID_SAFE.match(run_id):
@@ -1064,6 +1067,11 @@ def run_sta(
     )
     result["run_id"] = meta.get("run_id") or os.path.basename(run_dir)
     result["platform"] = platform
+    # A run whose clock port was guessed, not checked, may be timing the
+    # wrong net (or nothing); every reader of its timing must see that, and a
+    # what-if period re-creates the clock on the same guessed source.
+    if meta.get("clock_source") in _UNVERIFIED_CLOCK_SOURCES and meta.get("constraints_note"):
+        result.setdefault("warnings", []).insert(0, str(meta["constraints_note"]))
     return json.dumps(result, indent=2)
 
 

@@ -116,6 +116,26 @@ def test_tcl_carries_the_whatif_period_in_platform_units():
     assert "set sc_paths 3" in tcl
 
 
+def test_routed_stages_ask_for_global_routing_parasitics():
+    routed = rs.build_tcl(design_file="a.odb", sdc_file="a.sdc", step="5_route",
+                          new_period=None, paths=1, placed=True, routed=True)
+    placed = rs.build_tcl(design_file="a.odb", sdc_file="a.sdc", step="3_place",
+                          new_period=None, paths=1, placed=True)
+    assert "set sc_routed 1" in routed and "set sc_routed 0" in placed
+    assert "estimate_parasitics -global_routing" in routed
+
+
+def test_a_path_tcl_cannot_quote_is_refused_not_mangled():
+    with pytest.raises(ValueError):
+        rs.build_tcl(design_file="/w/a}b.odb", sdc_file="/w/a.sdc", step="6_final",
+                     new_period=None, paths=1)
+
+
+def test_parser_reads_clock_propagation():
+    out = rs.parse_output(_CANNED + "SC_STA clock_propagated core_clock 1\n", "ps")
+    assert out["clocks"][0]["propagated"] is True
+
+
 # ---------------------------------------------------------------------------
 # dispatch
 # ---------------------------------------------------------------------------
@@ -148,6 +168,17 @@ def test_docker_dispatch_uses_orfs_run_target_and_keeps_a_record(tmp_path, monke
     # The run's own results are untouched.
     assert sorted(os.listdir(run_dir / "orfs_results" / "asap7" / "chain" / "base")) == [
         "1_synth.sdc", "1_synth.v"]
+
+
+def test_route_stage_dispatch_is_marked_routed(tmp_path, monkeypatch):
+    run_dir = _make_run(tmp_path, stems=("1_synth", "5_route"))
+    eng = _Recorder(stdout=_CANNED)
+    monkeypatch.setattr(rs, "get_tool_engine", lambda: eng)
+    monkeypatch.setattr(rs, "local_image_exists", lambda image: True)
+    res = rs.run_sta(str(run_dir), platform="sky130hd", stage="route")
+    assert res["stage"] == "route"
+    tcl = (run_dir / "sta" / "sta_0001" / "sta.tcl").read_text()
+    assert "set sc_routed 1" in tcl and "set sc_placed 1" in tcl
 
 
 def test_a_second_run_gets_its_own_record(tmp_path, monkeypatch):
@@ -209,12 +240,26 @@ def test_tool_refuses_a_running_run(workspace):
     assert "still running" in res["message"]
 
 
-def test_tool_rejects_a_path_shaped_run_id(workspace):
+@pytest.mark.parametrize("run_id", ["../../etc", ".", "..", "a/b"])
+def test_tool_rejects_a_path_shaped_run_id(workspace, run_id):
     from src.tools import wrappers
 
-    res = json.loads(wrappers.run_sta.invoke({"run_id": "../../etc"}))
+    res = json.loads(wrappers.run_sta.invoke({"run_id": run_id}))
     assert res["status"] == "error"
     assert "Invalid run_id" in res["message"]
+
+
+@pytest.mark.parametrize("source, warned", [("spec_fallback_port", True), ("spec", False)])
+def test_tool_carries_the_unverified_clock_warning(workspace, monkeypatch, source, warned):
+    from src.tools import wrappers
+
+    run_dir = _make_run(workspace)
+    meta = json.loads((run_dir / "run_meta.json").read_text())
+    meta.update(clock_source=source, constraints_note="Clock port 'rst' was guessed.")
+    (run_dir / "run_meta.json").write_text(json.dumps(meta))
+    monkeypatch.setattr(rs, "run_sta", lambda *a, **k: {"status": "ok", "warnings": ["w"]})
+    res = json.loads(wrappers.run_sta.invoke({"run_id": "run_0001"}))
+    assert (res["warnings"][0] == "Clock port 'rst' was guessed.") is warned
 
 
 # ---------------------------------------------------------------------------
@@ -273,3 +318,25 @@ def test_real_opensta_through_a_stand_in_flow(tmp_path, monkeypatch, period, wns
     if period is not None:
         assert clk["analyzed_period_ns"] == pytest.approx(period)
     assert "r1/D" in res["paths_report"]
+
+
+@pytest.mark.requires_eda
+@pytest.mark.skipif(shutil.which("sta") is None or shutil.which("make") is None,
+                    reason="needs the OpenSTA `sta` binary and make")
+def test_real_opensta_keeps_a_propagated_clock_through_the_whatif(tmp_path, monkeypatch):
+    flow = tmp_path / "flow"
+    (flow / "scripts").mkdir(parents=True)
+    (flow / "Makefile").write_text(_FAKE_MAKEFILE)
+    (flow / "scripts" / "load.tcl").write_text(_FAKE_LOAD_TCL)
+    run_dir = _make_run(tmp_path)
+    sdc = run_dir / "orfs_results" / "sky130hd" / "chain" / "base" / "1_synth.sdc"
+    sdc.write_text(sdc.read_text() + "set_propagated_clock [all_clocks]\n")
+    monkeypatch.setenv("ORFS_FLOW_HOME", str(flow))
+    monkeypatch.setenv("SC_TEST_LIB", os.path.join(FIXTURES, "tiny.lib"))
+    monkeypatch.setattr(rs, "get_tool_engine", lambda: NativeToolEngine())
+
+    res = rs.run_sta(str(run_dir), platform="sky130hd", clock_period_ns=4.0)
+
+    assert res["status"] == "ok", res
+    assert res["clocks"][0]["propagated"] is True
+    assert res["wns_setup_ns"] == pytest.approx(-0.5)
