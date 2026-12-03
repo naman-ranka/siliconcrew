@@ -1,0 +1,23 @@
+{
+  "problem": "lfsr_0001",
+  "datapoint_id": "cvdp_copilot_lfsr_0001",
+  "verdict": "FAIL",
+  "passed": 0,
+  "failed": 1,
+  "errors": 0,
+  "skipped": 0,
+  "tests": [
+    {
+      "name": "test_runner::test_runner",
+      "outcome": "failed",
+      "time_s": 0.006,
+      "message": "subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'lfsr_8bit', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/lfsr_8bit.sv']' returned non-zero exit status 1."
+    }
+  ],
+  "exit_code": 1,
+  "duration_s": 0.37,
+  "patched": false,
+  "missing_solution_files": [],
+  "summary": "1 failed in 0.06s",
+  "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_nonagentic/problems/lfsr_0001/empty"
+}

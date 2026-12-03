@@ -1,0 +1,112 @@
+{
+  "schema": "siliconcrew.cvdp-bench.results/v1",
+  "kind": "calibration",
+  "name": "example_nonagentic",
+  "created_at": "2026-12-03T05:14:23+00:00",
+  "provenance": {
+    "git": {
+      "commit": "c8a410e519271b00088a337b89690c8bcf584167",
+      "dirty": false,
+      "branch": "cvdp-bench-harness"
+    },
+    "host": {
+      "platform": "Linux-6.18.44-fc-v1157-x86_64-with-glibc2.39",
+      "python": "3.13.18"
+    },
+    "profile": "cvdp-sim-v1",
+    "image": "cvdp-sim:siliconcrew-v1",
+    "image_id": "sha256:6c80d5623cf962f313d412521f53fb5b9e5dcaba8ba359bef074e2c451ad162a",
+    "image_id_pinned": null,
+    "toolchain": {
+      "iverilog": "13.0",
+      "yosys": "0.40",
+      "verilator": "5.038",
+      "cocotb": "2.0.1",
+      "pytest": "8.3.2"
+    },
+    "grader": "cvdp-pipeline/cvdp_bench/grader.py",
+    "leak_detector": "cvdp-pipeline/leak_detector.py",
+    "timeout_s": 600,
+    "network": "none",
+    "lock_upstream_commit": "a9f7de35e075039507658e890fad7bae98df6c62",
+    "command_line": "cvdp-pipeline/bench.py calibrate --dataset tests/fixtures/cvdp/cvdp_v1.1.0_example_nonagentic_code_generation_no_commercial_with_solutions.jsonl --name example_nonagentic --out cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_nonagentic",
+    "dataset": {
+      "file": "cvdp_v1.1.0_example_nonagentic_code_generation_no_commercial_with_solutions.jsonl",
+      "sha256": "ab4a25cbc7c9827db560e45219058e313081a83f4859b9d8e2c84fd832f258ef",
+      "lock_status": "match"
+    }
+  },
+  "summary": {
+    "total": 1,
+    "counted_pass": 1,
+    "pass_rate": null,
+    "raw_pass": null,
+    "leak_excluded": 0,
+    "verdicts": {},
+    "leak_status": {},
+    "by_difficulty": {},
+    "by_cid": {}
+  },
+  "calibration": {
+    "ok": 1,
+    "total": 1,
+    "grader_errors": [],
+    "defects": []
+  },
+  "problems": [
+    {
+      "problem": "lfsr_0001",
+      "datapoint_id": "cvdp_copilot_lfsr_0001",
+      "difficulty": "easy",
+      "cid": "cid003",
+      "golden": {
+        "problem": "lfsr_0001",
+        "datapoint_id": "cvdp_copilot_lfsr_0001",
+        "verdict": "PASS",
+        "passed": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner::test_runner",
+            "outcome": "passed",
+            "time_s": 0.241,
+            "message": ""
+          }
+        ],
+        "exit_code": 0,
+        "duration_s": 0.59,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 passed in 0.26s",
+        "log_dir": "problems/lfsr_0001/golden"
+      },
+      "empty": {
+        "problem": "lfsr_0001",
+        "datapoint_id": "cvdp_copilot_lfsr_0001",
+        "verdict": "FAIL",
+        "passed": 0,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner::test_runner",
+            "outcome": "failed",
+            "time_s": 0.006,
+            "message": "subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'lfsr_8bit', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/lfsr_8bit.sv']' returned non-zero exit status 1."
+          }
+        ],
+        "exit_code": 1,
+        "duration_s": 0.37,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 failed in 0.06s",
+        "log_dir": "problems/lfsr_0001/empty"
+      },
+      "calibration": "OK",
+      "detail": ""
+    }
+  ]
+}

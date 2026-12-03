@@ -1,0 +1,112 @@
+{
+  "schema": "siliconcrew.cvdp-bench.results/v1",
+  "kind": "calibration",
+  "name": "example_agentic",
+  "created_at": "2026-12-03T05:14:22+00:00",
+  "provenance": {
+    "git": {
+      "commit": "c8a410e519271b00088a337b89690c8bcf584167",
+      "dirty": false,
+      "branch": "cvdp-bench-harness"
+    },
+    "host": {
+      "platform": "Linux-6.18.44-fc-v1157-x86_64-with-glibc2.39",
+      "python": "3.13.18"
+    },
+    "profile": "cvdp-sim-v1",
+    "image": "cvdp-sim:siliconcrew-v1",
+    "image_id": "sha256:6c80d5623cf962f313d412521f53fb5b9e5dcaba8ba359bef074e2c451ad162a",
+    "image_id_pinned": null,
+    "toolchain": {
+      "iverilog": "13.0",
+      "yosys": "0.40",
+      "verilator": "5.038",
+      "cocotb": "2.0.1",
+      "pytest": "8.3.2"
+    },
+    "grader": "cvdp-pipeline/cvdp_bench/grader.py",
+    "leak_detector": "cvdp-pipeline/leak_detector.py",
+    "timeout_s": 600,
+    "network": "none",
+    "lock_upstream_commit": "a9f7de35e075039507658e890fad7bae98df6c62",
+    "command_line": "cvdp-pipeline/bench.py calibrate --dataset tests/fixtures/cvdp/cvdp_v1.1.0_example_agentic_code_generation_no_commercial_with_solutions.jsonl --name example_agentic --out cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_agentic",
+    "dataset": {
+      "file": "cvdp_v1.1.0_example_agentic_code_generation_no_commercial_with_solutions.jsonl",
+      "sha256": "ce6bf1a298e751aaea33e69f0841714d7c5c0c4f8a319ca7c67d15e62794dfb6",
+      "lock_status": "match"
+    }
+  },
+  "summary": {
+    "total": 1,
+    "counted_pass": 1,
+    "pass_rate": null,
+    "raw_pass": null,
+    "leak_excluded": 0,
+    "verdicts": {},
+    "leak_status": {},
+    "by_difficulty": {},
+    "by_cid": {}
+  },
+  "calibration": {
+    "ok": 1,
+    "total": 1,
+    "grader_errors": [],
+    "defects": []
+  },
+  "problems": [
+    {
+      "problem": "fixed_arbiter_0001",
+      "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+      "difficulty": "easy",
+      "cid": "cid003",
+      "golden": {
+        "problem": "fixed_arbiter_0001",
+        "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+        "verdict": "PASS",
+        "passed": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner::test_areg_param[0]",
+            "outcome": "passed",
+            "time_s": 0.219,
+            "message": ""
+          }
+        ],
+        "exit_code": 0,
+        "duration_s": 0.57,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 passed in 0.24s",
+        "log_dir": "problems/fixed_arbiter_0001/golden"
+      },
+      "empty": {
+        "problem": "fixed_arbiter_0001",
+        "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+        "verdict": "FAIL",
+        "passed": 0,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner::test_areg_param[0]",
+            "outcome": "failed",
+            "time_s": 0.006,
+            "message": "subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'fixed_priority_arbiter', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/fixed_priority_arbiter.sv']' returned non-zero exit status 1."
+          }
+        ],
+        "exit_code": 1,
+        "duration_s": 0.4,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 failed in 0.06s",
+        "log_dir": "problems/fixed_arbiter_0001/empty"
+      },
+      "calibration": "OK",
+      "detail": ""
+    }
+  ]
+}
