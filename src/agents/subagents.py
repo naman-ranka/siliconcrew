@@ -1,4 +1,4 @@
-"""Subagents — two built-in roles, one delegating mechanism, no spawner.
+"""Subagents — three built-in roles, one delegating mechanism, no spawner.
 
 What this is
 ------------
@@ -8,10 +8,12 @@ bookkeeping and fills the context with five nearly identical transcripts. Done
 here, each point is a CHILD: its own short conversation, its own tool set, its
 own answer, and only the answer comes back.
 
-What this is NOT: a general agent spawner. There are exactly two roles, they
+What this is NOT: a general agent spawner. There are exactly three roles, they
 are declared in ``config/tool_sets.yaml``, and a child cannot delegate again
 (``DEPTH_LIMIT = 1``). A tree of agents is a debugging surface nobody in this
-repo has asked for; two flat fan-outs are the work that actually exists.
+repo has asked for; flat fan-outs are the work that actually exists — two
+for doing (a sweep point, a testbench) and one for checking (an independent
+oracle that is blindfolded to the design it judges; see ``blindfold.py``).
 
 Roles are SKILLS, not a new file format
 ---------------------------------------
@@ -67,6 +69,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from src.agents.blindfold import Blindfold, BlindfoldMiddleware
 from src.api.tool_catalog import (
     ToolSetError,
     subagent_roles,
@@ -198,7 +201,30 @@ def _format_bodies(bodies: Dict[str, str]) -> str:
     return "\n\n".join(f"## {name}\n\n{body}" for name, body in bodies.items())
 
 
-def child_prompt(role: str, spec: Dict[str, Any], task: str, bodies: Dict[str, str]) -> str:
+def _blind_preamble(blindfold) -> str:
+    """What a blind child is told about its blindfold. The blindfold enforces
+    it either way; this only saves the child from discovering it one refused
+    call at a time."""
+    docs = blindfold.readable_documents()
+    listing = "\n".join(f"- {d}" for d in docs) or "- (none found: ask for the spec in your answer)"
+    return (
+        "# You are blind to the design\n\n"
+        "You are an INDEPENDENT ORACLE. The design session already wrote RTL and "
+        "its own checks from its reading of the spec; you exist to give a second "
+        "reading that cannot share its mistakes. So you cannot read the design's "
+        f"source files, its testbenches, its logs or its run records "
+        f"({blindfold.hidden_count()} files are hidden from you), and you cannot "
+        "change the spec or the manifest. You CAN run the design: simulate it, "
+        "lint it and formally check it as a black box, with a reference and a "
+        "testbench you write yourself under new file names.\n\n"
+        f"Spec documents you may read:\n{listing}\n\n"
+        "The workspace manifest (get_manifest) names the design's files and top "
+        "modules, which is all you need to compile them.\n\n"
+    )
+
+
+def child_prompt(role: str, spec: Dict[str, Any], task: str, bodies: Dict[str, str],
+                 blindfold=None) -> str:
     """The child's whole system prompt: who it is, the procedure, the contract.
 
     A child has no chat history, so there is nothing for progressive disclosure
@@ -216,6 +242,7 @@ def child_prompt(role: str, spec: Dict[str, Any], task: str, bodies: Dict[str, s
         "below with the tools you have, then answer once.\n\n"
         "You cannot delegate, and you cannot ask a question — there is nobody "
         "to answer it. If the task cannot be done, say so and say why.\n\n"
+        f"{_blind_preamble(blindfold) if blindfold is not None else ''}"
         f"# Procedure\n\n{_format_bodies(bodies)}\n\n"
         f"# Your answer\n\n{(spec.get('output') or '').strip()}\n\n"
         f"# Your task\n\n{task}"
@@ -387,6 +414,27 @@ def _charge(ctx: SessionContext, model_name: str, tokens_in: int, tokens_out: in
         print(f"[WARN] subagent token bookkeeping failed: {exc}")
 
 
+def _recursion_limit(spec: Dict[str, Any]) -> int:
+    """A role's own step ceiling, or the deployment's default.
+
+    Most roles do one bounded thing (dispatch a run, poll it, read three
+    reports) and the shared default fits. An oracle writes a reference, writes a
+    testbench, runs it and reads the result before it can answer, and at the
+    default it would spend its whole budget getting to its first verdict. The
+    role declares what its job costs; ``subagent_recursion_ceiling`` still caps
+    it, so the data file can never buy a child more steps than the operator
+    allows.
+    """
+    from src.platform_engines.settings import get_settings
+
+    default = get_settings().subagent_recursion_limit
+    declared = spec.get("recursion_limit")
+    if not declared:
+        return default
+    ceiling = get_settings().subagent_recursion_ceiling
+    return max(1, min(int(declared), ceiling))
+
+
 def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Dict[str, Any]:
     """One child, start to finish, inside the parent's session scope.
 
@@ -410,7 +458,20 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
             # into the prompt and the set the stamp describes are the same read.
             resolved = resolve_skills()
             bodies = _role_skill_bodies(list(spec.get("skills") or []), resolved)
-            prompt = child_prompt(role, spec, task, bodies)
+            # A blind role gets its blindfold snapshot BEFORE the model sees
+            # anything: "what existed before this child" is the whole rule, so
+            # it must be taken before the child can write a file.
+            blindfold = Blindfold(ctx.workspace) if spec.get("blind") else None
+            prompt = child_prompt(role, spec, task, bodies, blindfold=blindfold)
+            middleware = [
+                ReasoningStripMiddleware(),
+                meter,
+                SubagentActivityMiddleware(role, index, ctx),
+            ]
+            if blindfold is not None:
+                # INSIDE the activity hook: a refused call still lands in the
+                # event log, as an error, with the reason the child was given.
+                middleware.append(BlindfoldMiddleware(blindfold))
             # Bound around the invocation, released in the contextmanager's
             # finally: this runs on a POOLED thread, and a stamp left behind is
             # read by whatever job that worker is handed next.
@@ -421,15 +482,11 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
                     model=create_llm(model_name=model_name, temperature=0.0, api_key=api_key),
                     tools=tools_in_set(spec["tool_set"], read_only=read_only),
                     system_prompt=prompt,
-                    middleware=[
-                        ReasoningStripMiddleware(),
-                        meter,
-                        SubagentActivityMiddleware(role, index, ctx),
-                    ],
+                    middleware=middleware,
                 )
                 state = graph.invoke(
                     {"messages": [("user", task)]},
-                    {"recursion_limit": get_settings().subagent_recursion_limit},
+                    {"recursion_limit": _recursion_limit(spec)},
                 )
         except Exception as exc:  # one child failing is data, not a turn failure
             return {"task": task, "result": None, "error": str(exc)[:500],
