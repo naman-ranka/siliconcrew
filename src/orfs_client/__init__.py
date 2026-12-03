@@ -106,13 +106,12 @@ def untar_b64_into(data_b64: str, local_dir: str) -> None:
     """Extract a base64 gzip tar into ``local_dir``, refusing path traversal."""
     os.makedirs(local_dir, exist_ok=True)
     raw = base64.b64decode(data_b64)
+    from src.utils.safe_tar import safe_extractall
+
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-        dest_real = os.path.realpath(local_dir)
-        for m in tar.getmembers():
-            target = os.path.realpath(os.path.join(local_dir, m.name))
-            if not (target == dest_real or target.startswith(dest_real + os.sep)):
-                raise ValueError(f"Refusing path-traversal tar member: {m.name}")
-        tar.extractall(local_dir)
+        # The results tar is built by a job that ran the user's design (its SDC
+        # is Tcl): never trust its links. See src/utils/safe_tar.py.
+        safe_extractall(tar, local_dir)
 
 
 # ---------------------------------------------------------------------------

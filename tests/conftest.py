@@ -1,5 +1,8 @@
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -12,6 +15,15 @@ if ROOT not in sys.path:
 # collection, before any fixture — so isolation has to happen here, at import.
 # Tests about user plugins pass their own roots to load_registry().
 os.environ["SILICONCREW_PLUGINS_DIR"] = os.path.join(ROOT, "tests", "fixtures", "no_user_plugins")
+
+# No test may touch the developer's real app state. api.py binds DB_PATH and the
+# workspace dir at import time from these two variables, falling back to
+# ~/.siliconcrew/state.db and <checkout>/workspace, so set them before any test
+# module imports it. Unconditional: a developer's shell may point them at real data.
+_TEST_STATE = tempfile.mkdtemp(prefix="siliconcrew-tests-")
+atexit.register(shutil.rmtree, _TEST_STATE, ignore_errors=True)
+os.environ["RTL_DATA_DIR"] = os.path.join(_TEST_STATE, "data")
+os.environ["RTL_WORKSPACE"] = os.path.join(_TEST_STATE, "workspace")
 
 
 @pytest.fixture(autouse=True)

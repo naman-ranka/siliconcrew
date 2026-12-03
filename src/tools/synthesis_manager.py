@@ -170,8 +170,9 @@ PD_PREREQ_FILES = {
 # Per-stage completion markers for runs bounded by max_stage. Each entry lists
 # (scope, filename) candidates; ANY present artifact proves the stage actually
 # completed. Chosen per stage:
-#   synth     -> orfs_reports/synth_stat.txt (yosys writes it right after logic
-#                synthesis) or the 1_synth.odb checkpoint in orfs_results.
+#   synth     -> the 1_synth.odb checkpoint in orfs_results. Not synth_stat.txt:
+#                yosys writes it before synth_odb.tcl reads the netlist back, so
+#                a synth stage that fails at that read still has one.
 #   floorplan -> orfs_results/2_floorplan.odb checkpoint, else the
 #                2_floorplan_final.rpt report.
 #   place     -> orfs_results/3_place.odb checkpoint.
@@ -182,7 +183,7 @@ PD_PREREQ_FILES = {
 #                exist for an incomplete route).
 #   finish    -> orfs_reports/6_finish.rpt (the historical full-flow proof).
 _STAGE_COMPLETION_MARKERS: Dict[str, List[tuple]] = {
-    "synth": [("orfs_reports", "synth_stat.txt"), ("orfs_results", "1_synth.odb")],
+    "synth": [("orfs_results", "1_synth.odb")],
     "floorplan": [("orfs_results", "2_floorplan.odb"), ("orfs_reports", "2_floorplan_final.rpt")],
     "place": [("orfs_results", "3_place.odb")],
     "cts": [("orfs_results", "4_cts.odb"), ("orfs_reports", "4_cts_final.rpt")],
@@ -416,6 +417,74 @@ def _workspace_from_run_dir(run_dir: str) -> str:
     """Workspace root for a run dir (<workspace>/synth_runs/<run_id>)."""
     return os.path.dirname(os.path.dirname(os.path.abspath(run_dir)))
 _ORFS_OVERRIDE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+# ORFS reads many make variables as FILE PATHS or PROGRAMS, and several as Tcl
+# hook scripts it `source`s (PRE_*_TCL, POST_*_TCL, FOOTPRINT_TCL, PDN_TCL...).
+# An override like {"SDC_FILE": "/workspace/inputs/x.v"} — x.v being a
+# "Verilog" file whose content is Tcl — runs arbitrary Tcl, and so `exec`, in
+# the ORFS job, whose service account can read/write every tenant's workspace
+# bucket. Overrides are tuning KNOBS (numbers, corners, flags); none of these
+# keys is one, so they are refused, and values are limited to knob syntax.
+_ORFS_OVERRIDE_DENIED_SUFFIX_RE = re.compile(
+    r"_(TCL|FILE|FILES|DIR|DIRS|PATH|HOME|EXE|CMD|BIN|SCRIPT|SCRIPTS|LEF|LEFS|LIB|LIBS|"
+    r"GDS|GDSII|OAS|SDC|V|CONFIG|MK|PY|JSON|DEF|ODB|SPEF)$"
+)
+_ORFS_OVERRIDE_DENIED_KEYS = frozenset({
+    "SHELL", "MAKE", "MAKEFLAGS", "MAKEFILES", "MAKEOVERRIDES", "MFLAGS", "PATH", "DESIGN_CONFIG",
+    "DESIGN_NAME", "DESIGN_NICKNAME", "PLATFORM", "VERILOG_FILES", "SDC_FILE", "FLOW_HOME",
+    "WORK_HOME", "SCRIPTS_DIR", "UTILS_DIR", "PLATFORM_DIR", "RESULTS_DIR", "LOG_DIR",
+    "REPORTS_DIR", "OBJECTS_DIR", "YOSYS_EXE", "OPENROAD_EXE", "KLAYOUT_CMD", "OPENSTA_EXE",
+    "PYTHON_EXE", "TIME_CMD", "SYNTH_SCRIPT", "SYNTH_HIERARCHICAL_SCRIPT",
+    "TCLLIBPATH", "TCL_LIBRARY", "TERM",
+})
+_ORFS_OVERRIDE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:=+\- ]*$")
+
+
+# Tokens interpolated into config.mk (make) and yosys -p scripts. A top module
+# like "top\nexport PRE_GLOBAL_ROUTE_TCL = ..." or "top; exec -- sh ..." would
+# inject a make variable / yosys command, so each is held to its plain shape.
+# No '$' (legal in Verilog identifiers, but make/bash would expand it).
+_SAFE_TOP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Paths spliced into a `yosys -p` script: anything but a command separator,
+# quote, comment, expansion or whitespace (which would split the token anyway).
+_UNSAFE_YOSYS_PATH_RE = re.compile(r"[;\s\"'`$#{}\[\]]")
+_SAFE_PLATFORM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9._/+\-]+$")
+
+
+def _check_flow_tokens(top_module: Any, platform: Any = None, files: Optional[List[str]] = None) -> None:
+    """Raise ValueError unless every token is safe to put in config.mk / a yosys script."""
+    if not isinstance(top_module, str) or not _SAFE_TOP_RE.match(top_module):
+        raise ValueError(f"Invalid top module name {top_module!r}: use a Verilog identifier.")
+    if platform is not None and (not isinstance(platform, str) or not _SAFE_PLATFORM_RE.match(platform)):
+        raise ValueError(f"Invalid platform {platform!r}: use an ORFS platform name such as sky130hd or asap7.")
+    for f in files or ():
+        name = str(f).replace("\\", "/")
+        if not _SAFE_FILE_RE.match(name):
+            raise ValueError(
+                f"Unsupported characters in file name {f!r}: synthesis inputs may use letters, digits "
+                "and . _ / + - only (no spaces, quotes or ';')."
+            )
+
+
+def _check_orfs_override(key: str, value: Any) -> None:
+    """Raise ValueError unless ``key=value`` is a plain ORFS tuning knob."""
+    if not _ORFS_OVERRIDE_KEY_RE.match(key):
+        raise ValueError(f"Invalid ORFS override key '{key}'. Keys must match ^[A-Z][A-Z0-9_]*$.")
+    if (key in _ORFS_OVERRIDE_DENIED_KEYS or _ORFS_OVERRIDE_DENIED_SUFFIX_RE.search(key)
+            or key.startswith(("LD_", "PYTHON", "GIT_"))):
+        raise ValueError(
+            f"ORFS override '{key}' is not allowed: it names a file, program, directory or Tcl hook, "
+            "not a tuning knob. Overrides are for knobs like CORE_UTILIZATION, PLACE_DENSITY, "
+            "CTS_BUF_DISTANCE, GLOBAL_ROUTE_ARGS, CORNER."
+        )
+    if value is None or isinstance(value, (dict, list)):
+        raise ValueError(f"Invalid ORFS override value for '{key}'. Use a scalar string/number/bool.")
+    if not _ORFS_OVERRIDE_VALUE_RE.match(str(value)):
+        raise ValueError(
+            f"Invalid ORFS override value for '{key}': {str(value)!r}. Values may contain letters, "
+            "digits, spaces and . , : = + - _ only (no paths, quotes, brackets, '$' or backticks)."
+        )
 
 # Prevent aggressive status polling loops from burning recursion/context.
 POLL_MIN_INTERVAL_SEC = 1.0
@@ -1053,6 +1122,10 @@ def _stage_artifacts_indicate_completion(stage: str, artifacts: Dict[str, str]) 
         return False
     if stage == "route":
         return "odb" in artifacts or "sdc" in artifacts
+    if stage == "synth":
+        # Same rule as _STAGE_COMPLETION_MARKERS: the stat report and the sdc
+        # predate the netlist read that can still fail.
+        return "odb" in artifacts
     return True
 
 
@@ -1154,8 +1227,8 @@ def stage_progress_from_files(run_dir: str, meta: Dict[str, Any]) -> Dict[str, A
         PD_STAGE_SEQUENCE.index(retry_start) if retry_start in PD_STAGE_SEQUENCE else None
     )
 
-    history: List[Dict[str, Any]] = []
-    current: Optional[str] = None
+    # Pass 1: what each stage's own marker proves (None = no marker).
+    history: List[Optional[Dict[str, Any]]] = []
     for idx, stage in enumerate(PD_STAGE_SEQUENCE):
         if stage not in plan:
             history.append({"stage": stage, "status": "skipped"})
@@ -1189,6 +1262,27 @@ def stage_progress_from_files(run_dir: str, meta: Dict[str, Any]) -> Dict[str, A
             # parent state — not "running", never `current`.
             history.append({"stage": stage, "status": "inherited"})
             continue
+        history.append(None)
+
+    # Pass 2: the flow is sequential, so a later stage's completion proves the
+    # earlier ones finished even when their own checkpoint is gone (bundles
+    # prune .odb files). No later proof, no inference: a synth that failed at
+    # its netlist read still has nothing after it.
+    later: Optional[str] = None
+    for idx in range(len(history) - 1, -1, -1):
+        entry = history[idx]
+        if entry is None:
+            if later is not None:
+                history[idx] = {"stage": PD_STAGE_SEQUENCE[idx], "status": later,
+                                "ended_at": None, "inferred": True}
+        elif entry["status"] in ("completed", "inherited"):
+            later = entry["status"]
+
+    current: Optional[str] = None
+    for idx, entry in enumerate(history):
+        if entry is not None:
+            continue
+        stage = PD_STAGE_SEQUENCE[idx]
         if current is None:
             current = stage
             # C1 coherence: for a run whose persisted status is terminal
@@ -1196,9 +1290,9 @@ def stage_progress_from_files(run_dir: str, meta: Dict[str, Any]) -> Dict[str, A
             # "failed", never "running", so stage / current_stage /
             # stage_history / stages all tell one story.
             first_status = "failed" if meta.get("status") == "failed" else "running"
-            history.append({"stage": stage, "status": first_status})
+            history[idx] = {"stage": stage, "status": first_status}
         else:
-            history.append({"stage": stage, "status": "pending"})
+            history[idx] = {"stage": stage, "status": "pending"}
 
     # Everything complete up to the bound → the run sits at its bound.
     return {"stage_history": history, "current_stage": current or bound}
@@ -1216,6 +1310,19 @@ def _load_run_meta_with_inferred_stages(run_dir: str) -> Dict[str, Any]:
     return _refresh_stage_metadata(run_dir, run_meta, terminal_status=terminal_status)
 
 
+def _pd_number(value: Any) -> Any:
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
+# ORFS variable -> run_meta pd_parameters key, and how to read its value.
+_PD_PARAMETER_KEYS = [
+    ("CORE_UTILIZATION", "utilization", _pd_number),
+    ("CORE_ASPECT_RATIO", "aspect_ratio", float),
+    ("CORE_MARGIN", "core_margin", float),
+]
+
+
 def _read_config_mk_pd_parameters(run_dir: str) -> Dict[str, Any]:
     config_path = os.path.join(run_dir, "config.mk")
     if not os.path.exists(config_path):
@@ -1227,16 +1334,14 @@ def _read_config_mk_pd_parameters(run_dir: str) -> Dict[str, Any]:
         return {}
 
     values: Dict[str, Any] = {}
-    for key, out_key, cast in [
-        ("CORE_UTILIZATION", "utilization", int),
-        ("CORE_ASPECT_RATIO", "aspect_ratio", float),
-        ("CORE_MARGIN", "core_margin", float),
-    ]:
-        match = re.search(rf"^\s*export\s+{key}\s*=\s*([^\s#]+)", text, re.MULTILINE)
-        if not match:
+    for key, out_key, cast in _PD_PARAMETER_KEYS:
+        # A retry's config.mk exports the parent's value, then the override;
+        # make uses the last one, so read the last one.
+        matches = re.findall(rf"^\s*export\s+{key}\s*=\s*([^\s#]+)", text, re.MULTILINE)
+        if not matches:
             continue
         try:
-            values[out_key] = cast(match.group(1))
+            values[out_key] = cast(matches[-1])
         except Exception:
             pass
     return values
@@ -1262,7 +1367,7 @@ def _pd_parameters_from_run(run_dir: str, run_meta: Dict[str, Any]) -> Dict[str,
     # run_meta carry no utilization is an OLD run, and old runs really did
     # floorplan at 5; re-running one at 40 would silently change the
     # experiment the retry is supposed to reproduce.
-    utilization = _pick("utilization", 5, int)
+    utilization = _pick("utilization", 5, _pd_number)
     return {
         "utilization": max(1, min(100, utilization)),
         "aspect_ratio": _pick("aspect_ratio", 1.0, float),
@@ -1304,6 +1409,16 @@ def _find_netlist(run_dir: str, top_module: str) -> Optional[str]:
 def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, timeout_sec: int = 300) -> Dict[str, str]:
     if not shutil.which("yosys"):
         return {"status": "skip", "note": "yosys not available"}
+    # Every token below is spliced into a `yosys -p` script, where ';' starts
+    # a new command (and yosys has `exec`). Not run is "skip", never "fail".
+    try:
+        _check_flow_tokens(top_module)
+    except ValueError as exc:
+        return {"status": "skip", "note": f"equivalence check not run: {exc}"}
+    bad = [p for p in list(golden_files) + [gate_file] if _UNSAFE_YOSYS_PATH_RE.search(str(p))]
+    if bad:
+        return {"status": "skip",
+                "note": f"equivalence check not run: path(s) with spaces, quotes or ';' can't be passed to yosys: {bad}"}
 
     script = [
         "read_verilog " + " ".join(golden_files),
@@ -1312,11 +1427,18 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
         f"read_verilog {gate_file}",
         f"prep -top {top_module}",
         "design -stash gate",
-        "design -copy-from gold -as gold_top gold",
-        "design -copy-from gate -as gate_top gate",
+        # `-copy-from <stash> -as <new> <MODULE>`: the last argument selects a
+        # module inside the stash, and both stashes hold `top_module` — there
+        # is no module named "gold"/"gate", which made this check fail on
+        # every design, equivalent or not.
+        f"design -copy-from gold -as gold_top {top_module}",
+        f"design -copy-from gate -as gate_top {top_module}",
         "equiv_make gold_top gate_top equiv",
         "hierarchy -top equiv",
-        "equiv_simple",
+        # -seq/equiv_induct: without them every register output stays an
+        # unproven $equiv cell, so any sequential design "fails".
+        "equiv_simple -seq 5",
+        "equiv_induct -seq 5",
         "equiv_status -assert",
     ]
     cmd = ["yosys", "-q", "-p", "; ".join(script)]
@@ -1329,8 +1451,49 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
 
     if proc.returncode == 0:
         return {"status": "pass", "note": "yosys equivalence passed"}
-    tail = (proc.stderr or proc.stdout or "")[-400:]
-    return {"status": "fail", "note": f"yosys equivalence failed: {tail}"}
+    out = proc.stderr or proc.stdout or ""
+    missing = _EQUIV_MISSING_CELL_RE.search(out)
+    if missing and _golden_references(golden_files, missing.group(1)):
+        # The RTL itself instantiates a module that wasn't handed in: an input
+        # error, not an unmodellable PDK cell, so it stays a failure.
+        return {
+            "status": "fail",
+            "note": (
+                f"yosys equivalence failed: the RTL instantiates module "
+                f"'{missing.group(1)}', which is not in the files checked"
+            ),
+        }
+    if missing:
+        # A PDK gate netlist instantiates standard cells yosys has no
+        # functional model for here. That is not a verdict on the design, and
+        # reporting it as "fail" told the agent its synthesis was wrong.
+        return {
+            "status": "skip",
+            "note": (
+                f"equivalence not checked: the gate netlist uses standard cell "
+                f"'{missing.group(1)}', which this yosys check cannot model. ORFS's "
+                "own LEC step (LEC_CHECK, on by default on self-host) checks the "
+                "gate-level netlist."
+            ),
+        }
+    return {"status": "fail", "note": f"yosys equivalence failed: {out[-400:]}"}
+
+
+_EQUIV_MISSING_CELL_RE = re.compile(r"Module `\\?([^']+)' referenced in module .* is not part of the design")
+
+
+def _golden_references(golden_files: List[str], module: str) -> bool:
+    """True when the golden RTL names ``module``: the missing module is then
+    the RTL's own (a file left out), not a standard cell from the netlist."""
+    pattern = re.compile(r"(?<![\w$])" + re.escape(module) + r"(?![\w$])")
+    for path in golden_files:
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                if pattern.search(fh.read()):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def _run_orfs(
@@ -1349,6 +1512,7 @@ def _run_orfs(
     reports_dir = _ensure_dir(os.path.join(run_dir, "orfs_reports"))
 
     rel_files = [f"/workspace/inputs/{os.path.basename(x)}" for x in input_files]
+    _check_flow_tokens(top_module, platform, rel_files)
     config_mk = os.path.join(run_dir, "config.mk")
     config = (
         f"export DESIGN_NAME = {top_module}\n"
@@ -1393,6 +1557,9 @@ def _write_orfs_config(
     orfs_overrides: Optional[Dict[str, Any]] = None,
 ) -> str:
     rel_files = [f"/workspace/inputs/{os.path.basename(x)}" for x in input_files]
+    # Sink check: top_module/platform also come from a parent run's
+    # run_meta.json on retry, which sits in the user-writable workspace.
+    _check_flow_tokens(top_module, platform, rel_files)
     config_mk = os.path.join(run_dir, "config.mk")
     lines = [
         f"export DESIGN_NAME = {top_module}",
@@ -1407,6 +1574,9 @@ def _write_orfs_config(
         f"export NUM_CORES = {_pinned_num_cores()}",
     ]
     for key, value in (orfs_overrides or {}).items():
+        # Re-checked at the sink: overrides also arrive from a parent run's
+        # run_meta.json (retry), which lives in the user-writable workspace.
+        _check_orfs_override(str(key), value)
         lines.append(f"export {key} = {value}")
     # Append LEC disable LAST on hosted so the crash workaround can't be
     # re-enabled by an override (see _lec_check_export). Self-host: no-op.
@@ -1497,17 +1667,7 @@ def _parse_orfs_overrides(orfs_overrides_json: Optional[str]) -> Dict[str, Any]:
     normalized: Dict[str, Any] = {}
     for raw_key, value in parsed.items():
         key = str(raw_key)
-        if not _ORFS_OVERRIDE_KEY_RE.match(key):
-            raise ValueError(
-                f"Invalid ORFS override key '{key}'. Keys must match ^[A-Z][A-Z0-9_]*$."
-            )
-        if value is None or isinstance(value, (dict, list)):
-            raise ValueError(f"Invalid ORFS override value for '{key}'. Use a scalar string/number/bool.")
-        text = str(value)
-        if any(ch in text for ch in ["\n", "\r", "\x00", "$", "`"]):
-            raise ValueError(
-                f"Invalid ORFS override value for '{key}'. Newlines, NUL, '$', and backticks are not allowed."
-            )
+        _check_orfs_override(key, value)
         normalized[key] = value
     return normalized
 
@@ -1617,6 +1777,14 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
     copied_inputs, copied_spec = _copy_retry_inputs(parent_run_dir, run_dir, parent_meta=parent_meta)
     _copy_retry_constraints(parent_run_dir, run_dir)
     copied_prereqs = _copy_retry_prerequisites(parent_run_dir, run_dir, args["start_stage"])
+    # Retries start at floorplan or later and reuse the parent's synthesized
+    # netlist, so its synth report (area, cells) is this run's too.
+    parent_stat = _find_report_file(parent_run_dir, "synth_stat.txt")
+    if parent_stat:
+        rel = os.path.relpath(parent_stat, os.path.join(parent_run_dir, "orfs_reports"))
+        stat_dst = os.path.join(run_dir, "orfs_reports", rel)
+        os.makedirs(os.path.dirname(stat_dst), exist_ok=True)
+        shutil.copy2(parent_stat, stat_dst)
 
     auto_checks = GuardrailSummary(
         constraints=parent_meta.get("auto_checks", {}).get("constraints", "pass"),
@@ -2544,6 +2712,11 @@ def start_synthesis_job(
             "message": f"Unsupported max_stage '{max_stage}'.",
             "supported_stages": PD_STAGE_SEQUENCE,
         }
+    try:
+        _check_flow_tokens(top_module, platform,
+                           [f"/workspace/inputs/{os.path.basename(str(f))}" for f in (verilog_files or [])])
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc)}
 
     # Quota gate (hosted): reject before doing any work if the user is over a cap
     # (concurrency / runs-per-day / monthly-compute). No-op in self-host.
@@ -2668,6 +2841,13 @@ def retry_pd_job(
         return quota_error
 
     pd_parameters = _pd_parameters_from_run(parent_run_dir, parent_meta)
+    # A CORE_* override is what make runs with, so it is what this run records.
+    for key, out_key, cast in _PD_PARAMETER_KEYS:
+        if key in orfs_overrides:
+            try:
+                pd_parameters[out_key] = cast(orfs_overrides[key])
+            except (TypeError, ValueError):
+                pass
     run_id, run_dir = _allocate_run_dir(workspace)
     # A retry is bounded at max_stage (floorplan..finish → the full P&R budget).
     timeout_sec = _resolve_timeout_sec(max_stage, timeout)
@@ -3161,7 +3341,7 @@ def _reconcile_stale_status(
     keying on it would mis-mark a failed run as completed. For a bounded run
     (max_stage != "finish") the flow never produces 6_finish.rpt, so completion
     keys on that stage's own marker instead (see _STAGE_COMPLETION_MARKERS,
-    e.g. synth -> synth_stat.txt/1_synth.odb, place -> 3_place.odb).
+    e.g. synth -> 1_synth.odb, place -> 3_place.odb).
 
     Tombstone (Wave 9): a run that is past its dispatch ceiling, has no live
     worker in this process, and shows no file activity is declared FAILED —
