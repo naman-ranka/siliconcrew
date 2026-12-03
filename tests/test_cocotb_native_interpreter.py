@@ -49,7 +49,7 @@ def test_native_runs_the_servers_interpreter(ws):
     assert res["engine"] == "native"
 
 
-def test_docker_keeps_the_images_python3(ws, monkeypatch):
+def test_docker_keeps_the_images_python3(ws):
     eng = Engine("docker")
     te.set_tool_engine(eng)
     res = run_cocotb(["dut.v"], "dut", "t", cwd=str(ws))
@@ -72,3 +72,7 @@ def test_native_pass_does_not_claim_the_reference_container(ws, monkeypatch):
 
 def test_docker_pass_still_says_reference_container(ws, monkeypatch):
     assert "verified in the reference container" in _summary(ws, monkeypatch, "docker")
+
+
+def test_result_without_engine_does_not_claim_the_reference_container(ws, monkeypatch):
+    assert "reference container" not in _summary(ws, monkeypatch, None)

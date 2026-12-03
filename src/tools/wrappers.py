@@ -1572,8 +1572,13 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
     # "Error", and the API-side substring heuristic would classify a passing
     # run as an error from its own tail. A structured status keeps the verdict
     # out of the tail's hands (same contract as run_simulation).
-    where = ("verified in the reference container" if r.get("engine", "docker") == "docker"
-             else "run on this server's native toolchain, not the grader's container")
+    # Fail safe: claim the reference container only when the run says it used it.
+    if coverage:
+        where = "run under Verilator for coverage"
+    elif r.get("engine") == "docker":
+        where = "verified in the reference container"
+    else:
+        where = "run on this server's native toolchain, not the grader's container"
     if status == "PASS":
         payload = {
             "status": "test_passed",
@@ -1604,8 +1609,6 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         }
     if coverage:
         payload["coverage"] = r.get("coverage") or {"measured": False}
-        if status == "PASS":
-            payload["summary"] = payload["summary"].replace(where, "run under Verilator for coverage")
     return json.dumps(payload, indent=2)
 
 @tool(parse_docstring=True)
