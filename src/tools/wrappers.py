@@ -375,7 +375,7 @@ def linter_tool(
     notes = filter_notes + manifest_mod.override_drop_notes(
         "lint", manifest_mod.files_for_stage(m, "lint"), rel_files,
         compiled=files_compiled(result), engine=result.get("engine"),
-    )
+    ) + list(result.get("notes") or [])
 
     diags = result.get("diagnostics") or []
     warnings = [d for d in diags if d["severity"] == "warning"]
@@ -391,13 +391,22 @@ def linter_tool(
             return text
         return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes)
 
+    # The verdict names what was checked: a clean iverilog run is a syntax
+    # check, not a lint pass (it runs no lint rules at all).
+    syntax_only = (result.get("scope") or
+                   ("syntax" if result.get("engine") == "iverilog" else "lint")) == "syntax"
     if result["success"] and not warnings:
-        return _with_notes(f"Syntax OK. (engine: {result.get('engine')})")
+        if syntax_only:
+            return _with_notes(
+                f"Syntax OK — syntax/elaboration check only, no lint rules ran. "
+                f"(engine: {result.get('engine')})"
+            )
+        return _with_notes(f"Lint clean. (engine: {result.get('engine')})")
     if result["success"]:
         lines = "\n".join(_fmt(d) for d in warnings)
-        return _with_notes(
-            f"Lint passed with {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
-        )
+        head = (f"Syntax OK with {len(warnings)} warning(s) — syntax/elaboration check only, "
+                f"no lint rules ran" if syntax_only else f"Lint passed with {len(warnings)} warning(s)")
+        return _with_notes(f"{head} (engine: {result.get('engine')}):\n{lines}")
     lines = "\n".join(_fmt(d) for d in (errors + warnings)) or result["stderr"]
     return _with_notes(
         f"Lint FAILED — {len(errors)} error(s), {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
