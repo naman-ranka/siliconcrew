@@ -18,7 +18,9 @@ import subprocess
 
 import pytest
 
-from src.tools import run_sby as rsby
+from src.plugins import plugin_module
+
+rsby = plugin_module("sby", "engine")   # the sby plugin's engine (was src/tools/run_sby.py)
 from src.tools.sva_lower import lower_sva, needs_lowering
 
 

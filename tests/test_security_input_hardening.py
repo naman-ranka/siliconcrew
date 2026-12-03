@@ -119,7 +119,8 @@ def ws(tmp_path):
 
 
 def _norm(ws, text, sby_dir=None):
-    from src.tools.run_sby import _normalize_sby
+    from src.plugins import plugin_module
+    _normalize_sby = plugin_module("sby", "engine")._normalize_sby
 
     return _normalize_sby(text, str(ws), str(sby_dir or ws))
 
@@ -139,7 +140,8 @@ def _norm(ws, text, sby_dir=None):
     "sat -dump_vcd /tmp/x.vcd -prove-asserts",
 ])
 def test_dangerous_yosys_commands_are_refused(ws, line):
-    from src.tools.run_sby import SbyPolicyError
+    from src.plugins import plugin_module
+    SbyPolicyError = plugin_module("sby", "engine").SbyPolicyError
 
     text = _SBY_OK.format(files="rtl/dut.sv").replace("prep -top dut", f"prep -top dut\n{line}")
     with pytest.raises(SbyPolicyError):
@@ -147,7 +149,8 @@ def test_dangerous_yosys_commands_are_refused(ws, line):
 
 
 def test_pycode_blocks_are_refused(ws):
-    from src.tools.run_sby import SbyPolicyError
+    from src.plugins import plugin_module
+    SbyPolicyError = plugin_module("sby", "engine").SbyPolicyError
 
     text = "--pycode-begin--\nimport os; os.system('id')\n--pycode-end--\n" + _SBY_OK.format(files="rtl/dut.sv")
     with pytest.raises(SbyPolicyError, match="pycode"):
@@ -157,14 +160,16 @@ def test_pycode_blocks_are_refused(ws):
 @pytest.mark.parametrize("files", ["/etc/passwd", "../../../../etc/passwd", "evil.v /proc/self/environ",
                                    "../../x.v rtl/dut.sv"])
 def test_files_outside_the_workspace_are_refused(ws, files):
-    from src.tools.run_sby import SbyPolicyError
+    from src.plugins import plugin_module
+    SbyPolicyError = plugin_module("sby", "engine").SbyPolicyError
 
     with pytest.raises(SbyPolicyError, match="outside the workspace"):
         _norm(ws, _SBY_OK.format(files=files))
 
 
 def test_file_section_names_must_stay_inside(ws):
-    from src.tools.run_sby import SbyPolicyError
+    from src.plugins import plugin_module
+    SbyPolicyError = plugin_module("sby", "engine").SbyPolicyError
 
     with pytest.raises(SbyPolicyError):
         _norm(ws, _SBY_OK.format(files="rtl/dut.sv") + "[file ../../../tmp/x.v]\nmodule x; endmodule\n")
@@ -177,7 +182,8 @@ def test_a_normal_sby_from_a_subdir_still_normalizes(ws):
 
 
 def test_run_sby_reports_the_policy_error_without_running(ws, monkeypatch):
-    import src.tools.run_sby as rs
+    from src.plugins import plugin_module
+    rs = plugin_module("sby", "engine")
 
     called = []
     monkeypatch.setattr(rs, "get_tool_engine", lambda: called.append(1))

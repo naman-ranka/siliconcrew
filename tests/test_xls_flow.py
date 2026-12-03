@@ -4,8 +4,11 @@ import subprocess
 
 import pytest
 
-from src.tools.run_xls import XLS_IMAGE
-from src.tools.wrappers import run_simulation, run_xls_flow
+from src.plugins import plugin_module
+from src.tools.wrappers import run_simulation
+
+XLS_IMAGE = plugin_module("xls", "engine").XLS_IMAGE
+run_xls_flow = plugin_module("xls", "tools").run_xls_flow
 
 # End-to-end XLS→Verilog→sim: needs the XLS docker image + iverilog. Deselected
 # from the fast PR job; runs in the nightly/local EDA lane.

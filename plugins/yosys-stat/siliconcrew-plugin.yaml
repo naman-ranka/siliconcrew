@@ -1,0 +1,53 @@
+# yosys-stat — the reference DECLARATIVE plugin: one open-source EDA tool,
+# wrapped in ~30 lines of YAML, no Python. Off by default; turn it on with
+#   python -m src.plugins enable yosys-stat
+# It reuses the sby plugin's image (openroad/orfs ships yosys), so there is
+# nothing extra to build for SIM_ENGINE=docker.
+schema_version: 1
+name: yosys-stat
+version: 0.1.0
+description: >-
+  Fast pre-synthesis area estimate with Yosys: generic synthesis + `stat`
+  (cell counts by type, wire/bit counts), seconds instead of a full ORFS run.
+license: Apache-2.0
+upstream:
+  name: Yosys
+  url: https://github.com/YosysHQ/yosys
+  license: ISC
+enabled_by_default: false
+runtime:
+  image: siliconcrew-sby:latest
+  native_binaries: [yosys]
+tools:
+  - name: yosys_stat
+    description: |
+      Synthesize RTL to generic gates with Yosys and report `stat`: cell
+      counts by type, number of wires and bits. Use it to compare two
+      micro-architectures or catch an accidental latch/multiplier in seconds,
+      before paying for start_synthesis. The numbers are technology-
+      independent — they rank designs, they are not PPA. Run linter_tool first.
+    # identifier values are validated and inserted bare, so {top_module} is
+    # safe inside the single-quoted yosys script; {verilog_files} is
+    # shell-quoted and therefore stays outside the quotes.
+    command: "yosys -Q -T -p 'hierarchy -check -top {top_module}; synth {flatten} -top {top_module}; stat' {verilog_files}"
+    args:
+      verilog_files:
+        type: files
+        exts: [.v, .sv]
+        required: true
+        description: RTL sources (workspace-relative paths or basenames).
+      top_module:
+        type: identifier
+        required: true
+        description: Top-level module name.
+      flatten:
+        type: boolean
+        flag: -flatten
+        description: Flatten the hierarchy before reporting (one total instead of per-module stats).
+    timeout: 110
+    policy:
+      category: analysis
+      protected: true
+      mutates: false
+    success:
+      fail_regex: "^ERROR:"
