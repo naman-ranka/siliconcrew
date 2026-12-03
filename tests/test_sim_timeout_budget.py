@@ -40,6 +40,16 @@ def test_defaults_per_mode():
     assert sm.resolve_sim_timeout("rtl", 0) == 60
 
 
+def test_negative_request_uses_the_default():
+    assert sm.resolve_sim_timeout("rtl", -5) == 60
+
+
+@pytest.mark.parametrize("raw", ["60s", "", "  ", "-3", "0"])
+def test_bad_env_value_falls_back_instead_of_breaking_import(monkeypatch, raw):
+    monkeypatch.setenv("SC_SIM_TIMEOUT", raw)
+    assert sm._env_seconds("SC_SIM_TIMEOUT", 60) == 60
+
+
 def test_request_is_capped(monkeypatch):
     monkeypatch.setattr(sm, "SIM_TIMEOUT_MAX", 900)
     assert sm.resolve_sim_timeout("rtl", 300) == 300
@@ -80,6 +90,7 @@ def test_tool_passes_timeout_sec_through(tmp_path, monkeypatch):
     assert seen == [240, None]   # None -> the mode's default inside run_sim_isolated
 
 
+# Busy for a few seconds on any machine: well past a 1 s budget, well under 120 s.
 SLOW_TB = """`timescale 1ns/1ps
 module slow_tb;
   integer i; reg [31:0] acc = 0;

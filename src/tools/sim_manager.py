@@ -31,14 +31,24 @@ LATEST_FILENAME = "LATEST"
 RUN_META_FILENAME = "run_meta.json"
 SIM_LOG_FILENAME = "sim.log"
 
-# Wall-clock budget, in seconds, for each of a run's compile and simulate steps.
-# 60 s fits an RTL unit test. A gate-level run of the same testbench is often
-# 10-100x slower (every cell is a UDP), so post_synth defaults higher, still
-# under the ~120 s tool-call limit some MCP clients enforce. A caller that knows
-# its testbench is long can ask for more, up to SIM_TIMEOUT_MAX.
-SIM_TIMEOUT_DEFAULT = int(os.environ.get("SC_SIM_TIMEOUT", "60"))
-SIM_TIMEOUT_POST_SYNTH = int(os.environ.get("SC_SIM_TIMEOUT_POST_SYNTH", "110"))
-SIM_TIMEOUT_MAX = int(os.environ.get("SC_SIM_TIMEOUT_MAX", "900"))
+# Wall-clock budget, in seconds, for EACH of a run's two steps (compile, then
+# simulate), so one call can take up to twice this. 60 s fits an RTL unit test.
+# A gate-level run of the same testbench is often 10-100x slower (every cell is
+# a UDP), so post_synth defaults higher. A caller that knows its testbench is
+# long can ask for more, up to SIM_TIMEOUT_MAX; a call that long will outlast
+# the tool-call limit of some MCP clients (about 120 s for Codex).
+def _env_seconds(name: str, default: int) -> int:
+    """A positive int from the environment, else the default (never raises at import)."""
+    try:
+        value = int(str(os.environ.get(name, "")).strip())
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+SIM_TIMEOUT_DEFAULT = _env_seconds("SC_SIM_TIMEOUT", 60)
+SIM_TIMEOUT_POST_SYNTH = _env_seconds("SC_SIM_TIMEOUT_POST_SYNTH", 110)
+SIM_TIMEOUT_MAX = _env_seconds("SC_SIM_TIMEOUT_MAX", 900)
 
 
 def resolve_sim_timeout(mode: str, requested: Optional[int] = None) -> int:
