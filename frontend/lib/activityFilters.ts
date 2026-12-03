@@ -29,6 +29,7 @@ export const TOOL_KIND_MAP: Record<string, Exclude<ActivityToolKind, "other">> =
   get_synthesis_metrics: "synth",
   read_stage_report: "synth",
   compare_pd_runs: "synth",
+  run_sta: "synth",
   search_logs_tool: "synth",
   schematic_tool: "synth",
   write_spec: "writes",
