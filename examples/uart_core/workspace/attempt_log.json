@@ -1,0 +1,137 @@
+{
+  "session_id": "uart_flagship",
+  "attempt_count": 7,
+  "attempts": [
+    {
+      "attempt": 1,
+      "change_type": "rtl",
+      "changes": [
+        "write_spec",
+        "write_file",
+        "write_file",
+        "write_file",
+        "write_file"
+      ],
+      "rtl_lint": "pass",
+      "rtl_sim": "not_run",
+      "synth_status": "not_run",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "not_run",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T04:58:42.015646+00:00",
+      "ended_at": "2026-12-03T05:01:50.249596+00:00"
+    },
+    {
+      "attempt": 2,
+      "change_type": "rtl",
+      "changes": [
+        "edit_file",
+        "edit_file",
+        "edit_file",
+        "edit_file"
+      ],
+      "rtl_lint": "pass",
+      "rtl_sim": "pass",
+      "synth_status": "not_run",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "not_run",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:01:50.249596+00:00",
+      "ended_at": "2026-12-03T05:02:08.751467+00:00"
+    },
+    {
+      "attempt": 3,
+      "change_type": "rtl",
+      "changes": [
+        "edit_file"
+      ],
+      "rtl_lint": "not_run",
+      "rtl_sim": "pass",
+      "synth_status": "not_run",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "not_run",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:02:08.751467+00:00",
+      "ended_at": "2026-12-03T05:02:43.559759+00:00"
+    },
+    {
+      "attempt": 4,
+      "change_type": "both",
+      "changes": [
+        "start_synthesis",
+        "edit_file",
+        "edit_file",
+        "edit_file",
+        "edit_file",
+        "edit_file",
+        "edit_file",
+        "write_file"
+      ],
+      "rtl_lint": "not_run",
+      "rtl_sim": "pass",
+      "synth_status": "completed",
+      "wns_ns": 0.0,
+      "tns_ns": 0.0,
+      "post_synth_sim": "pass",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:02:43.559759+00:00",
+      "ended_at": "2026-12-03T05:06:50.605133+00:00"
+    },
+    {
+      "attempt": 5,
+      "change_type": "synth",
+      "changes": [
+        "start_synthesis"
+      ],
+      "rtl_lint": "not_run",
+      "rtl_sim": "not_run",
+      "synth_status": "running",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "pass",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:06:50.605133+00:00",
+      "ended_at": "2026-12-03T05:08:44.083340+00:00"
+    },
+    {
+      "attempt": 6,
+      "change_type": "rtl",
+      "changes": [
+        "write_spec"
+      ],
+      "rtl_lint": "not_run",
+      "rtl_sim": "not_run",
+      "synth_status": "not_run",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "not_run",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:08:44.083340+00:00",
+      "ended_at": "2026-12-03T05:08:50.623664+00:00"
+    },
+    {
+      "attempt": 7,
+      "change_type": "synth",
+      "changes": [
+        "start_synthesis"
+      ],
+      "rtl_lint": "not_run",
+      "rtl_sim": "not_run",
+      "synth_status": "running",
+      "wns_ns": null,
+      "tns_ns": null,
+      "post_synth_sim": "pass",
+      "spec_match": "unknown",
+      "started_at": "2026-12-03T05:08:50.623664+00:00",
+      "ended_at": "2026-12-03T05:10:18.793510+00:00"
+    }
+  ],
+  "final": {
+    "success": true,
+    "best_attempt": 4
+  },
+  "updated_at": "2026-12-03T05:10:18.794395+00:00"
+}

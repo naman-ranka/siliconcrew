@@ -1,0 +1,74 @@
+
+23. Printing statistics.
+
+=== uart_core ===
+
+        +----------------------------Count including submodules.
+        |        +-------------------Area including submodules.
+        |        |        +----------Local count, excluding submodules.
+        |        |        |        +-Local area, excluding submodules.
+        |        |        |        | 
+      311        -      311        - wires
+      325        -      325        - wire bits
+       63        -       63        - public wires
+       77        -       77        - public wire bits
+       12        -       12        - ports
+       26        -       26        - port bits
+        -        -        -        - memories
+        -        -        -        - memory bits
+        -        -        -        - processes
+      303 2.83E+03      303 2.83E+03 cells
+        1    7.507        1    7.507   sky130_fd_sc_hd__a211oi_1
+       11   82.579       11   82.579   sky130_fd_sc_hd__a21boi_0
+        1    7.507        1    7.507   sky130_fd_sc_hd__a21boi_1
+        1    7.507        1    7.507   sky130_fd_sc_hd__a21o_1
+        5   25.024        5   25.024   sky130_fd_sc_hd__a21oi_1
+        2   20.019        2   20.019   sky130_fd_sc_hd__a221o_1
+        1    7.507        1    7.507   sky130_fd_sc_hd__a22oi_1
+        8   70.067        8   70.067   sky130_fd_sc_hd__a2bb2oi_1
+        1    8.758        1    8.758   sky130_fd_sc_hd__a311oi_1
+        1    6.256        1    6.256   sky130_fd_sc_hd__a31oi_1
+        3   18.768        3   18.768   sky130_fd_sc_hd__and2_1
+        5    31.28        5    31.28   sky130_fd_sc_hd__and3_1
+        1    8.758        1    8.758   sky130_fd_sc_hd__and3b_1
+        1    8.758        1    8.758   sky130_fd_sc_hd__and4_1
+        1    10.01        1    10.01   sky130_fd_sc_hd__and4_2
+        1    10.01        1    10.01   sky130_fd_sc_hd__and4b_1
+        1    5.005        1    5.005   sky130_fd_sc_hd__buf_2
+       10   37.536       10   37.536   sky130_fd_sc_hd__clkbuf_1
+       63  1261.21       63  1261.21   sky130_fd_sc_hd__dfxtp_1
+        9  112.608        9  112.608   sky130_fd_sc_hd__ha_1
+        7   26.275        7   26.275   sky130_fd_sc_hd__inv_1
+       16  160.154       16  160.154   sky130_fd_sc_hd__mux2i_1
+       21   78.826       21   78.826   sky130_fd_sc_hd__nand2_1
+       13   81.328       13   81.328   sky130_fd_sc_hd__nand2b_1
+       19   95.091       19   95.091   sky130_fd_sc_hd__nand3_1
+        3   22.522        3   22.522   sky130_fd_sc_hd__nand3b_1
+       13   81.328       13   81.328   sky130_fd_sc_hd__nand4_1
+        1    8.758        1    8.758   sky130_fd_sc_hd__nand4b_1
+       25    93.84       25    93.84   sky130_fd_sc_hd__nor2_1
+       11   68.816       11   68.816   sky130_fd_sc_hd__nor2b_1
+        5   25.024        5   25.024   sky130_fd_sc_hd__nor3_1
+        1   16.266        1   16.266   sky130_fd_sc_hd__nor3_4
+        1    7.507        1    7.507   sky130_fd_sc_hd__nor3b_1
+        1    6.256        1    6.256   sky130_fd_sc_hd__nor4_1
+        1    10.01        1    10.01   sky130_fd_sc_hd__nor4bb_1
+        1    7.507        1    7.507   sky130_fd_sc_hd__o211ai_1
+        2   15.014        2   15.014   sky130_fd_sc_hd__o21a_1
+        6   30.029        6   30.029   sky130_fd_sc_hd__o21ai_0
+        1    5.005        1    5.005   sky130_fd_sc_hd__o21ai_1
+        2   12.512        2   12.512   sky130_fd_sc_hd__o22ai_1
+        1    8.758        1    8.758   sky130_fd_sc_hd__o311ai_0
+        1    7.507        1    7.507   sky130_fd_sc_hd__o31ai_1
+        1   11.261        1   11.261   sky130_fd_sc_hd__o41a_1
+        2   12.512        2   12.512   sky130_fd_sc_hd__or3_1
+        1    7.507        1    7.507   sky130_fd_sc_hd__or3_2
+        1   11.261        1   11.261   sky130_fd_sc_hd__or3_4
+        1    7.507        1    7.507   sky130_fd_sc_hd__or4_1
+        1   13.763        1   13.763   sky130_fd_sc_hd__or4b_4
+        7   61.309        7   61.309   sky130_fd_sc_hd__xnor2_1
+       10   87.584       10   87.584   sky130_fd_sc_hd__xor2_1
+
+   Chip area for module '\uart_core': 2827.712000
+     of which used for sequential elements: 1261.209600 (44.60%)
+
