@@ -112,6 +112,45 @@ def test_rerun_replaces_old_traces(tmp_path):
     assert os.listdir(tmp_path / "formal_traces" / "proof") == ["other"]
 
 
+def test_passing_rerun_removes_the_old_counterexample(tmp_path):
+    te.set_tool_engine(SbyLikeEngine({"bmc": ("FAIL", [("counterexample trace", "engine_0/trace.vcd")])}))
+    first = run_sby(_sby(tmp_path), cwd=str(tmp_path))
+    assert (tmp_path / first["counter_example"]).is_file()
+    te.set_tool_engine(SbyLikeEngine({"bmc": ("PASS", [])}))
+    second = run_sby(_sby(tmp_path), cwd=str(tmp_path))
+    assert second["status"] == "PASS" and second["traces"] == []
+    assert not (tmp_path / first["counter_example"]).exists()
+
+
+def test_same_name_sby_in_different_dirs_keep_separate_traces(tmp_path):
+    for sub in ("fifo", "arbiter"):
+        (tmp_path / sub).mkdir()
+        te.set_tool_engine(SbyLikeEngine({"bmc": ("FAIL", [("counterexample trace", "engine_0/trace.vcd")])}))
+        res = run_sby(_sby(tmp_path / sub), cwd=str(tmp_path))
+        assert res["counter_example"] == f"formal_traces/{sub}/proof/bmc/engine_0/trace.vcd"
+    assert (tmp_path / "formal_traces/fifo/proof/bmc/engine_0/trace.vcd").is_file()
+    assert (tmp_path / "formal_traces/arbiter/proof/bmc/engine_0/trace.vcd").is_file()
+
+
+class EscapingEngine(SbyLikeEngine):
+    """Prints a trace path that climbs out of the run dir."""
+
+    def run(self, **kw):
+        stem = re.search(r"sby -f (\S+)\.sby", kw["command"]).group(1)
+        with open(os.path.join(kw["cwd"], "secret.vcd"), "w") as f:
+            f.write("outside")
+        out = (f"SBY 1:00:00 [{stem}] summary: counterexample trace: {stem}/../secret.vcd\n"
+               f"SBY 1:00:00 [{stem}] DONE (FAIL, rc=2)")
+        return {"success": False, "stdout": out, "stderr": "", "command": kw["command"], "timed_out": False}
+
+
+def test_trace_path_outside_the_run_dir_is_not_copied(tmp_path):
+    te.set_tool_engine(EscapingEngine({}))
+    res = run_sby(_sby(tmp_path), cwd=str(tmp_path))
+    assert res["status"] == "FAIL"
+    assert res["traces"] == [] and res["counter_example"] is None
+
+
 def test_sby_tool_message_names_tasks_failure_and_waveform():
     from src.tools.wrappers import _sby_detail
 

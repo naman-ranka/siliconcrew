@@ -190,14 +190,14 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         return _err(f"Formal image '{image}' is not built on this server. Build it with: "
                     f"docker build -t {image} - < Dockerfile.sby", command)
 
-    agent_stem = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.splitext(os.path.basename(abs_sby))[0])
+    namespace = _trace_namespace(abs_sby, workdir)
     traces: list = []
     try:
         res = engine.run(
             image=image, command=command, cwd=workdir, timeout=timeout, name_prefix="sc_sby"
         )
         raw_out = (res.get("stdout", "") or "") + "\n" + (res.get("stderr", "") or "")
-        traces = _keep_traces(raw_out, workdir, sby_name[:-4], agent_stem)
+        traces = _keep_traces(raw_out, workdir, sby_name[:-4], namespace)
     finally:
         for p in (norm_path,):
             try:
@@ -235,7 +235,9 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
 _DONE_RE = re.compile(r"DONE \((\w+)")
 _TASK_DONE_RE = re.compile(r"\[(?P<dir>[^\]\s]+)\]\s+DONE \((?P<status>\w+)")
 _TRACE_RE = re.compile(
-    r"\[(?P<dir>[^\]\s]+)\]\s+summary:\s+(?P<label>counterexample trace(?: \[(?P<phase>\w+)\])?|trace):\s+(?P<path>\S+\.vcd)"
+    r"^SBY\s+\S+\s+\[(?P<dir>[^\]\s]+)\]\s+summary:\s+"
+    r"(?P<label>counterexample trace(?: \[(?P<phase>\w+)\])?|trace):\s+(?P<path>\S+\.vcd)\s*$",
+    re.M,
 )
 TRACE_DIR = "formal_traces"
 
@@ -255,29 +257,42 @@ def _task_statuses(out: str, temp_stem: str) -> dict:
             for m in _TASK_DONE_RE.finditer(out)}
 
 
-def _keep_traces(out: str, workdir: str, temp_stem: str, agent_stem: str) -> list:
+def _trace_namespace(abs_sby: str, workdir: str) -> str:
+    """formal_traces/ subdir for one .sby: its workspace-relative path without
+    the extension, so fifo/proof.sby and arbiter/proof.sby keep separate traces."""
+    rel = os.path.relpath(os.path.splitext(abs_sby)[0], workdir)
+    if rel.startswith(".."):
+        rel = os.path.basename(rel)
+    parts = [re.sub(r"[^A-Za-z0-9_.-]", "_", p) for p in rel.replace(os.sep, "/").split("/")]
+    return "/".join(p for p in parts if p not in ("", ".", "..")) or "_"
+
+
+def _keep_traces(out: str, workdir: str, temp_stem: str, namespace: str) -> list:
     """Copy the traces sby reports out of its run dirs before they are deleted.
 
     The run dirs carry a random temp name and are removed after every run, so a
     path sby prints is dead by the time the agent reads it. Kept copies live at
-    formal_traces/<sby stem>/<task>/<engine>/<file>.vcd, replaced on each run of
-    the same .sby. Induction traces are not counterexamples (the step may be
-    unreachable) and are not kept.
+    formal_traces/<sby path>/<task>/<engine>/<file>.vcd. Each run replaces the
+    previous run's copies for the same .sby, including when it produces none,
+    so a stale counterexample never outlives a passing rerun. Induction traces
+    are not counterexamples (the step may be unreachable) and are not kept.
     """
-    kept, dest_root = [], os.path.join(workdir, TRACE_DIR, agent_stem)
-    cleared = False
+    kept = []
+    dest_root = os.path.join(workdir, TRACE_DIR, *namespace.split("/"))
+    shutil.rmtree(dest_root, ignore_errors=True)
     for m in _TRACE_RE.finditer(out):
-        rel = m.group("path")
-        if m.group("phase") == "induction" or not rel.startswith(m.group("dir") + "/"):
+        run_dir, rel = m.group("dir"), m.group("path")
+        if m.group("phase") == "induction" or not run_dir.startswith(temp_stem):
             continue
-        src = os.path.join(workdir, rel)
+        if not rel.startswith(run_dir + "/") or ".." in rel.split("/"):
+            continue
+        src = os.path.realpath(os.path.join(workdir, rel))
+        if not src.startswith(os.path.realpath(os.path.join(workdir, run_dir)) + os.sep):
+            continue
         if not os.path.isfile(src):
             continue
-        if not cleared:
-            shutil.rmtree(dest_root, ignore_errors=True)
-            cleared = True
-        task = _task_name(m.group("dir"), temp_stem) or "default"
-        dest = os.path.join(dest_root, task, rel[len(m.group("dir")) + 1:])
+        task = _task_name(run_dir, temp_stem) or "default"
+        dest = os.path.join(dest_root, task, rel[len(run_dir) + 1:])
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(src, dest)
         kept.append({

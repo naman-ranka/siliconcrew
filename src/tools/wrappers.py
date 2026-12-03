@@ -1615,8 +1615,9 @@ def _sby_detail(result: dict, full_output: str) -> str:
     tasks = result.get("tasks") or {}
     if len(tasks) > 1 or any(tasks):
         lines.append("Tasks: " + ", ".join(f"{t or 'default'}={v}" for t, v in tasks.items()))
-    failed = [ln.split("summary:", 1)[1].strip() for ln in full_output.splitlines()
-              if "summary:" in ln and ("failed assertion" in ln or "unreached cover" in ln)]
+    failed = list(dict.fromkeys(
+        ln.split("summary:", 1)[1].strip() for ln in full_output.splitlines()
+        if "summary:" in ln and ("failed assertion" in ln or "unreached cover" in ln)))
     if failed:
         lines.append("Failed: " + "; ".join(failed[:6]))
     cex = [t["path"] for t in result.get("traces") or [] if t.get("kind") == "counterexample"]
