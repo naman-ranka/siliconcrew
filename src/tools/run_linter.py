@@ -22,6 +22,8 @@ added):
       "success": bool,            # no errors (engine exit + diagnostics)
       "stdout": str, "stderr": str, "command": str,   # legacy
       "engine": "iverilog"|"verilator",               # what actually ran
+      "scope": "syntax"|"lint",   # what that engine checks: iverilog is a
+                                  # syntax/elaboration check, not lint rules
       "diagnostics": [ {file, line, severity, message, code|None} ],
       "notes": [str],             # honest scope notes (see scope_modules below)
       "filesRead": [str],         # verilator only, and only when it completed
@@ -522,7 +524,7 @@ def run_linter(
         # "lint": real lint rules ran (verilator -Wall). "syntax": only syntax
         # and elaboration were checked (iverilog) — a clean result is NOT a
         # lint pass, and every consumer must be able to tell the two apart.
-        "scope": ENGINE_SCOPE[eng],
+        "scope": ENGINE_SCOPE.get(eng, "lint"),
         "diagnostics": diagnostics,
         "notes": notes,
     }
