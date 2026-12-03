@@ -93,6 +93,50 @@ class LowerResult:
 # lexical helpers
 # ---------------------------------------------------------------------------
 
+_STR_TOKEN = "_sc_sva_str_{}_"
+_STR_TOKEN_RE = re.compile(r"_sc_sva_str_(\d+)_")
+
+
+def _hide_strings(text: str) -> Tuple[str, List[str]]:
+    """String literals outside comments swapped for identifier placeholders.
+
+    The lowering parses blanked text but emits expressions; a placeholder
+    keeps ``x == "ab"`` intact through the rewrite (it is restored at the end)
+    while the parser never sees an operator or keyword inside a string.
+    Strings cannot span lines, so line numbers are unaffected."""
+    out: List[str] = []
+    strings: List[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(text[i:j])
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(text[i:j])
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"' and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n) if j < n and text[j] == '"' else j
+            out.append(_STR_TOKEN.format(len(strings)))
+            strings.append(text[i:j])
+            i = j
+        else:
+            j = i
+            while j < n and text[j] not in '"/':
+                j += 1
+            if j == i:
+                j = i + 1
+            out.append(text[i:j])
+            i = j
+    return "".join(out), strings
+
+
 def _blank_comments(text: str) -> str:
     """Comments and string literals replaced by spaces (newlines kept), so
     positions in the result index the original text one to one."""
@@ -211,6 +255,9 @@ def _sequence(expr: str) -> List[Tuple[int, str]]:
     what = _unsupported_in(expr)
     if what:
         raise _Unsupported(what)
+    if re.search(r"##(?!\s*\d+\b)", expr):
+        raise _Unsupported("a ## delay that is not a literal number (##N with a parameter "
+                           "or expression)")
     elems: List[Tuple[int, str]] = []
     offset = 0
     # Split on ##N at depth 0. A leading ##N (consequent "##2 b") is allowed.
@@ -383,8 +430,69 @@ def needs_lowering(text: str) -> bool:
     )
 
 
+_PROC_RE = re.compile(r"\b(always_ff|always_comb|always_latch|always|initial|final)\b")
+_EVENT_RE = re.compile(r"\s*@\s*(\*|\()")
+_EDGE_EVENT_RE = re.compile(r"^\(\s*(posedge|negedge)\s+([A-Za-z_][\w.]*)\s*\)$")
+_BEGIN_END_RE = re.compile(r"\b(begin|end)\b")
+_MAX_DEPTH = 65535
+
+
+def _match_begin(clean: str, i: int) -> int:
+    """Index just past the ``end`` closing the ``begin`` at ``clean[i]``, or -1."""
+    depth = 0
+    for m in _BEGIN_END_RE.finditer(clean, i):
+        depth += 1 if m.group(1) == "begin" else -1
+        if depth == 0:
+            return m.end()
+    return -1
+
+
+def _action_end(clean: str, k: int) -> int:
+    """``clean[k:]`` starts with ``else``: index just past the action block
+    (``else stmt;`` or ``else begin ... end``), or -1."""
+    j = k + 4
+    while j < len(clean) and clean[j].isspace():
+        j += 1
+    if re.match(r"begin\b", clean[j:]):
+        return _match_begin(clean, j)
+    semi = clean.find(";", j)
+    return -1 if semi < 0 else semi + 1
+
+
+def _procedural_blocks(clean: str) -> List[Tuple[int, int, Optional[_Clock]]]:
+    """(start, end, edge clock or None) of every always/initial body."""
+    blocks = []
+    for m in _PROC_RE.finditer(clean):
+        k = m.end()
+        clock = None
+        em = _EVENT_RE.match(clean, k)
+        if em:
+            if em.group(1) == "(":
+                close = _match_paren(clean, em.end() - 1)
+                if close < 0:
+                    continue
+                ev = _EDGE_EVENT_RE.match(clean[em.end() - 1:close + 1])
+                if ev:
+                    clock = _Clock(ev.group(1), ev.group(2))
+                k = close + 1
+            else:
+                k = em.end()
+        while k < len(clean) and clean[k].isspace():
+            k += 1
+        if re.match(r"begin\b", clean[k:]):
+            end = _match_begin(clean, k)
+        else:
+            semi = clean.find(";", k)
+            end = -1 if semi < 0 else semi + 1
+        if end > 0:
+            blocks.append((m.start(), end, clock))
+    return blocks
+
+
 def lower_sva(text: str, filename: str = "") -> LowerResult:
     """Rewrite the supported SVA subset in ``text``. Line count is preserved."""
+    original = text
+    text, strings = _hide_strings(text)
     where = f"{filename}:" if filename else "line "
     notes: List[str] = []
     clean = _blank_comments(text)
@@ -424,11 +532,15 @@ def lower_sva(text: str, filename: str = "") -> LowerResult:
         semi = clean.find(";", close)
         if close < 0 or semi < 0:
             continue
-        default_dis[module_of(m.start())] = clean[m.end():close].strip()
+        default_dis[module_of(m.start())] = text[m.end():close].strip()
         edits.append((m.start(), semi + 1, _blank(text, m.start(), semi + 1)))
 
-    # 2) property declarations without ports -> inlined at use.
+    # 2) property declarations without ports -> inlined at use. The
+    #    declaration is blanked at the end unless some use of it could not be
+    #    lowered (that use still needs it, and its note explains the failure).
     props: Dict[Tuple[Tuple[int, int], str], str] = {}
+    prop_spans: Dict[Tuple[Tuple[int, int], str], Tuple[int, int]] = {}
+    prop_failed: set = set()
     for m in _PROP_DECL_RE.finditer(clean):
         start = m.start()
         # Not "assert property (" — that is a use, matched by _STMT_RE.
@@ -447,55 +559,83 @@ def lower_sva(text: str, filename: str = "") -> LowerResult:
             notes.append(f"{where}{_line_of(text, start)}: property '{m.group(1)}' declares "
                          "local variables, which this lowering does not handle. " + _HELP)
             continue
-        props[(module_of(start), m.group(1))] = body
-        edits.append((start, end_m.end(), _blank(text, start, end_m.end())))
+        key = (module_of(start), m.group(1))
+        props[key] = text[m.end():end_m.start()].strip().rstrip(";").strip()
+        prop_spans[key] = (start, end_m.end())
 
     for m in re.finditer(r"\bsequence\s+([A-Za-z_]\w*)", clean):
         notes.append(f"{where}{_line_of(text, m.start())}: named sequence '{m.group(1)}' is "
                      "not supported by open Yosys or by this lowering; write it inline in the "
                      "property with ##N delays.")
 
-    # 3) the assertion statements.
-    declared: set = set()
+    procs = _procedural_blocks(clean)
+
+    def enclosing_proc(pos: int, end: int):
+        inner = None
+        for a, b, clk in procs:
+            if a < pos and end <= b and (inner is None or a > inner[0]):
+                inner = (a, b, clk)
+        return inner
+
+    # 3) the assertion statements. Code is built after the pass, once each
+    #    clock's deepest window is known, so the cycle counter is wide enough.
+    pending: List[Tuple[int, int, str, str, Tuple, _Clock, List[str], int, bool, int]] = []
     for m in _STMT_RE.finditer(clean):
         kind = m.group("kind")
         open_i = m.end() - 1
         close_i = _match_paren(clean, open_i)
         if close_i < 0:
             continue
-        # statement end: ';' directly, or an action block "else ...;" which is dropped.
+        # statement end: ';' directly, or an action block "else ..." which is dropped.
         k = close_i + 1
         while k < len(clean) and clean[k].isspace():
             k += 1
         if clean.startswith(";", k):
             stmt_end = k + 1
         elif re.match(r"else\b", clean[k:]):
-            semi = clean.find(";", k)
-            if semi < 0:
+            stmt_end = _action_end(clean, k)
+            if stmt_end < 0:
                 continue
-            stmt_end = semi + 1
         else:
             continue
         start = m.start()
         line = _line_of(text, start)
         mod = module_of(start)
 
-        # procedural form: "always @(posedge clk) assert property (...)"
+        # procedural forms: "always @(posedge clk) assert property (...)"
+        # replaces the always; an assertion inside a begin/end of a clocked
+        # always is lowered in place, under that always's clock.
         proc_clock = None
+        inline = False
         pm = _ALWAYS_PREFIX_RE.search(clean[max(0, start - 200):start])
         if pm:
             proc_clock = _Clock(pm.group(2), pm.group(3))
             start = start - (len(clean[max(0, start - 200):start]) - pm.start())
+        else:
+            enc = enclosing_proc(start, stmt_end)
+            if enc is not None:
+                if enc[2] is None:
+                    notes.append(f"{where}{line}: {kind} property inside a block with no "
+                                 "edge clock (always @*, always_comb, initial) is not lowered.")
+                    continue
+                proc_clock, inline = enc[2], True
         if overlaps(start, stmt_end):
             continue
 
-        body = clean[open_i + 1:close_i]
-        ident = body.strip()
-        if re.fullmatch(r"[A-Za-z_]\w*", ident) and (mod, ident) in props:
-            body = props[(mod, ident)]
+        body = text[open_i + 1:close_i]
         clock, body = _take_clock(body)
-        clock = clock or proc_clock or default_clock.get(mod)
         disable, body = _take_disable(body)
+        used = None
+        ident = _blank_comments(body).strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", ident) and (mod, ident) in props:
+            used = (mod, ident)
+            body = props[used]
+            inner_clock, body = _take_clock(body)
+            inner_dis, body = _take_disable(body)
+            clock = clock or inner_clock
+            disable = disable if disable is not None else inner_dis
+        body = _blank_comments(body)
+        clock = clock or proc_clock or default_clock.get(mod)
         if disable is None:
             disable = default_dis.get(mod)
 
@@ -504,26 +644,59 @@ def lower_sva(text: str, filename: str = "") -> LowerResult:
                 notes.append(f"{where}{line}: {kind} property has no clock (no @(...), no "
                              "default clocking); not lowered.")
             # an unclocked boolean property is accepted by Yosys as written
+            if used:
+                prop_failed.add(used)
             continue
 
         guard_name = f"_sc_sva_cycles_{clock.key()}"
         try:
             stmts, depth = _lower_property(kind, body, clock, disable, guard_name)
+            if depth > _MAX_DEPTH:
+                raise _Unsupported(f"a window of {depth} cycles (more than {_MAX_DEPTH})")
         except _Unsupported as exc:
             notes.append(f"{where}{line}: {kind} property uses {exc}, which open Yosys "
                          f"cannot read and this tool does not lower. {_HELP}")
+            if used:
+                prop_failed.add(used)
             continue
-
-        decl = ""
-        if depth and (mod, clock.key()) not in declared:
-            declared.add((mod, clock.key()))
-            decl = (f"reg [7:0] {guard_name} = 8'd0; always {clock.event()} "
-                    f"if ({guard_name} != 8'hff) {guard_name} <= {guard_name} + 8'd1; ")
+        # Reserve the span now so a later match cannot overlap it.
+        edits.append((start, stmt_end, ""))
         label = (m.group("label") or "").strip().rstrip(":").strip()
+        pending.append((start, stmt_end, kind, label, mod, clock, stmts, depth, inline, line))
+
+    # cycle counters: one per (module, clock), wide enough for the deepest
+    # window so a long ##N never sits behind a saturated counter.
+    depth_of: Dict[Tuple, int] = {}
+    for _, _, _, _, mod, clock, _, depth, _, _ in pending:
+        key = (mod, clock.key())
+        depth_of[key] = max(depth_of.get(key, 0), depth)
+    declared: set = set()
+    for start, stmt_end, kind, label, mod, clock, stmts, depth, inline, line in pending:
+        edits.remove((start, stmt_end, ""))
+        key = (mod, clock.key())
+        guard_name = f"_sc_sva_cycles_{clock.key()}"
+        decl = ""
+        if depth_of[key] and key not in declared:
+            declared.add(key)
+            w = max(8, depth_of[key].bit_length())
+            decl = (f"reg [{w - 1}:0] {guard_name} = {w}'d0; always {clock.event()} "
+                    f"if ({guard_name} != {{{w}{{1'b1}}}}) {guard_name} <= {guard_name} + {w}'d1; ")
         tag = f"/* sc-sva {label + ' ' if label else ''}line {line} */ "
-        code = tag + decl + f"always {clock.event()} begin " + " ".join(stmts) + " end"
         newlines = text.count("\n", start, stmt_end)
-        edits.append((start, stmt_end, code + "\n" * newlines))
+        if inline:
+            code = tag + "begin " + " ".join(stmts) + " end" + "\n" * newlines
+            edits.append((start, stmt_end, code))
+            if decl:
+                # a declaration cannot go inside the always: put it in front.
+                a = enclosing_proc(start, stmt_end)[0]
+                edits.append((a, a, decl))
+        else:
+            code = tag + decl + f"always {clock.event()} begin " + " ".join(stmts) + " end"
+            edits.append((start, stmt_end, code + "\n" * newlines))
+
+    for key, (a, b) in prop_spans.items():
+        if key not in prop_failed:
+            edits.append((a, b, _blank(text, a, b)))
 
     # 4) immediate "assert (x) else ...;" — drop the action block.
     for m in _IMM_ELSE_RE.finditer(clean):
@@ -531,19 +704,22 @@ def lower_sva(text: str, filename: str = "") -> LowerResult:
         close_i = _match_paren(clean, open_i)
         if close_i < 0:
             continue
-        rest = clean[close_i + 1:]
-        em = re.match(r"\s*else\b", rest)
+        em = re.match(r"\s*else\b", clean[close_i + 1:])
         if not em:
             continue
-        semi = clean.find(";", close_i)
-        a, b = close_i + 1, semi
-        if semi < 0 or overlaps(a, b + 1):
+        a = close_i + 1
+        end = _action_end(clean, a + em.end() - 4)
+        if end < 0 or overlaps(a, end):
             continue
-        edits.append((a, b, _blank(text, a, b)))
+        # keep the statement's ';' so "assert (x)" stays a statement
+        edits.append((a, end, _blank(text, a, end - 1) + ";"))
 
     if not edits:
-        return LowerResult(text, False, notes)
+        return LowerResult(original, False, notes)
     out = text
-    for a, b, rep in sorted(edits, key=lambda e: e[0], reverse=True):
+    # zero-length insertions sort after a same-position replacement so they
+    # land in front of it.
+    for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1] > e[0]), reverse=True):
         out = out[:a] + rep + out[b:]
-    return LowerResult(out, out != text, notes)
+    out = _STR_TOKEN_RE.sub(lambda mm: strings[int(mm.group(1))], out)
+    return LowerResult(out, out != original, notes)
