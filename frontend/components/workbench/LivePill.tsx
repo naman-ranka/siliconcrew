@@ -31,6 +31,7 @@ export const TOOL_LABELS: Record<string, string> = {
   retry_pd: "P&R",
   write_file: "Write",
   edit_file: "Write",
+  delete_file: "Delete",
   write_spec: "Spec",
 };
 
