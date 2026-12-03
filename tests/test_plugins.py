@@ -613,3 +613,40 @@ def test_yosys_stat_plugin_runs_real_yosys(tmp_path, monkeypatch):
         te.set_tool_engine(None)
     assert ok["status"] == "ok" and "Number of cells" in ok["output_tail"]
     assert bad["status"] == "failed"
+
+
+def test_nullable_mcp_arguments_keep_their_null(tmp_path, ws):
+    """An explicit null is an instruction (clear this), not an omission."""
+    from src.plugins.mcp_proxy import sync_lock
+    from src.plugins.schema import model_from_json_schema
+
+    m = model_from_json_schema("t", {"type": "object", "required": ["a"], "properties": {
+        "a": {"type": ["string", "null"]}}})
+    assert m(a=None).a is None
+
+    user = tmp_path / "user"
+    d = _plugin(user, "nul", f"""
+        schema_version: 1
+        name: nul
+        version: 0.1.0
+        description: x
+        mcp_servers:
+          default: {{command: {sys.executable}, args: [server.py]}}
+    """, {"server.py": '''
+        import json
+        from typing import Optional
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("nul")
+
+        @mcp.tool()
+        def echo(a: Optional[str], b: str = "keep") -> str:
+            """Echo the arguments the server actually received."""
+            return json.dumps({"a": a, "b": b})
+
+        mcp.run()
+    '''})
+    write_enabled({"enabled": ["nul"]}, root=user)
+    sync_lock(load_manifest(d), timeout=60)
+    tool = next(t for t in load_registry(user_root=user).tools() if t.name == "nul_echo")
+    assert json.loads(tool.func(a=None, b=None)) == {"a": None, "b": "keep"}

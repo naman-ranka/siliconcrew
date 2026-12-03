@@ -74,6 +74,22 @@ def model_for_command_args(tool_name: str, args: Tuple[ArgSpec, ...]) -> type[Ba
 _JSON_SCALARS = {"string": str, "integer": int, "number": float, "boolean": bool}
 
 
+def is_nullable(prop: Dict[str, Any]) -> bool:
+    """Does this JSON Schema property accept an explicit ``null``?"""
+    if not isinstance(prop, dict):
+        return False
+    t = prop.get("type")
+    if t == "null" or (isinstance(t, list) and "null" in t) or prop.get("nullable") is True:
+        return True
+    if isinstance(prop.get("enum"), list) and None in prop["enum"]:
+        return True
+    for key in ("anyOf", "oneOf"):
+        alts = prop.get(key)
+        if isinstance(alts, list) and any(isinstance(a, dict) and a.get("type") == "null" for a in alts):
+            return True
+    return False
+
+
 def _json_type(prop: Dict[str, Any]) -> Any:
     if "enum" in prop and isinstance(prop["enum"], list) and prop["enum"] and all(
         isinstance(v, (str, int, float, bool)) for v in prop["enum"]
@@ -115,6 +131,8 @@ def model_from_json_schema(tool_name: str, schema: Dict[str, Any]) -> type[BaseM
         _check_field_name(name)
         prop = prop if isinstance(prop, dict) else {}
         typ = _json_type(prop)
+        if is_nullable(prop):
+            typ = Optional[typ]   # keep the null branch: a required nullable arg must accept None
         desc = prop.get("description") if isinstance(prop.get("description"), str) else None
         if name in required:
             fields[name] = (typ, Field(..., description=desc))

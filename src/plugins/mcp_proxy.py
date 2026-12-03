@@ -45,7 +45,7 @@ from src.plugins.manifest import (
     PluginError,
     PluginManifest,
 )
-from src.plugins.schema import UnsupportedSchema, model_from_json_schema
+from src.plugins.schema import UnsupportedSchema, is_nullable, model_from_json_schema
 from src.tools.policy import policy
 
 LOCK_VERSION = 1
@@ -228,13 +228,18 @@ def _proxy_tool(plugin: PluginManifest, server: McpServerSpec, entry: Dict[str, 
         raise ValueError(f"proxied name {local!r} is not a valid tool name")
     model = model_from_json_schema(local, entry.get("inputSchema") or {})
     digest = entry["digest"]
+    nullable = {k for k, prop in ((entry.get("inputSchema") or {}).get("properties") or {}).items()
+                if is_nullable(prop)}
     p = server.policy
 
     def call(**kwargs: Any) -> str:
         from src.utils.workspace import get_workspace_path
 
         workspace = get_workspace_path()
-        args = {k: v for k, v in kwargs.items() if v is not None}
+        # None means "omitted" for a property that cannot be null (the Command
+        # Surface fills unset optionals with None); for a nullable property it
+        # is the caller's explicit null and must reach the server as one.
+        args = {k: v for k, v in kwargs.items() if v is not None or k in nullable}
         try:
             return _run_async(
                 _call_tool_async(_server_params(plugin, server, workspace), remote, args, digest),
