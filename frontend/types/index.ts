@@ -281,6 +281,9 @@ export interface LintResult {
   files: string[];
   /** Engine that actually ran (auto resolves to iverilog or verilator). */
   engine?: string | null;
+  /** What was checked: "lint" (verilator rules ran) or "syntax" (iverilog:
+   *  syntax and elaboration only). A passed "syntax" run is NOT a lint pass. */
+  scope?: "lint" | "syntax" | null;
   /** Advisory notes from the backend, on the same channel sim/synth use:
    *  which manifest files a file override left out, and — for a file-scoped
    *  lint — which instantiated modules were therefore not elaborated. */

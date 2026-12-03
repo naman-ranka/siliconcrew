@@ -22,6 +22,8 @@ added):
       "success": bool,            # no errors (engine exit + diagnostics)
       "stdout": str, "stderr": str, "command": str,   # legacy
       "engine": "iverilog"|"verilator",               # what actually ran
+      "scope": "syntax"|"lint",   # what that engine checks: iverilog is a
+                                  # syntax/elaboration check, not lint rules
       "diagnostics": [ {file, line, severity, message, code|None} ],
       "notes": [str],             # honest scope notes (see scope_modules below)
       "filesRead": [str],         # verilator only, and only when it completed
@@ -75,6 +77,12 @@ from typing import Any, Collection, Dict, List, Optional
 from src.tools.lint_rules import run_lint_rules
 
 ENGINES = ("auto", "iverilog", "verilator")
+ENGINE_SCOPE = {"iverilog": "syntax", "verilator": "lint"}
+IVERILOG_FALLBACK_NOTE = (
+    "verilator is not installed here, so engine 'auto' ran iverilog: a syntax and "
+    "elaboration check only. No lint rules ran (inferred latches, width mismatches, "
+    "unused or undriven signals were NOT checked)."
+)
 
 # iverilog stderr: "file.v:12: warning: ..." / "file.v:12: syntax error".
 # In both patterns `file` may begin with a Windows drive ("C:\..."): that colon
@@ -431,6 +439,10 @@ def run_linter(
             "unavailable": not resolved.get("invalid"),
         }
     eng = resolved["engine"]
+    # "auto" with no verilator lands on iverilog, which checks syntax and
+    # elaboration only. Its clean result used to read exactly like a lint
+    # pass; the scope is now part of the contract, and the fallback says so.
+    fell_back = (engine or "auto").lower() == "auto" and eng == "iverilog"
 
     if eng == "verilator":
         # -Wall: the point of using verilator; -Wno-fatal: report everything in
@@ -479,6 +491,8 @@ def run_linter(
     diagnostics.extend(run_lint_rules(verilog_files, cwd))
 
     notes: List[str] = []
+    if fell_back:
+        notes.append(IVERILOG_FALLBACK_NOTE)
     excused = 0
     if scope_modules:
         parsed = diagnostics
@@ -514,6 +528,10 @@ def run_linter(
         "stderr": raw["stderr"],
         "command": raw["command"],
         "engine": eng,
+        # "lint": real lint rules ran (verilator -Wall). "syntax": only syntax
+        # and elaboration were checked (iverilog) — a clean result is NOT a
+        # lint pass, and every consumer must be able to tell the two apart.
+        "scope": ENGINE_SCOPE.get(eng, "lint"),
         "diagnostics": diagnostics,
         "notes": notes,
     }
