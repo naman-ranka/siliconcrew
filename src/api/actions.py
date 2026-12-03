@@ -180,6 +180,43 @@ def _ui_log_result(
         pass
 
 
+def _log_ui_write(
+    workspace: str,
+    session_id: str,
+    rel_paths: List[str],
+    origin: str,
+    target_dir: Optional[str] = None,
+) -> None:
+    """Record a user write that did not go through ``/invoke`` (an upload or an
+    editor save) as one ``write_file`` call/result pair from actor ``ui``.
+
+    Names and sizes only — never file content: an uploaded netlist can be
+    megabytes and the log is read on every Activity refresh. A single-file
+    write also carries ``path`` so the client's "Open" button resolves it the
+    same way it does for the agent's write_file.
+    """
+    sizes: Dict[str, Optional[int]] = {}
+    for rel in rel_paths:
+        try:
+            sizes[rel] = os.path.getsize(os.path.join(workspace, rel))
+        except OSError:
+            sizes[rel] = None
+    args: Dict[str, Any] = {"origin": origin, "files": list(rel_paths)}
+    if target_dir is not None:
+        args["dir"] = target_dir
+    if len(rel_paths) == 1:
+        args["path"] = rel_paths[0]
+    call_id = _ui_log_call(workspace, session_id, "write_file", args)
+    noun = "file" if len(rel_paths) == 1 else "files"
+    verb = "Uploaded" if origin == "upload" else "Saved"
+    listed = ", ".join(rel_paths[:5]) + (f", +{len(rel_paths) - 5} more" if len(rel_paths) > 5 else "")
+    total = sum(v for v in sizes.values() if v is not None)
+    _ui_log_result(
+        workspace, session_id, "write_file", call_id,
+        f"{verb} {len(rel_paths)} {noun} ({total} bytes): {listed}",
+    )
+
+
 _SYNTH_STATUS_MAP = {
     "completed": "passed",
     "failed": "failed",
@@ -565,7 +602,10 @@ def build_actions_router(
             _err("invalid_path", f"Refusing to write outside the workspace: {target_dir}", status=400)
         os.makedirs(dest_dir, exist_ok=True)
 
-        saved: List[str] = []
+        # Check every destination before writing any: a refusal part-way
+        # through used to leave the earlier files on disk with no Activity
+        # event, since the event is logged only after the loop.
+        planned = []
         for upload in files:
             name = os.path.basename(upload.filename or "")
             if not name:
@@ -573,6 +613,10 @@ def build_actions_router(
             dest = os.path.join(dest_dir, name)
             if not is_within(workspace, dest):
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
+            planned.append((upload, dest))
+
+        saved: List[str] = []
+        for upload, dest in planned:
             content = await upload.read()
             with open(dest, "wb") as f:
                 f.write(content)
@@ -580,6 +624,13 @@ def build_actions_router(
             # files (it walks recursively) — so the caller's "stored but not
             # shown" comparison stays meaningful for subdirectory uploads.
             saved.append(os.path.relpath(dest, workspace).replace(os.sep, "/"))
+
+        # Invariant 3: a user gesture that mutates the workspace is an event.
+        # ONE call/result pair per upload gesture (not one per file), recorded
+        # as the write it is — so it buckets under "writes" and renders in the
+        # Activity dock and the agent shell like any other write.
+        if saved:
+            _log_ui_write(workspace, session_id, saved, origin="upload", target_dir=rel_dir or ".")
 
         # Files were written to the workspace above (outside run_scoped), so this
         # call must persist them → mutates=True even though read_manifest reads.
@@ -599,6 +650,10 @@ def build_actions_router(
                 file_ops.write_file(workspace, filename, body.content)
             except ValueError as exc:
                 return {"error": str(exc)}
+            # Same write path as the agent's write_file tool, so the same event
+            # name: an editor save is a workspace mutation the log must show.
+            rel = os.path.relpath(os.path.join(workspace, filename), workspace).replace(os.sep, "/")
+            _log_ui_write(workspace, session_id, [rel], origin="editor")
             return {"manifest": manifest_mod.read_manifest(workspace, session_id)}
 
         out = await run_scoped(session_id, workspace, work, _uid=uid, _id=identity, mutates=True)
