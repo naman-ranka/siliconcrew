@@ -90,6 +90,9 @@ def get_asap7_compat_model_files() -> List[str]:
     base_dir = os.path.join(os.path.dirname(__file__), "asap7_compat_models")
     files = [
         os.path.join(base_dir, "DFFASRHQNx1_behavioral.v"),
+        # Every other SEQ cell (flops, latches, scan flops, clock gates): the
+        # vendor views leave them X under Icarus, see the file header.
+        os.path.join(base_dir, "asap7_seq_behavioral.v"),
     ]
     return [f for f in files if os.path.exists(f)]
 
