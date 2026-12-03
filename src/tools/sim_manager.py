@@ -429,8 +429,8 @@ def run_sim_isolated(
     # one artifact that shows it. This NEVER changes the verdict (invariant 4:
     # no ambiguous verdicts — the pass/fail stays what the testbench printed);
     # it adds honest state beside it. No VCD -> fields stay None (unknown, not
-    # a fake false); oversized/unreadable VCDs report a "skipped" xScan status
-    # rather than pretending a full scan happened.
+    # a fake false); an oversized VCD is scanned up to the budget and says it
+    # was partial, an unreadable one reports "skipped" — never a pretend full scan.
     x_scan: Optional[Dict[str, Any]] = None
     if vcd_abs:
         try:
@@ -439,6 +439,8 @@ def run_sim_isolated(
             x_scan = {"status": "skipped (scan error)"}
     x_detected: Optional[bool] = None
     if x_scan is not None and x_scan.get("status") == "scanned":
+        # A partial scan that found X is still a finding; a partial scan that
+        # found none reports status "partial" and leaves this None (unknown).
         x_detected = bool(x_scan.get("xDetected"))
 
     status = _to_run_status(sim_result.get("status", "compile_failed"))
