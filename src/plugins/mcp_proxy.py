@@ -90,9 +90,14 @@ def _run_async(coro, timeout: int):
     threads that may or may not own an event loop, so the client session gets
     a private loop on a worker thread.
     """
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
         fut = pool.submit(asyncio.run, asyncio.wait_for(coro, timeout))
         return fut.result(timeout=timeout + 5)
+    finally:
+        # Never join a worker stuck in a server that ignores cancellation: the
+        # caller's deadline is the contract, the stray thread is reaped later.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 async def _list_tools_async(params) -> List[Dict[str, Any]]:

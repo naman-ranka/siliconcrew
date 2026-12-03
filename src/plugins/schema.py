@@ -55,6 +55,10 @@ def model_for_command_args(tool_name: str, args: Tuple[ArgSpec, ...]) -> type[Ba
         kwargs: Dict[str, Any] = {"description": a.description or None}
         if a.type == "identifier":
             kwargs["pattern"] = IDENTIFIER.pattern
+        if a.min is not None:
+            kwargs["ge"] = a.min
+        if a.max is not None:
+            kwargs["le"] = a.max
         if a.required:
             fields[a.name] = (typ, Field(..., **kwargs))
         else:

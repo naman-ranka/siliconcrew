@@ -67,7 +67,7 @@ _TOP_KEYS = frozenset({
 _RUNTIME_KEYS = frozenset({"image", "dockerfile", "native_binaries"})
 _UPSTREAM_KEYS = frozenset({"name", "url", "license"})
 _CMD_KEYS = frozenset({"name", "description", "command", "args", "timeout", "policy", "success"})
-_ARG_KEYS = frozenset({"type", "description", "required", "default", "choices", "exts", "flag"})
+_ARG_KEYS = frozenset({"type", "description", "required", "default", "choices", "exts", "flag", "min", "max"})
 _SUCCESS_KEYS = frozenset({"exit_codes", "pass_regex", "fail_regex"})
 _MCP_KEYS = frozenset({"command", "args", "env", "tool_prefix", "policy", "include", "timeout", "type"})
 _POLICY_KEYS = frozenset({"category", "protected", "mutates", "async_job", "surfaces", "attempt_role"})
@@ -88,7 +88,8 @@ ARG_TYPES: Dict[str, bool] = {
     "boolean": False,
     "enum": False,
 }
-IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,127}$")
+#: No ``$``: a bare ``a$HOME`` would be expanded by the shell, quoted or not.
+IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 ENUM_VALUE = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
 FLAG_VALUE = re.compile(r"^-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*(=[A-Za-z0-9_.+-]+)?$")
 
@@ -126,6 +127,8 @@ class ArgSpec:
     choices: Tuple[str, ...] = ()
     exts: Tuple[str, ...] = ()
     flag: Optional[str] = None
+    min: Optional[float] = None
+    max: Optional[float] = None
 
     @property
     def quoted(self) -> bool:
@@ -314,6 +317,15 @@ def _parse_arg(path: Path, where: str, name: str, data: Any) -> ArgSpec:
             raise _fail(path, f"{where}.{name}: 'flag' is only valid with type: boolean")
         if not isinstance(flag, str) or not FLAG_VALUE.match(flag):
             raise _fail(path, f"{where}.{name}.flag {flag!r} must look like '-x' or '--long-flag'")
+    bounds = {}
+    for key in ("min", "max"):
+        val = data.get(key)
+        if val is not None:
+            if typ not in ("integer", "number"):
+                raise _fail(path, f"{where}.{name}: '{key}' is only valid with type: integer / number")
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise _fail(path, f"{where}.{name}.{key} must be a number")
+        bounds[key] = val
     required = _bool(path, f"{where}.{name}.required", data.get("required"), False)
     default = data.get("default")
     if required and default is not None:
@@ -322,6 +334,7 @@ def _parse_arg(path: Path, where: str, name: str, data: Any) -> ArgSpec:
         name=name, type=typ,
         description=_str(path, f"{where}.{name}.description", data.get("description")),
         required=required, default=default, choices=tuple(choices), exts=tuple(exts), flag=flag,
+        min=bounds["min"], max=bounds["max"],
     )
 
 

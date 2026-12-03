@@ -85,14 +85,18 @@ def render_command(spec: CommandToolSpec, values: Dict[str, Any], workspace: str
         try:
             if a.type == "file":
                 rel = resolve_workspace_file(workspace, str(v), exts=a.exts or None)
-                rendered[a.name] = shlex.quote(rel)
+                rendered[a.name] = shlex.quote(_not_an_option(rel))
             elif a.type == "files":
                 items = v if isinstance(v, list) else [v]
                 rels = resolve_workspace_files(workspace, [str(x) for x in items], exts=a.exts or None)
                 if not rels and a.required:
                     raise CommandArgError(f"'{a.name}' needs at least one file")
-                rendered[a.name] = " ".join(shlex.quote(r) for r in rels)
+                rendered[a.name] = " ".join(shlex.quote(_not_an_option(r)) for r in rels)
             elif a.type == "string":
+                if str(v).startswith("-"):
+                    # shlex.quote stops shell injection, not OPTION injection:
+                    # '--output=/x' is one token the tool still parses as a flag.
+                    raise CommandArgError(f"'{a.name}' must not start with '-'")
                 rendered[a.name] = shlex.quote(str(v))
             elif a.type == "identifier":
                 if not isinstance(v, str) or not IDENTIFIER.match(v):
@@ -101,10 +105,12 @@ def render_command(spec: CommandToolSpec, values: Dict[str, Any], workspace: str
             elif a.type == "integer":
                 if isinstance(v, bool) or not isinstance(v, int):
                     raise CommandArgError(f"'{a.name}' must be an integer")
+                _check_bounds(a, v)
                 rendered[a.name] = str(v)
             elif a.type == "number":
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                     raise CommandArgError(f"'{a.name}' must be a finite number")
+                _check_bounds(a, v)
                 rendered[a.name] = repr(float(v))
             elif a.type == "enum":
                 if v not in a.choices or not ENUM_VALUE.match(str(v)):
@@ -117,6 +123,18 @@ def render_command(spec: CommandToolSpec, values: Dict[str, Any], workspace: str
         except FileResolutionError as exc:
             raise CommandArgError(str(exc)) from None
     return spec.command.format(**rendered)
+
+
+def _not_an_option(rel: str) -> str:
+    """A workspace path that a tool cannot mistake for a flag (a file named '-rf')."""
+    return "./" + rel if rel.startswith("-") else rel
+
+
+def _check_bounds(a, v) -> None:
+    if a.min is not None and v < a.min:
+        raise CommandArgError(f"'{a.name}' must be >= {a.min}")
+    if a.max is not None and v > a.max:
+        raise CommandArgError(f"'{a.name}' must be <= {a.max}")
 
 
 def _verdict(spec: CommandToolSpec, res: Dict[str, Any]) -> str:

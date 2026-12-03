@@ -47,7 +47,7 @@ tools:
       files: {{type: files, exts: [.v], required: true}}
       top: {{type: identifier, required: true}}
       flag: {{type: boolean, flag: --strict}}
-      jobs: {{type: integer, default: 2}}
+      jobs: {{type: integer, default: 2, min: 1, max: 64}}
     policy: {{category: verification, protected: false, mutates: false}}
     success: {{fail_regex: "^%Error"}}
 """
@@ -265,7 +265,17 @@ def test_a_broken_bundled_plugin_fails_loud(tmp_path):
         load_registry(bundled_root=bundled, user_root=tmp_path / "none")
 
 
-def test_hosted_refuses_user_code_plugins_without_the_flag(tmp_path, monkeypatch):
+@pytest.fixture
+def fresh_settings():
+    from src.platform_engines.settings import reset_settings_cache
+
+    reset_settings_cache()
+    yield
+    reset_settings_cache()
+
+
+@pytest.mark.parametrize("spelling", ["1", "true", "yes", "on", "TRUE"])
+def test_hosted_refuses_user_code_plugins_without_the_flag(tmp_path, monkeypatch, fresh_settings, spelling):
     user = tmp_path / "user"
     _plugin(user, "pyplug", """
         schema_version: 1
@@ -286,7 +296,8 @@ def test_hosted_refuses_user_code_plugins_without_the_flag(tmp_path, monkeypatch
     '''})
     _cmd_plugin(user)
     write_enabled({"enabled": ["pyplug", "fake-lint"]}, root=user)
-    monkeypatch.setenv("SILICONCREW_HOSTED", "true")
+    # Every spelling settings treats as hosted must close the gate too.
+    monkeypatch.setenv("SILICONCREW_HOSTED", spelling)
     reg = load_registry(user_root=user)
     assert not reg.get("pyplug").enabled and "ALLOW_CODE" in reg.get("pyplug").reason
     assert reg.get("fake-lint").enabled   # declarative command tools need no flag
@@ -355,12 +366,42 @@ def test_command_tool_schema_reaches_every_surface(tmp_path):
     ({"files": ["../../etc/passwd"], "top": "alu"}, "Invalid arguments"),
     ({"files": ["alu"], "top": "alu; rm -rf /"}, "identifier"),
     ({"files": ["nope"], "top": "alu"}, "Invalid arguments"),
+    ({"files": ["alu"], "top": "a$HOME"}, "identifier"),          # no shell expansion
+    ({"files": ["alu"], "top": "alu", "jobs": -1}, ">= 1"),        # declared min
 ])
 def test_command_tool_rejects_unsafe_arguments_before_running(tmp_path, ws, engine, args, needle):
     tool = _cmd_tool(tmp_path)
     out = json.loads(tool.func(**args))
     assert out["status"] == "error" and needle in out["summary"]
     assert engine.calls == []
+
+
+def test_a_file_named_like_a_flag_is_passed_as_a_path(tmp_path, ws, engine):
+    (ws / "-rf.v").write_text("module x; endmodule\n")
+    tool = _cmd_tool(tmp_path)
+    json.loads(tool.func(files=["-rf.v"], top="x"))
+    assert engine.calls[-1]["command"].endswith(" ./-rf.v")
+
+
+def test_a_string_cannot_smuggle_an_option(tmp_path):
+    from src.plugins.command_tool import CommandArgError, render_command
+
+    d = _plugin(tmp_path, "s", """
+        schema_version: 1
+        name: s
+        version: 1.0.0
+        description: x
+        runtime: {image: a/b:1}
+        tools:
+          - name: say
+            description: Say.
+            command: "echo {msg}"
+            args: {msg: {type: string, required: true}}
+    """)
+    spec = load_manifest(d).command_tools[0]
+    assert render_command(spec, {"msg": "hi there"}, str(tmp_path)) == "echo 'hi there'"
+    with pytest.raises(CommandArgError, match="must not start with"):
+        render_command(spec, {"msg": "--output=/etc/x"}, str(tmp_path))
 
 
 def test_command_tool_verdicts(tmp_path, ws, engine):

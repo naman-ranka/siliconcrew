@@ -65,7 +65,11 @@ def _allow_code() -> bool:
 
 
 def _hosted() -> bool:
-    return os.environ.get("SILICONCREW_HOSTED", "").strip().lower() in ("1", "true", "yes")
+    # The one answer to "is this hosted" — a private parse here once disagreed
+    # with settings on spellings like "on" and let code plugins through.
+    from src.platform_engines.settings import get_settings
+
+    return get_settings().hosted
 
 
 @dataclass

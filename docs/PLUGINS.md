@@ -108,11 +108,11 @@ tools:
 
 | arg `type` | schema | substituted as |
 |---|---|---|
-| `string` | string | `shlex.quote`d |
-| `file` | string | resolved in the workspace (path, basename or stem, with `exts`), then quoted |
-| `files` | list of strings | each resolved and quoted, space-joined |
-| `identifier` | string matching `^[A-Za-z_][A-Za-z0-9_$]*$` | bare |
-| `integer` / `number` | int / float | bare |
+| `string` | string, must not start with `-` | `shlex.quote`d |
+| `file` | string | resolved in the workspace (path, basename or stem, with `exts`), `./`-prefixed if it starts with `-`, then quoted |
+| `files` | list of strings | each resolved, `./`-prefixed if needed, quoted, space-joined |
+| `identifier` | string matching `^[A-Za-z_][A-Za-z0-9_]*$` (no `$`, so nothing for the shell to expand) | bare |
+| `integer` / `number` | int / float, optional `min` / `max` | bare |
 | `enum` | one of `choices` | bare |
 | `boolean` | bool | `flag` if true, else empty (`1`/`0` without a flag) |
 
@@ -120,7 +120,9 @@ tools:
 author.** The loader tracks shell quoting through the template and refuses a
 quoted type (`string`/`file`/`files`) placed inside quotes. `shlex.quote`
 output nested in `'...'` would end the outer quote, so that would be an
-injection. Bare types can sit inside a quoted script (like `{top_module}`
+injection. `shlex.quote` stops shell injection but not *option* injection,
+so a `string` may not start with `-` and a file path that does gets a `./`
+prefix. Bare types can sit inside a quoted script (like `{top_module}`
 above) because their validation admits no shell metacharacter. File arguments
 go through the same resolver as every core tool, so `../../etc/passwd` is
 refused before anything runs.
@@ -165,7 +167,10 @@ python -m src.plugins sync fake-eda     # prints + / - / ~ per tool; commit the 
   `mcp-tools.lock.json`, so every Codex subprocess, API worker and test does
   not start N servers to learn what exists.
 - **Rug-pull protection.** The lock pins each tool's name, description and
-  schema with a sha256 digest. At call time the live tool must still hash to
+  schema with a sha256 digest. (It pins what the agent is *told*, not what
+  the server *does*: `sync` plus a lock diff is not a review of the server's
+  code, and `env` in the manifest is passed through, so do not put secrets
+  there for a server you have not read.) At call time the live tool must still hash to
   the pinned digest, or the call is refused. A server cannot silently rewrite
   a tool description (that text is prompt) after review. A hand-edited lock
   fails the same check.
