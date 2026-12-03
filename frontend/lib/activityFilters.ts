@@ -34,6 +34,7 @@ export const TOOL_KIND_MAP: Record<string, Exclude<ActivityToolKind, "other">> =
   write_spec: "writes",
   write_file: "writes",
   edit_file: "writes",
+  delete_file: "writes",
 };
 
 /** Bucket a backend tool name into a feed kind. */
