@@ -30,7 +30,7 @@ history alone:
 * **an identical re-run**: the same check, with the same arguments, after no
   tool has changed a file. Simulation is deterministic; the result cannot
   differ, and the call spends a step of a 27-call turn to learn nothing.
-* **an error streak**: the same tool erroring three times in a row. A wrong
+* **an error streak**: the same tool erroring on each of its last three calls. A wrong
   argument or a missing file does not fix itself on the fourth try.
 
 And one softer shape, the fix-and-rerun treadmill: many failing verification
@@ -82,8 +82,13 @@ NOTE_PREFIX = "[loop guard]"
 
 #: Verdict words a check tool uses for "this did not pass".
 _FAILED_STATUSES = frozenset({
-    "failed", "error", "timeout", "test_failed", "compile_failed", "sim_failed",
+    "failed", "timeout", "test_failed", "compile_failed", "sim_failed",
 })
+
+#: Statuses that mean the run itself did not complete normally. A retry of
+#: one of these is legitimate (a Docker hiccup, a loaded host), so they are
+#: never remembered as "the result you already had".
+_UNSTABLE_STATUSES = frozenset({"timeout"})
 
 
 # --- what a tool IS, read from its own policy ------------------------------
@@ -92,11 +97,27 @@ _FAILED_STATUSES = frozenset({
 def _classes() -> Tuple[FrozenSet[str], FrozenSet[str]]:
     """(checks, changers), derived from the tools' declared policy.
 
+    See :func:`_classes_full`; this pair is what most rules need."""
+    checks, changers, _runs = _classes_full()
+    return checks, changers
+
+
+@lru_cache(maxsize=1)
+def _classes_full() -> Tuple[FrozenSet[str], FrozenSet[str], FrozenSet[str]]:
+    """(checks, changers, runs), derived from the tools' declared policy.
+
     * a CHECK produces a verdict about the design: the essential/verification
       tools that record a checkpoint attempt, and the verification tools that
       run something (cocotb, formal);
-    * a CHANGER alters what a check would see: anything recorded as an RTL
-      change, and any mutating manifest tool.
+    * a CHANGER alters what a check might see: every tool that declares
+      ``mutates`` and is not itself a check — file writes and edits, the
+      manifest, synthesis (a new netlist changes a post-synth simulation),
+      generated vectors and HLS output. Over-including is the safe direction:
+      a spurious changer only suppresses a note, a missing one produces a
+      false "nothing changed";
+    * a RUN is a check that executes the design (simulation, cocotb, formal) —
+      the subset the fix-and-rerun milestone counts. A lint failure is cheap
+      and is not a sign of a non-converging debug loop.
 
     Derived, not listed, so a renamed or new tool is classified by the same
     ``@policy`` that already decides where it appears.
@@ -104,15 +125,17 @@ def _classes() -> Tuple[FrozenSet[str], FrozenSet[str]]:
     try:
         from src.tools.wrappers import ALL_TOOLS, tool_policy
     except Exception:  # noqa: BLE001 - a guard must never break agent build
-        return frozenset(), frozenset()
-    checks, changers = set(), set()
+        return frozenset(), frozenset(), frozenset()
+    checks, changers, runs = set(), set(), set()
     for t in ALL_TOOLS:
         p = tool_policy(t)
         if p.category in ("essential", "verification") and (
             p.attempt_role == "checkpoint" or (p.category == "verification" and p.mutates)
         ):
             checks.add(t.name)
-        if p.attempt_role == "rtl_change" or (p.category == "manifest" and p.mutates):
+            if p.mutates:
+                runs.add(t.name)
+        elif p.mutates:
             changers.add(t.name)
     # A delegation can write files (a verify-tb child writes a testbench).
     try:
@@ -121,7 +144,7 @@ def _classes() -> Tuple[FrozenSet[str], FrozenSet[str]]:
         changers.update(subagent_tool_names())
     except Exception:  # noqa: BLE001
         pass
-    return frozenset(checks), frozenset(changers)
+    return frozenset(checks), frozenset(changers), frozenset(runs)
 
 
 # --- reading a result --------------------------------------------------------
@@ -136,30 +159,56 @@ def _text(content: Any) -> str:
     return str(content or "")
 
 
+def _json(msg: ToolMessage) -> Optional[dict]:
+    text = _text(msg.content).strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def is_tool_error(msg: ToolMessage) -> bool:
-    """The TOOL failed (bad argument, missing file, crash) — not the design."""
+    """The TOOL failed (bad argument, missing file, crash, a build that never
+    ran a test) — not the design. Structured results say so in their own
+    fields: cocotb reports ``status: "error"`` for a build or collection
+    failure, and edit_file reports ``success: false`` for a patch that did
+    not apply."""
     if getattr(msg, "status", None) == "error":
         return True
-    return _text(msg.content).lstrip().startswith(("Error:", "❌"))
+    if _text(msg.content).lstrip().startswith(("Error:", "❌")):
+        return True
+    data = _json(msg)
+    if data is not None:
+        if str(data.get("status", "")).lower() == "error":
+            return True
+        if data.get("success") is False:
+            return True
+    return False
 
 
 def is_failing_verdict(msg: ToolMessage) -> bool:
     """A check ran and the design did not pass it."""
     if is_tool_error(msg):
         return False
-    text = _text(msg.content).strip()
-    if text.startswith("{"):
-        try:
-            data = json.loads(text)
-        except ValueError:
-            data = None
-        if isinstance(data, dict):
-            for key in ("status", "simStatus"):
-                if str(data.get(key, "")).lower() in _FAILED_STATUSES:
-                    return True
-            return False
-    head = text[:400]
-    return any(marker in head for marker in ("FAILED", "DID NOT", "did not complete"))
+    data = _json(msg)
+    if data is not None:
+        return any(str(data.get(k, "")).lower() in _FAILED_STATUSES for k in ("status", "simStatus"))
+    # Prose results lead with their verdict ("Lint FAILED — ...", "SBY Formal
+    # FAILED ...", "... DID NOT TERMINATE"); judging the first line only keeps
+    # a quoted log line further down from flipping a pass.
+    first = _text(msg.content).strip().splitlines()[0] if _text(msg.content).strip() else ""
+    return any(marker in first for marker in ("FAILED", "DID NOT", "did not complete"))
+
+
+def _is_unstable(msg: ToolMessage) -> bool:
+    data = _json(msg)
+    if data is not None:
+        return any(str(data.get(k, "")).lower() in _UNSTABLE_STATUSES for k in ("status", "simStatus"))
+    first = _text(msg.content).strip().splitlines()[0] if _text(msg.content).strip() else ""
+    return "DID NOT" in first
 
 
 def _fingerprint(name: str, args: Any) -> str:
@@ -182,11 +231,13 @@ def _segment_start(messages: List[Any]) -> int:
 def notes_for(messages: List[Any]) -> Dict[int, List[str]]:
     """``{message index: [note, ...]}`` for the tool results that earn one.
 
-    Each result is judged only from what came before it in the segment, so
-    the answer for message k never changes as the conversation grows.
+    Each result is judged only from what came before it in ITS segment (the
+    state resets at every user message), and every segment of the history is
+    annotated, not only the current one. So the answer for message k never
+    changes as the conversation grows — within a turn or across turns — and
+    the prefix a provider caches stays byte-identical.
     """
-    checks, changers = _classes()
-    start = _segment_start(messages)
+    checks, changers, runs = _classes_full()
     calls: Dict[str, Tuple[str, Any]] = {}
     # fingerprint -> (verdict word, index) of the latest identical check
     # still valid (no change since)
@@ -195,8 +246,11 @@ def notes_for(messages: List[Any]) -> Dict[int, List[str]]:
     failing_runs = 0
     out: Dict[int, List[str]] = {}
 
-    for i in range(start, len(messages)):
+    for i in range(len(messages)):
         msg = messages[i]
+        if isinstance(msg, HumanMessage):
+            last_check, error_run, failing_runs = {}, {}, 0
+            continue
         if isinstance(msg, AIMessage):
             for call in getattr(msg, "tool_calls", None) or []:
                 if call.get("id"):
@@ -227,8 +281,8 @@ def notes_for(messages: List[Any]) -> Dict[int, List[str]]:
             error_run[name] = error_run.get(name, 0) + 1
             if error_run[name] == ERROR_STREAK:
                 notes.append(
-                    f"{NOTE_PREFIX} {name} has now returned an error {ERROR_STREAK} "
-                    "times in a row. Retrying will not fix it: read the error text, "
+                    f"{NOTE_PREFIX} {name} has returned an error on each of its last "
+                    f"{ERROR_STREAK} calls. Retrying will not fix it: read the error text, "
                     "check each argument against the tool description, confirm the "
                     "files it names exist (list them), or take a different route. If "
                     "the tool itself is broken, say so to the user."
@@ -237,7 +291,7 @@ def notes_for(messages: List[Any]) -> Dict[int, List[str]]:
             error_run[name] = 0
 
         # Rule: many failing verification runs without the user in between.
-        if name in checks and is_failing_verdict(msg):
+        if name in runs and is_failing_verdict(msg):
             failing_runs += 1
             if failing_runs % FAILING_RUN_MILESTONE == 0:
                 notes.append(
@@ -255,8 +309,11 @@ def notes_for(messages: List[Any]) -> Dict[int, List[str]]:
         if name in changers and not is_tool_error(msg):
             last_check.clear()
         if name in checks and not is_tool_error(msg):
-            verdict = "failed" if is_failing_verdict(msg) else "passed"
-            last_check[_fingerprint(name, args)] = (verdict, i)
+            if _is_unstable(msg):
+                last_check.pop(_fingerprint(name, args), None)
+            else:
+                verdict = "failed" if is_failing_verdict(msg) else "passed"
+                last_check[_fingerprint(name, args)] = (verdict, i)
 
         if notes:
             out[i] = notes
@@ -416,9 +473,15 @@ def unverified_writes(messages: List[Any]) -> List[str]:
         if name in checks:
             checked, pending = True, []
         elif name in changers and checked:
-            path = _written_path(args)
-            if path and path.lower().endswith(SOURCE_SUFFIXES) and path not in pending:
-                pending.append(path)
+            paths = [_written_path(args)]
+            data = _json(msg)
+            if data is not None and isinstance(data.get("files_changed"), list):
+                # edit_file's unified-diff form names no file in its arguments;
+                # its result lists every file the patch touched.
+                paths += [str(p) for p in data["files_changed"]]
+            for path in paths:
+                if path and path.lower().endswith(SOURCE_SUFFIXES) and path not in pending:
+                    pending.append(path)
     return pending if checked else []
 
 

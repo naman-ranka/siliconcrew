@@ -41,6 +41,9 @@ def test_checks_and_changers_are_derived_from_tool_policy():
     assert {"write_file", "edit_file", "write_spec", "update_manifest"} <= changers
     assert "read_file" not in checks | changers
     assert "run_subagents" in changers  # a child can write a testbench
+    # Every other mutating tool can change what a check sees: a new netlist,
+    # regenerated vectors, HLS output.
+    assert {"start_synthesis", "retry_pd", "run_python_analysis", "run_xls_flow"} <= changers
     assert not checks & changers
 
 
@@ -130,7 +133,7 @@ def test_the_third_consecutive_error_earns_one_note():
                  _result(f"e{i}", "read_file", f"Error: File x{i}.v does not exist.")]
     notes = lg.notes_for(msgs)
     assert list(notes) == [6]
-    assert "3 times in a row" in notes[6][0]
+    assert "each of its last 3 calls" in notes[6][0]
 
 
 def test_a_success_breaks_the_streak():
@@ -353,3 +356,78 @@ def test_the_gate_works_on_the_async_path():
     out = asyncio.run(graph.ainvoke({"messages": [("user", "go")]},
                                     {"configurable": {"thread_id": "t-gate4"}}))
     assert out["messages"][-1].content == "unverified"
+
+
+# --- review findings: what must NOT earn a note ---------------------------------
+
+def test_a_new_synthesis_run_invalidates_a_post_synth_check():
+    args = {"mode": "post_synth"}
+    msgs = [
+        HumanMessage("go"),
+        _call("a", "run_simulation", args), _result("a", "run_simulation", SIM_FAIL),
+        _call("s", "start_synthesis", {"top_module": "d"}), _result("s", "start_synthesis", "{}"),
+        _call("b", "run_simulation", args), _result("b", "run_simulation", SIM_FAIL),
+    ]
+    assert lg.notes_for(msgs) == {}
+
+
+def test_a_timed_out_run_may_be_retried_without_a_note():
+    t = json.dumps({"status": "timeout"})
+    msgs = [HumanMessage("go"),
+            _call("a", "cocotb_tool", {"python_module": "t"}), _result("a", "cocotb_tool", t),
+            _call("b", "cocotb_tool", {"python_module": "t"}), _result("b", "cocotb_tool", t)]
+    assert lg.notes_for(msgs) == {}
+
+
+def test_a_cocotb_build_error_is_a_tool_error_not_a_design_failure():
+    err = json.dumps({"status": "error", "summary": "no test ran"})
+    msg = _result("a", "cocotb_tool", err)
+    assert lg.is_tool_error(msg) and not lg.is_failing_verdict(msg)
+    msgs = [HumanMessage("go")]
+    for i in range(3):
+        msgs += [_call(f"c{i}", "cocotb_tool", {"python_module": f"t{i}"}),
+                 _result(f"c{i}", "cocotb_tool", err)]
+    notes = lg.notes_for(msgs)
+    assert list(notes) == [6] and "last 3 calls" in notes[6][0]
+
+
+def test_a_rejected_edit_is_a_tool_error():
+    assert lg.is_tool_error(_result("e", "edit_file", json.dumps({"success": False, "message": "no match"})))
+
+
+def test_lint_failures_do_not_count_as_failing_runs():
+    msgs = [HumanMessage("go")]
+    for i in range(lg.FAILING_RUN_MILESTONE):
+        msgs += [_call(f"w{i}", "write_file", {"filename": "d.v", "content": str(i)}),
+                 _result(f"w{i}", "write_file", "ok"),
+                 _call(f"l{i}", "linter_tool", {"verilog_files": ["d.v"]}),
+                 _result(f"l{i}", "linter_tool", "Lint FAILED — 1 error(s)")]
+    assert lg.notes_for(msgs) == {}
+
+
+def test_a_failure_word_quoted_below_the_verdict_line_does_not_flip_a_pass():
+    msg = _result("s", "sby_tool", "SBY Formal PASSED ✅ — property proven.\nOutput:\n... FAILED to open log, retried")
+    assert not lg.is_failing_verdict(msg)
+
+
+def test_notes_survive_into_later_turns():
+    """Cross-turn cache stability: an earlier turn's notes do not vanish when
+    the user speaks again."""
+    turn1 = [HumanMessage("go"),
+             _call("a", "run_simulation", {}), _result("a", "run_simulation", SIM_FAIL),
+             _call("b", "run_simulation", {}), _result("b", "run_simulation", SIM_FAIL),
+             AIMessage(content="stuck")]
+    later = turn1 + [HumanMessage("try again"),
+                     _call("c", "run_simulation", {}), _result("c", "run_simulation", SIM_FAIL)]
+    assert lg.notes_for(turn1) == {4: lg.notes_for(turn1)[4]}
+    assert lg.notes_for(later) == lg.notes_for(turn1)  # and the new turn starts clean
+
+
+def test_a_unified_diff_edit_is_seen_by_the_gate():
+    msgs = [HumanMessage("fix"),
+            _call("s", "run_simulation", {}), _result("s", "run_simulation", SIM_PASS),
+            _call("e", "edit_file", {"unified_diff": "--- a/rtl/d.v ..."}),
+            _result("e", "edit_file", json.dumps({"success": True, "files_changed": ["rtl/d.v"]}))]
+    assert lg.unverified_writes(msgs) == ["rtl/d.v"]
+    msgs[-1] = _result("e", "edit_file", json.dumps({"success": False, "files_changed": []}))
+    assert lg.unverified_writes(msgs) == []
