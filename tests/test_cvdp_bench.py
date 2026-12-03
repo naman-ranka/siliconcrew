@@ -396,3 +396,11 @@ def test_grade_rejects_two_run_dirs_for_one_problem(tmp_path, monkeypatch):
         dirs += ["--run-dir", str(d)]
     with pytest.raises(SystemExit):
         cli.main(["grade", "--dataset", str(ds_path), "--out", str(tmp_path / "o"), *dirs])
+
+
+def test_run_refuses_nonagentic_rows_that_would_leak_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.envmod, "doctor", lambda *a, **k: ({}, []))
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: pytest.fail("agent must not launch"))
+    fixture = FIXTURES / "cvdp_v1.1.0_example_nonagentic_code_generation_no_commercial_with_solutions.jsonl"
+    with pytest.raises(SystemExit, match="agentic CVDP datasets only"):
+        cli.main(["run", "--dataset", str(fixture), "--out", str(tmp_path / "o")])

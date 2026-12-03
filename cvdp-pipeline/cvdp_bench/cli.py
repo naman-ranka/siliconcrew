@@ -316,6 +316,11 @@ def cmd_run(args) -> int:
     rows = ds.select(ds.load(dpath), _ids(args.ids), args.category or None, args.max_problems)
     if not rows:
         raise SystemExit("no problems selected")
+    if any(r.get("patch_format") != "diff" for r in rows):
+        # The orchestrator's cvdp_agentic_jsonl handler only redacts the top-level `patch` field; a
+        # non-agentic row keeps its reference RTL in output.context, which the agent would see.
+        raise SystemExit("run supports agentic CVDP datasets only: non-agentic rows carry the reference "
+                         "solution in output.context, which the orchestrator does not redact")
     sel = gen.select_rows(gen.load_rows(dpath), [r["id"] for r in rows], None, 0)   # full ids, same order
     cfg = gen.build_config(rows=sel, name=args.name, dataset_yaml=gen.dataset_path_for_yaml(dpath), agent=args.agent,
                            model=args.model, flow=args.flow, mcp_server="rtl-codex", timeout=args.agent_timeout,
