@@ -223,6 +223,26 @@ class SessionManager:
         """
         return self._store.get_session(session_id, user_id=user_id)
 
+    # -------------------------------------------------------------------------
+    # MCP active session (hosted, #69)
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _active_key(user_id) -> str:
+        return user_id or ""
+
+    def get_active_session(self, user_id) -> str | None:
+        """The session ``user_id``'s MCP calls act on, durably — so a revision
+        roll or a request landing on another instance keeps it. Only returned
+        while the user still owns it (a deleted session reads as none)."""
+        sid = self._store.get_active_session(self._active_key(user_id))
+        if sid and not self.owns_session(sid, user_id):
+            return None
+        return sid
+
+    def set_active_session(self, user_id, session_id) -> None:
+        self._store.set_active_session(self._active_key(user_id), session_id, datetime.datetime.now())
+
     def owns_session(self, session_id, user_id) -> bool:
         """True iff ``session_id`` exists and is owned by ``user_id``.
 
