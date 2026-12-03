@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -40,7 +41,8 @@ def test_routes_with_relative_sources_and_env(tmp_path):
     res = run_cocotb(["dut.v"], "dut", "test_dut", cwd=_ws(tmp_path), timeout=55)
     call = eng.calls[-1]
     # Command materializes + runs the cocotb runner (engine-agnostic).
-    assert "base64 -d" in call["command"] and "python3" in call["command"]
+    # Natively it runs under this server's interpreter (tests/test_cocotb_native_interpreter.py).
+    assert "base64 -d" in call["command"] and sys.executable in call["command"]
     assert "/workspace" not in call["command"]
     assert call["cwd"] == str(tmp_path) and call["name_prefix"] == "sc_cocotb" and call["timeout"] == 55
     # Sources are workspace-relative (no /workspace, no abs path) in the env.
