@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 import urllib.request
 from datetime import datetime, timezone
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 STDROOT = "_stdcells"
 
@@ -138,16 +138,22 @@ def _is_sim_model_file(platform: str, filename: str) -> bool:
     return True
 
 
-def _download_file(url: str, dst: str, timeout_sec: int = 20) -> bool:
+def _download_file(url: str, dst: str, timeout_sec: int = 20, errors: Optional[List[str]] = None) -> bool:
+    """Download ``url`` to ``dst``. On failure returns False and, when given an
+    ``errors`` list, appends WHY (HTTP status, DNS/proxy/TLS error, timeout)."""
     try:
         with urllib.request.urlopen(url, timeout=timeout_sec) as r:
             data = r.read()
         if not data:
+            if errors is not None:
+                errors.append("empty response")
             return False
         with open(dst, "wb") as f:
             f.write(data)
         return True
-    except Exception:
+    except Exception as exc:
+        if errors is not None:
+            errors.append(f"{type(exc).__name__}: {exc}")
         return False
 
 
@@ -193,15 +199,16 @@ def _populate_asap7_pinned(cache_dir: str) -> Dict[str, List[str]]:
             urls.append(_github_raw(cfg["asap7_repo"], cfg["asap7_ref"], f"Verilog/{filename}"))
         dst = os.path.join(cache_dir, filename)
         ok = False
+        why: List[str] = []
         for url in urls:
             attempted.append(url)
-            if _download_file(url, dst):
+            if _download_file(url, dst, errors=why):
                 ok = True
                 added.append(filename)
                 existing.add(filename)
                 break
         if not ok:
-            failed.append(filename)
+            failed.append(f"{filename} ({why[-1]})" if why else filename)
 
     return {"added": added, "failed": failed, "attempted_urls": attempted}
 
@@ -228,8 +235,10 @@ def _populate_sky130_pinned(cache_dir: str) -> Dict[str, List[str]]:
     attempted.append(tar_url)
     with tempfile.TemporaryDirectory(prefix="sky130hd_src_") as tmp:
         tar_path = os.path.join(tmp, "sky130hd.tar.gz")
-        if not _download_file(tar_url, tar_path, timeout_sec=60):
-            return {"added": [], "failed": ["tarball_download_failed"], "attempted_urls": attempted}
+        why: List[str] = []
+        if not _download_file(tar_url, tar_path, timeout_sec=60, errors=why):
+            reason = why[0] if why else "unknown error"
+            return {"added": [], "failed": [f"tarball_download_failed ({reason})"], "attempted_urls": attempted}
 
         extract_root = os.path.join(tmp, "extract")
         os.makedirs(extract_root, exist_ok=True)
@@ -352,7 +361,18 @@ def bootstrap_stdcells(workspace: str, platform: str, image: str = "openroad/orf
             all_cached.append(os.path.join(cache_dir, name))
 
     if not all_cached:
-        raise FileNotFoundError(f"Bootstrap completed but found no .v files for platform '{platform}'")
+        # Say WHY: "found no .v files" alone hid a failed download (no network,
+        # a proxy refusal, a GitHub outage) behind what read like a packaging bug.
+        failed = pinned_result.get("failed") or []
+        urls = pinned_result.get("attempted_urls") or []
+        detail = ""
+        if failed:
+            detail += f" Failures: {'; '.join(str(f) for f in failed[:5])}."
+        if urls:
+            detail += f" Tried: {', '.join(urls[:3])}."
+        raise FileNotFoundError(
+            f"Bootstrap found no .v files for platform '{platform}'.{detail}"
+        )
 
     manifest_files = []
     for fpath in all_cached:
