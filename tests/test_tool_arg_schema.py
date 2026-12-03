@@ -144,7 +144,10 @@ def _supported_from_rejection(result: Dict[str, Any]) -> Set[str]:
 
 
 def _authorities(tmp_path) -> Dict[Tuple[str, str], Set[str]]:
-    from src.tools import run_linter, run_simulation, run_xls, synthesis_manager as sm
+    from src.plugins import plugin_module
+    from src.tools import run_linter, run_simulation, synthesis_manager as sm
+
+    run_xls = plugin_module("xls", "engine")   # the xls plugin's engine
 
     workspace = str(tmp_path)
 

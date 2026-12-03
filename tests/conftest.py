@@ -7,6 +7,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+# No test may see the developer's own plugins (~/.siliconcrew/plugins): the
+# plugin registry is loaded when src.tools.wrappers is imported — during
+# collection, before any fixture — so isolation has to happen here, at import.
+# Tests about user plugins pass their own roots to load_registry().
+os.environ["SILICONCREW_PLUGINS_DIR"] = os.path.join(ROOT, "tests", "fixtures", "no_user_plugins")
+
 
 @pytest.fixture(autouse=True)
 def _clear_synthesis_memory_state():

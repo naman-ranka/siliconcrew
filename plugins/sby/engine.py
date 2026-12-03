@@ -1,5 +1,7 @@
 """Run SymbiYosys (SBY) formal verification through the ToolEngine seam.
 
+Part of the bundled ``sby`` plugin (plugins/sby); was src/tools/run_sby.py.
+
 Execution is delegated to ``get_tool_engine()``:
   * **docker** (local default): the ``siliconcrew-sby`` container (sby + yosys + z3),
     named + hard-killed on timeout so a non-terminating proof cannot orphan a container.
@@ -24,7 +26,7 @@ import tempfile
 
 from src.platform_engines.tool_engine import get_tool_engine, local_image_exists
 
-DEFAULT_SBY_IMAGE = "siliconcrew-sby:latest"   # openroad/orfs + z3 (build: docker build -t siliconcrew-sby:latest - < Dockerfile.sby)
+DEFAULT_SBY_IMAGE = "siliconcrew-sby:latest"   # openroad/orfs + z3 (build: python -m src.plugins build sby)
 DEFAULT_TIMEOUT = 110                           # under codex's ~120s MCP tool-call limit
 INSTALLED_SOLVER = "z3"                         # the solver guaranteed present in both images
 _UNAVAILABLE_SOLVERS = ("boolector", "btor", "yices")  # not installed; rewrite to z3
@@ -183,7 +185,8 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         except OSError:
             pass
         return _err(f"Formal image '{image}' is not built on this server. Build it with: "
-                    f"docker build -t {image} - < Dockerfile.sby", command)
+                    f"python -m src.plugins build sby  (or: docker build -t {image} - < "
+                    "plugins/sby/Dockerfile)", command)
 
     try:
         res = engine.run(

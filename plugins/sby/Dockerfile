@@ -6,7 +6,9 @@
 #   - yices2  : best-effort; provides the default solver so a bare `smtbmc` engine works too
 #
 # Build (no build context needed):
-#   docker build -t siliconcrew-sby:latest - < Dockerfile.sby
+#   python -m src.plugins build sby
+# or, by hand from the repo root:
+#   docker build -t siliconcrew-sby:latest - < plugins/sby/Dockerfile
 FROM openroad/orfs:latest
 
 USER root

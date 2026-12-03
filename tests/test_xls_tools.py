@@ -5,18 +5,17 @@ import subprocess
 
 import pytest
 
-from src.tools.run_xls import (
-    XLS_IMAGE,
-    validate_delay_model,
-    validate_generator,
-    validate_identifier,
-    validate_nonnegative_int,
-    validate_safe_relative_path,
-)
-from src.tools.wrappers import (
-    get_workspace_path,
-    run_xls_flow,
-)
+from src.plugins import plugin_module
+from src.tools.wrappers import get_workspace_path
+
+_xls = plugin_module("xls", "engine")   # the xls plugin's engine (was src/tools/run_xls.py)
+XLS_IMAGE = _xls.XLS_IMAGE
+validate_delay_model = _xls.validate_delay_model
+validate_generator = _xls.validate_generator
+validate_identifier = _xls.validate_identifier
+validate_nonnegative_int = _xls.validate_nonnegative_int
+validate_safe_relative_path = _xls.validate_safe_relative_path
+run_xls_flow = plugin_module("xls", "tools").run_xls_flow
 
 
 def _docker_image_available(image: str) -> bool:
