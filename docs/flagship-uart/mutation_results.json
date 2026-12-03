@@ -1,0 +1,53 @@
+[
+  {
+    "mutant": "M1 tx_ready only when idle (no zero-gap TX)",
+    "sim_run": "sim_0001",
+    "verdict": "test_failed",
+    "sample_errors_from_log_tail": [
+      "[80625000] ERROR: TX frames not back-to-back (start spacing 1610.00 ns)",
+      "[82235000] ERROR: TX frames not back-to-back (start spacing 1610.00 ns)"
+    ]
+  },
+  {
+    "mutant": "M2 RX assembles bits MSB-first",
+    "sim_run": "sim_0002",
+    "verdict": "test_failed",
+    "sample_errors_from_log_tail": [
+      "[192675000] ERROR: RX byte 86: got c9, expected 93",
+      "[194325000] ERROR: RX byte 87: got 20, expected 04"
+    ]
+  },
+  {
+    "mutant": "M3 RX skips start-bit glitch re-check",
+    "sim_run": "sim_0003",
+    "verdict": "test_failed",
+    "sample_errors_from_log_tail": [
+      "[223835000] ERROR: RX byte 103: got ff, expected xx",
+      "ERROR: T6 glitch produced a frame"
+    ]
+  },
+  {
+    "mutant": "M4 overrun flag never raised",
+    "sim_run": "sim_0004",
+    "verdict": "test_failed",
+    "sample_errors_from_log_tail": [
+      "ERROR: T7 overrun: pulses=0 rx_valid=1 rx_data=22",
+      "ERROR: coverage bin 7 never hit"
+    ]
+  },
+  {
+    "mutant": "M5 RX samples at bit end, not midpoint",
+    "sim_run": "sim_0005",
+    "verdict": "test_failed",
+    "sample_errors_from_log_tail": [
+      "[114455000] ERROR: T3 RX burst: 38 bytes expected, 36 received",
+      "[116545000] ERROR: RX byte 38: got 5d, expected d3"
+    ]
+  },
+  {
+    "mutant": "baseline (no mutation)",
+    "sim_run": "sim_0006",
+    "verdict": "test_passed",
+    "sample_errors_from_log_tail": []
+  }
+]

@@ -263,6 +263,16 @@ describe("runCommand request bodies", () => {
     expect(useStore.getState().toasts.some((t) => t.title === "Lint passed")).toBe(true);
   });
 
+  it("lint: a syntax-only (iverilog) pass is not called a lint pass", async () => {
+    vi.mocked(workbenchApi.lint).mockResolvedValue({
+      ok: true, ...PASSING_LINT, engine: "iverilog", scope: "syntax",
+    });
+    await runCommand("lint");
+    const titles = useStore.getState().toasts.map((t) => t.title);
+    expect(titles).toContain("Syntax OK (no lint rules ran) (iverilog)");
+    expect(titles.some((t) => t.startsWith("Lint passed"))).toBe(false);
+  });
+
   it("sim sends the manifest-default simTop on the fast path", async () => {
     vi.mocked(workbenchApi.simulate).mockResolvedValue({ run: SIM_RUN, manifestWarnings: [] });
     await runCommand("sim");

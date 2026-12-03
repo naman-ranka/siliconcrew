@@ -1,0 +1,12 @@
+import sys, klayout.lay as lay, klayout.db as db
+gds, lyp, out, w, h = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+v = lay.LayoutView()
+v.set_config("background-color", "#0b0f14")
+v.set_config("grid-visible", "false")
+v.set_config("text-visible", "false")
+v.load_layout(gds, True)
+v.load_layer_props(lyp)
+v.max_hier()
+v.zoom_fit()
+v.save_image(out, w, h)
+print("ok", out)

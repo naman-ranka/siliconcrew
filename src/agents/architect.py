@@ -222,7 +222,8 @@ def architect_middleware():
     Order is outermost-first for the wrap hooks, so the reasoning strip runs
     before compaction: compaction then counts tokens on the message list the
     model will really be sent, rather than on blocks that were about to be
-    dropped anyway.
+    dropped anyway. The loop guard sits between them, and the crash recovery
+    hook wraps only tool calls.
 
     Two rules this list is held to, both enforced by tests:
 
@@ -242,7 +243,28 @@ def architect_middleware():
        on this point: with approximate counting it holds no model at all, and
        with model counting it would borrow the REQUEST's model, never its own.
     """
-    return [ReasoningStripMiddleware(), *context_compaction_middleware()]
+    from src.agents.loop_guards import (
+        LoopGuardMiddleware,
+        ToolCrashRecoveryMiddleware,
+        VerificationGateMiddleware,
+    )
+
+    return [
+        ReasoningStripMiddleware(),
+        # After the strip, before compaction: the guard reads tool results
+        # before compaction blanks old ones, and compaction then counts the
+        # notes it added. Both are wrap-style and stateless (rule 1 below).
+        LoopGuardMiddleware(),
+        # Asks the model once, inside the same model call, before it ends a
+        # turn on a source change no check has seen. Usage of both calls is
+        # charged to the returned message (rule 2 below: no middleware spends
+        # outside the turn's accounting).
+        VerificationGateMiddleware(),
+        # Tool-side only: an exception escaping a tool becomes an error result
+        # instead of ending the turn. See src/agents/loop_guards.py.
+        ToolCrashRecoveryMiddleware(),
+        *context_compaction_middleware(),
+    ]
 
 
 def architect_tool_list(model_name, api_key, read_only: bool):

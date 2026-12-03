@@ -1,0 +1,161 @@
+{
+  "run_id": "synth_0001",
+  "dispatched_at": "2026-12-03T05:02:43.562335+00:00",
+  "timeout_sec": 3600,
+  "created_at": "2026-12-03T05:02:43.569906+00:00",
+  "backend": "local_docker",
+  "status": "failed",
+  "current_stage": "final",
+  "max_stage": "finish",
+  "platform": "sky130hd",
+  "top_module": "uart_core",
+  "input_files": [
+    "uart_tx.v",
+    "uart_rx.v",
+    "uart_core.v"
+  ],
+  "spec_file": "uart_core_spec.yaml",
+  "requested_clock_period_ns": 10.0,
+  "effective_clock_period_ns": 10.0,
+  "clock_period_ns": 10.0,
+  "clock_source": "requested",
+  "sdc_time_unit": "ns",
+  "constraints_mode": "auto",
+  "utilization": 40,
+  "aspect_ratio": 1.0,
+  "core_margin": 4.0,
+  "pd_parameters": {
+    "utilization": 40,
+    "aspect_ratio": 1.0,
+    "core_margin": 4.0
+  },
+  "auto_checks": {
+    "constraints": "pass",
+    "signoff": "pass",
+    "equiv": "fail",
+    "timing": "pass"
+  },
+  "check_notes": "Artifact/log guardrails passed (see summary_metrics) | run failed on: equiv | timing met (worst slack +7.54 ns)",
+  "constraints_note": "Explicit requested clock override applied on spec clock port 'clk'.",
+  "stages": {
+    "constraints": {
+      "status": "completed",
+      "artifacts": {}
+    },
+    "synth": {
+      "status": "completed",
+      "artifacts": {
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/1_synth.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/1_synth.sdc",
+        "stat_report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/synth_stat.txt"
+      }
+    },
+    "floorplan": {
+      "status": "completed",
+      "artifacts": {
+        "report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/2_floorplan_final.rpt",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/2_floorplan.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/2_floorplan.sdc"
+      }
+    },
+    "place": {
+      "status": "completed",
+      "artifacts": {
+        "log": "<workspace>/synth_runs/synth_0001/orfs_logs/sky130hd/uart_core/base/3_3_place_gp.json",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/3_place.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/3_place.sdc"
+      }
+    },
+    "cts": {
+      "status": "completed",
+      "artifacts": {
+        "report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/4_cts_final.rpt",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/4_cts.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/4_cts.sdc"
+      }
+    },
+    "grt": {
+      "status": "completed",
+      "artifacts": {
+        "report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/congestion.rpt",
+        "log": "<workspace>/synth_runs/synth_0001/orfs_logs/sky130hd/uart_core/base/5_1_grt.log",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/5_1_grt.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/5_1_grt.sdc"
+      }
+    },
+    "route": {
+      "status": "completed",
+      "artifacts": {
+        "report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/5_route_drc.rpt",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/5_route.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/5_route.sdc"
+      }
+    },
+    "finish": {
+      "status": "completed",
+      "artifacts": {
+        "report": "<workspace>/synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/6_finish.rpt",
+        "odb": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.odb",
+        "sdc": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.sdc",
+        "netlist": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.v",
+        "gds": "<workspace>/synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.gds"
+      }
+    }
+  },
+  "provenance": {
+    "repo_commit": "4620d795fb1e39abc5dfdf055fd8207e80a7d19e",
+    "orfs_image_digest": null,
+    "pdk": "sky130hd",
+    "iverilog_version": "12.0",
+    "num_cores": 4,
+    "prompt_version": "v3",
+    "prompt_sha": "sha256:920546f87e2c2f5a4e3807061986ea43d84072f646e570683ddace6dcd296e6d",
+    "skills_loaded": [
+      "pareto-sweep",
+      "pd-diagnosis",
+      "self-verification-standard",
+      "sim-failure-debug",
+      "xls-dslx-frontend"
+    ],
+    "skills_sha": "sha256:7ac024323666e8fa40a8de8faea8592bc28dad8e2b46341b182b46250f05f15c",
+    "skills_disabled": [],
+    "tool_set": null,
+    "context_edit": "clear_tool_uses:trigger=100000,keep=3"
+  },
+  "docker_command": "docker run --rm -v <workspace>/synth_runs/synth_0001:/workspace -v <workspace>/synth_runs/synth_0001/orfs_results:/OpenROAD-flow-scripts/flow/results -v <workspace>/synth_runs/synth_0001/orfs_logs:/OpenROAD-flow-scripts/flow/logs -v <workspace>/synth_runs/synth_0001/orfs_reports:/OpenROAD-flow-scripts/flow/reports -w /OpenROAD-flow-scripts/flow openroad/orfs:latest bash -c make -B DESIGN_CONFIG=/workspace/config.mk",
+  "docker_success": true,
+  "docker_stdout_tail": "3abc86\n4_1_cts                .odb          0        0     1.00       22 9bb05b8491\n4_1_cts                .sdc                                       ab78c3d6b0\n4_rsz_lec                            0        0     1.00       22 N/A\n5_1_grt                .odb          2        7     3.15      162 df698f1c3a\n5_1_grt                .sdc                                       ab78c3d6b0\n5_2_route              .odb         15       20     1.30      445 8a016cd855\n5_2_route              .sdc                                       ab78c3d6b0\n5_3_fillcell           .odb          0        0     0.96      107 1fb38352ce\n5_3_fillcell           .sdc                                       ab78c3d6b0\n6_1_fill               .odb          0        0     0.96      104 1fb38352ce\n6_1_fill               .sdc                                       ab78c3d6b0\n6_1_merge                            0        0     1.00      101 N/A\n6_final_lec            .v            0        0     1.00       22 061679a909\n6_report                             0        0     1.00       22 N/A\nwrite_binary_libs                    0        0     1.00       81 N/A\nTotal                               18       34     1.38      445\n",
+  "docker_stderr_tail": ".50[h:]min:sec. CPU time: user 0.36 sys 0.22 (116%). Peak memory: 108828KB.\nElapsed time: 0:00.23[h:]min:sec. CPU time: user 0.19 sys 0.04 (98%). Peak memory: 107632KB.\nElapsed time: 0:00.98[h:]min:sec. CPU time: user 0.81 sys 0.29 (111%). Peak memory: 246072KB.\nElapsed time: 0:00.77[h:]min:sec. CPU time: user 0.66 sys 0.13 (101%). Peak memory: 229452KB.\nElapsed time: 0:00.71[h:]min:sec. CPU time: user 0.61 sys 0.12 (103%). Peak memory: 227772KB.\nElapsed time: 0:02.70[h:]min:sec. CPU time: user 2.60 sys 0.15 (101%). Peak memory: 255020KB.\nElapsed time: 0:02.11[h:]min:sec. CPU time: user 6.57 sys 0.08 (315%). Peak memory: 166524KB.\nElapsed time: 0:15.13[h:]min:sec. CPU time: user 19.17 sys 0.49 (129%). Peak memory: 456324KB.\nElapsed time: 0:00.28[h:]min:sec. CPU time: user 0.21 sys 0.06 (98%). Peak memory: 110056KB.\nElapsed time: 0:00.26[h:]min:sec. CPU time: user 0.22 sys 0.03 (98%). Peak memory: 107436KB.\nElapsed time: 0:00.31[h:]min:sec. CPU time: user 0.27 sys 0.04 (98%). Peak memory: 109284KB.\nElapsed time: 0:01.85[h:]min:sec. CPU time: user 1.69 sys 0.27 (105%). Peak memory: 172560KB.\nElapsed time: 0:00.28[h:]min:sec. CPU time: user 0.25 sys 0.03 (99%). Peak memory: 103920KB.\n",
+  "netlist_path": null,
+  "sim_contract": {
+    "schema_version": 1,
+    "mode": "post_synth",
+    "platform": "sky130hd",
+    "top": "uart_core",
+    "netlist": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.v",
+    "netlist_origin": "synthesis",
+    "stdcell_platform": "sky130hd",
+    "stdcell_manifest_version": null
+  },
+  "equiv_note": "yosys equivalence failed: ERROR: Module `\\sky130_fd_sc_hd__dfxtp_1' referenced in module `\\uart_core' in cell `\\u_tx.shreg[8]$_SDFFE_PN1P_' is not part of the design.\n",
+  "stdcell_manifest_version": null,
+  "stdcell_files_used": [],
+  "summary_metrics": {
+    "area_um2": 2827.712,
+    "cell_count": 303,
+    "wns_ns": 0.0,
+    "tns_ns": 0.0,
+    "power_uw": 564.0,
+    "power_mw": 0.564,
+    "fmax_mhz": 406.52,
+    "worst_slack_ns": 7.54,
+    "clock_period_min_ns": 2.46,
+    "timing_met": true,
+    "timing_corner": "TT (typical)",
+    "timing_note": null,
+    "metrics_schema_version": 3
+  },
+  "next_action": "Use search_logs_tool with error/timing queries and fix RTL/constraints.",
+  "finished_at": "2026-12-03T05:03:21.160905+00:00",
+  "elapsed_sec": 37.6
+}

@@ -7,8 +7,11 @@ from src.tools import synthesis_manager as sm
 from src.tools.spec_manager import DesignSpec, PortSpec, save_yaml_file
 
 
-def _fixture_workspace() -> str:
-    return os.path.join(os.path.dirname(__file__), "fixtures", "manager_runtime_workspace")
+def _fixture_workspace(tmp_path) -> str:
+    # A scratch workspace, not a tracked fixture: the job below rewrites it.
+    ws = str(tmp_path / "ws")
+    os.makedirs(ws)
+    return ws
 
 
 def _reset_workspace(workspace: str) -> None:
@@ -47,8 +50,8 @@ def _wait_for_terminal(run_id: str, workspace: str) -> dict:
     raise AssertionError("job did not reach terminal status")
 
 
-def test_stage_metadata_runtime_records_completed_stages(monkeypatch):
-    workspace = _fixture_workspace()
+def test_stage_metadata_runtime_records_completed_stages(monkeypatch, tmp_path):
+    workspace = _fixture_workspace(tmp_path)
     _reset_workspace(workspace)
 
     design = os.path.join(workspace, "counter.v")

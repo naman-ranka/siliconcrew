@@ -34,6 +34,50 @@ _UNAVAILABLE_SOLVERS = ("boolector", "btor", "yices")  # not installed; rewrite 
 _HDL_EXT = (".sv", ".v", ".svh", ".vh")
 
 
+class SbyPolicyError(ValueError):
+    """A .sby that asks for something a formal run never needs and that would
+    run code or touch files outside the workspace. Refused before sby starts."""
+
+
+# Yosys commands that run programs, load code, or write files. A formal
+# [script] reads and elaborates the design; none of these belong in one, and
+# each is a code-execution or file-write primitive on the server.
+_DENIED_YOSYS = {
+    "exec", "shell", "tcl", "script", "plugin", "python", "tee", "show", "viz", "dump",
+}
+
+
+def _check_script_line(line: str) -> None:
+    for cmd in line.split(";"):
+        toks = cmd.strip().split()
+        if not toks:
+            continue
+        head = toks[0].lower()
+        if head.startswith("!") or head in _DENIED_YOSYS or head.startswith("write") \
+                or head.startswith("--pycode"):
+            raise SbyPolicyError(
+                f"[script] command '{toks[0]}' is not allowed in a formal run here: a formal script "
+                "reads and elaborates the design (read -formal, prep -top, chparam, hierarchy, ...) and "
+                "must not run programs or write files."
+            )
+        # Options that name a program/script to run or a file to write
+        # (abc -exe/-script, sat -dump_vcd, select -write, ...).
+        bad = [t for t in toks[1:] if t.lower() in ("-exe", "-script")
+               or t.lower().startswith(("-dump", "-write"))]
+        if bad:
+            raise SbyPolicyError(
+                f"[script] option '{bad[0]}' on '{toks[0]}' is not allowed in a formal run here "
+                "(it runs a program or writes a file)."
+            )
+
+
+def _check_inside(path: str, workdir: str, what: str) -> None:
+    from src.utils.paths import is_within
+
+    if not is_within(workdir, path if os.path.isabs(path) else os.path.join(workdir, path)):
+        raise SbyPolicyError(f"{what} '{path}' is outside the workspace; list workspace files only.")
+
+
 def _index_basenames(workdir: str) -> dict:
     """basename -> [workspace-relative paths] for every HDL file under workdir (skips hidden/sby dirs)."""
     idx: dict[str, list[str]] = {}
@@ -83,6 +127,15 @@ def _normalize_sby(text: str, workdir: str, sby_dir: str):
 
     for raw in text.splitlines():
         s = raw.strip()
+        if s.lower().startswith("--pycode"):
+            # sby exec()s these blocks as Python inside its own process.
+            raise SbyPolicyError(
+                "--pycode-begin-- blocks are not allowed: sby runs them as Python on the server. "
+                "Write the [tasks]/[script] lines out explicitly instead."
+            )
+        file_sec = re.match(r"^\[file\s+([^\]]+)\]", s, re.I)
+        if file_sec:
+            _check_inside(file_sec.group(1).strip(), workdir, "[file] section name")
         head = re.match(r"^\[(\w+)\]", s)
         if head:
             section = head.group(1).lower()
@@ -96,9 +149,15 @@ def _normalize_sby(text: str, workdir: str, sby_dir: str):
                 out.append(f"smtbmc {INSTALLED_SOLVER}")
                 notes.append(f"engine '{s}' -> 'smtbmc {INSTALLED_SOLVER}'")
                 continue
+        if s and not s.startswith("#") and section == "script":
+            _check_script_line(s)
         if s and not s.startswith("#") and section == "files":
             toks = s.split()
+            if len(toks) > 1:
+                _check_inside(toks[0], workdir, "[files] destination")
             res, how = _resolve_file(toks[-1], workdir, sby_dir, bn)
+            if res is not None:
+                _check_inside(res, workdir, "[files] source")
             if res is None:
                 missing.append(f"{toks[-1]} ({how})")
                 out.append(raw)
@@ -115,6 +174,8 @@ def _normalize_sby(text: str, workdir: str, sby_dir: str):
             for t in toks:
                 if t.lower().endswith(_HDL_EXT):
                     res, how = _resolve_file(t, workdir, sby_dir, bn)
+                    if res is not None:
+                        _check_inside(res, workdir, "[script] read")
                     bnm = os.path.basename(res or t)
                     if res:
                         script_refs[bnm] = res
@@ -162,7 +223,10 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
     except OSError as e:
         return _err(f"could not read {sby_file}: {e}")
 
-    norm, missing, notes = _normalize_sby(text, workdir, sby_dir)
+    try:
+        norm, missing, notes = _normalize_sby(text, workdir, sby_dir)
+    except SbyPolicyError as exc:
+        return _err(str(exc))
     if missing:
         return _err(
             f"SBY [files] not found from the workspace root ({workdir}): {', '.join(missing)}. "
