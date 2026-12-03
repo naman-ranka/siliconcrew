@@ -319,6 +319,40 @@ class RTLDesignMCPServer:
         except Exception:
             return self.session_manager.get_workspace_path(session_id)
 
+    def _workspace_provider(self):
+        from src.platform_engines.workspace_provider import get_workspace_provider
+
+        return get_workspace_provider()
+
+    def _workspaces_are_remote(self) -> bool:
+        """True when workspaces live in a durable store and are only
+        materialized on an instance by an explicit hydration (hosted). A
+        provider with ``sync`` has such a store; self-host's does not."""
+        try:
+            return callable(getattr(self._workspace_provider(), "sync", None))
+        except Exception:
+            return False
+
+    def _materialize_for_read(self, session_id: str) -> str:
+        """Hydrate ``session_id``'s workspace on this instance and return it.
+
+        The resource surface used to stat the provider's scratch path directly
+        (#78). Tools hydrate through ``session_request_scope``; resources never
+        did, so on a cold instance (or any instance but the last one to run a
+        tool for the session) a real workspace listed as empty and every file
+        read was "File not found". This is the same ``workspace_for`` a tool
+        call performs: on an unchanged workspace it is one small manifest GET.
+        Read-only: nothing is synced back. Self-host's provider just returns
+        the directory."""
+        try:
+            provider = self._workspace_provider()
+        except Exception:
+            return self.workspace_path(session_id)
+        materialize = getattr(provider, "workspace_for", None)
+        if not callable(materialize):
+            return self.workspace_path(session_id)
+        return materialize(session_id)
+
     def _resource_sessions(self) -> list[str]:
         """Sessions this MCP identity may see through the RESOURCE surface —
         mirrors the tool path's scoping so resources can't leak past the same
@@ -383,20 +417,32 @@ class RTLDesignMCPServer:
         # Add resources for each session THIS identity may see (bound session /
         # owner-scoped / all) — not every tenant's sessions.
         sessions = self._resource_sessions()
+        # Hosted: a workspace is on this instance's disk only after a hydration,
+        # and hydrating every listed session to enumerate its files would cost
+        # one store round-trip per session on a browse. Listing whatever stale
+        # or empty scratch happens to be here is the silent-empty bug (#78), so
+        # the listing names the session and says how to get its files instead.
+        remote = self._workspaces_are_remote()
         for session_id in sessions:
             workspace = self.workspace_path(session_id)
             encoded_session_id = quote(session_id, safe="")
             
             # Session info resource
+            description = f"Workspace and metadata for session {session_id}"
+            if remote:
+                description += (
+                    ". Files are not enumerated in this listing; read this "
+                    "resource to load the workspace and get its file list."
+                )
             resources.append(Resource(
                 uri=f"rtl://session/{encoded_session_id}",
                 name=f"Session: {session_id}",
-                description=f"Workspace and metadata for session {session_id}",
+                description=description,
                 mimeType="application/json"
             ))
             
             # List files in session
-            if os.path.exists(workspace):
+            if not remote and os.path.exists(workspace):
                 for filename in os.listdir(workspace):
                     filepath = os.path.join(workspace, filename)
                     if os.path.isfile(filepath):
@@ -449,18 +495,22 @@ class RTLDesignMCPServer:
                 session_id = unquote(encoded_session_id)
                 filename = unquote(encoded_filename)
                 self._assert_session_readable(session_id)  # scope BEFORE touching the workspace
-                workspace = self.workspace_path(session_id)
+                workspace = await asyncio.to_thread(self._materialize_for_read, session_id)
                 filepath = os.path.join(workspace, filename)
 
-                if not os.path.exists(filepath):
-                    raise ValueError(f"File not found: {filename}")
-
+                # Containment BEFORE existence: checked the other way round, a
+                # "../other/x" read answered "File not found" vs "Access
+                # denied" and so told the caller what exists outside the
+                # workspace.
                 real_workspace = os.path.realpath(workspace)
                 real_file = os.path.realpath(filepath)
                 # Exact-or-under (with os.sep) so a sibling like `<ws>_other`
                 # can't slip past a bare prefix match.
                 if not (real_file == real_workspace or real_file.startswith(real_workspace + os.sep)):
                     raise ValueError("Access denied")
+
+                if not os.path.isfile(filepath):
+                    raise ValueError(f"File not found: {filename}")
 
                 with open(filepath, "r", errors="ignore") as f:
                     content = f.read()
@@ -481,7 +531,7 @@ class RTLDesignMCPServer:
                 self._assert_session_readable(session_id)  # scope BEFORE reading metadata/files
                 # Session metadata
                 meta = self.session_manager.get_session_metadata(session_id)
-                workspace = self.workspace_path(session_id)
+                workspace = await asyncio.to_thread(self._materialize_for_read, session_id)
                 
                 files = []
                 if os.path.exists(workspace):
