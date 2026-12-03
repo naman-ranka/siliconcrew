@@ -27,6 +27,7 @@ from src.tools.file_patch import apply_unified_patch
 # sites in this file resolve the workspace via get_workspace_path().
 from src.utils.workspace import get_workspace_path, resolve_in_workspace
 from src.utils.session_context import current_session_id
+from src.utils.session_manager import ActiveSessionNotSaved
 
 # ONE file-value resolution contract for every tool that takes a file name:
 # ws-relative path, basename, or basename-without-extension all resolve the
@@ -1885,9 +1886,15 @@ def create_session_tool(session_name: str, model_name: Optional[str] = "claude-v
             project_id=project_id or None,
             user_id=host.scoped_user_id(),
         )
-        host.current_session = session_id
         workspace = host.workspace_path(session_id)
         project_line = f"\nProject: {project_id}" if project_id else ""
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return (
+                f"⚠️ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
+                f"but it is NOT active: {exc}. Call set_active_session('{session_id}') to retry."
+            )
         return (
             f"✅ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
             "This session is now active."
@@ -1943,7 +1950,10 @@ def set_active_session(session_id: str) -> str:
         return f"❌ Session '{session_id}' not found."
     workspace = host.workspace_path(session_id)
 
-    host.current_session = session_id
+    try:
+        host.current_session = session_id
+    except ActiveSessionNotSaved as exc:
+        return f"❌ Did not switch sessions: {exc}. The previous session is still active; retry."
     return (
         f"✅ Switched to session '{session_id}'\nWorkspace: {workspace}\n"
         "All tools will now use this workspace."
@@ -2012,7 +2022,10 @@ def inject_architect_prompt(session_id: Optional[str] = "") -> str:
         if not host.session_manager.owns_session(session_id, host.scoped_user_id()):
             return f"❌ Session '{session_id}' not found."
         workspace = host.workspace_path(session_id)
-        host.current_session = session_id
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return f"❌ Could not activate session '{session_id}': {exc}. Retry."
     else:
         # No session named: fall back to the active one ONLY if this caller owns
         # it. Reading the process-global pointer here is how tenant B learned

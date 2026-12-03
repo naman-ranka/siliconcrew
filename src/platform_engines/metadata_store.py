@@ -86,6 +86,11 @@ class MetadataStore(Protocol):
     # when the deployed web sign-in moves to WorkOS. Returns rows moved.
     def reassign_user(self, old_user_id: str, new_user_id: str) -> int: ...
 
+    # hosted MCP active session (#69): which session a user's MCP calls act on.
+    # Keyed per user ("" = self-host's single local user); None clears it.
+    def get_active_session(self, user_key: str) -> Optional[str]: ...
+    def set_active_session(self, user_key: str, session_id: Optional[str], now: Any) -> None: ...
+
 
 class DuplicateProject(Exception):
     pass
@@ -154,6 +159,15 @@ class SqliteMetadataStore:
                     runtime TEXT NOT NULL DEFAULT 'langchain',
                     created_at TIMESTAMP,
                     last_active TIMESTAMP
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS mcp_active_session (
+                    user_key TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    updated_at TIMESTAMP
                 )
                 """
             )
@@ -555,6 +569,26 @@ class SqliteMetadataStore:
             conn.commit()
         return total
 
+    def get_active_session(self, user_key):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT session_id FROM mcp_active_session WHERE user_key = ?", (user_key,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def set_active_session(self, user_key, session_id, now):
+        with self._connect() as conn:
+            if session_id is None:
+                conn.execute("DELETE FROM mcp_active_session WHERE user_key = ?", (user_key,))
+            else:
+                conn.execute(
+                    "INSERT INTO mcp_active_session (user_key, session_id, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(user_key) DO UPDATE SET session_id = excluded.session_id, "
+                    "updated_at = excluded.updated_at",
+                    (user_key, session_id, now),
+                )
+            conn.commit()
+
     @staticmethod
     def _owner_clause(user_id):
         return (" AND user_id = ?", (user_id,)) if user_id is not None else ("", ())
@@ -651,6 +685,32 @@ class PostgresMetadataStore:
                 "CREATE INDEX IF NOT EXISTS idx_thread_session_active "
                 "ON chat_threads(session_id, last_active)"
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS mcp_active_session (
+                    user_key TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ
+                )
+                """
+            )
+            conn.commit()
+
+    def get_active_session(self, user_key):
+        row = self._one("SELECT session_id FROM mcp_active_session WHERE user_key = %s", (user_key,))
+        return row["session_id"] if row else None
+
+    def set_active_session(self, user_key, session_id, now):
+        with self._connect() as conn, conn.cursor() as cur:
+            if session_id is None:
+                cur.execute("DELETE FROM mcp_active_session WHERE user_key = %s", (user_key,))
+            else:
+                cur.execute(
+                    "INSERT INTO mcp_active_session (user_key, session_id, updated_at) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (user_key) DO UPDATE SET session_id = EXCLUDED.session_id, "
+                    "updated_at = EXCLUDED.updated_at",
+                    (user_key, session_id, now),
+                )
             conn.commit()
 
     def create_project(self, slug, name, created_at, user_id=None):

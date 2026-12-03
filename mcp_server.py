@@ -55,7 +55,7 @@ from src.tools.wrappers import (
     tools_on_surface,
 )
 from src.utils.session_context import SessionContext, session_scope
-from src.utils.session_manager import SessionManager
+from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
@@ -192,7 +192,9 @@ class RTLDesignMCPServer:
         db_path = os.path.join(_data_dir, "state.db")
         
         self.session_manager = SessionManager(base_dir=workspace_dir, db_path=db_path)
-        self.current_session = None  # Track active session
+        # Active session per caller (see the ``current_session`` property).
+        # Must exist before anything reads or assigns current_session.
+        self._active_by_user: dict[str, str | None] = {}
         self.codex_tools = codex_tools  # Expose Codex-only MCP helpers when enabled
         # 4B (hosted-latency plan): when the parent process owns the once-per-
         # turn workspace sync (the Codex engine sets this env key for the bound
@@ -231,6 +233,58 @@ class RTLDesignMCPServer:
 
         # Register handlers using decorators
         self._setup_handlers()
+
+    # --- The active session (#69, REVIEW_FINDINGS P0 #1) ----------------------
+    # This used to be one plain attribute. On hosted, the streamable-HTTP
+    # transport multiplexes every tenant through this one object, so it was a
+    # single pointer shared by all users (the last set_active_session won, and
+    # everyone else's next call failed the ownership re-check), and it lived in
+    # process memory, so every revision roll or request landing on another
+    # instance answered "No active session" until the user re-selected. The
+    # transport is stateless (no Mcp-Session-Id), so the caller's identity is
+    # the only per-connection key there is: the pointer is now per user, and on
+    # hosted it is persisted in the metadata store and read back per call.
+    # Self-host / stdio keep it in this process's memory, per process, exactly
+    # as before: two local clients each keep their own active session.
+
+    def _active_key(self) -> str:
+        try:
+            return self.scoped_user_id() or ""
+        except Exception:
+            return ""
+
+    @property
+    def current_session(self):
+        if self.bound_session:
+            return self.bound_session
+        key = self._active_key()
+        if getattr(self, "_hosted", False):
+            try:
+                sid = self.session_manager.get_active_session(key or None)
+            except Exception:
+                # Store unreachable: the last value this instance knew for this
+                # user, never another user's.
+                return self._active_by_user.get(key)
+            self._active_by_user[key] = sid
+            return sid
+        return self._active_by_user.get(key)
+
+    @current_session.setter
+    def current_session(self, session_id):
+        if self.bound_session:
+            return  # pinned: the getter always answers the bound session
+        key = self._active_key()
+        if getattr(self, "_hosted", False):
+            try:
+                self.session_manager.set_active_session(key or None, session_id)
+            except Exception as exc:
+                # Not confirmed anywhere: the next request may land on another
+                # instance that never saw it, so the caller has to say so
+                # rather than report a switch that did not happen.
+                raise ActiveSessionNotSaved(
+                    f"the session store is unavailable, so '{session_id}' was not made active ({exc})"
+                ) from exc
+        self._active_by_user[key] = session_id
 
     def _resolve_identity(self):
         """Resolve the MCP session identity (token in hosted, else local)."""
@@ -748,7 +802,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # condition. (The same fact is stated once at connect time in
         # SERVER_INSTRUCTIONS; a client that ignored or never read those still
         # gets a way forward here.)
-        if not self.current_session:
+        # Read once: on hosted every read is a metadata-store lookup, and one
+        # call must act on one answer even if a concurrent call switches it.
+        active_session = self.current_session
+        if not active_session:
             return [TextContent(type="text", text=(
                 f"❌ No active session, so '{name}' has no workspace to act on. "
                 "A session is a workspace holding one design. Call "
@@ -757,17 +814,16 @@ Tools act on this session's workspace; files you create are stored there."""
                 f"'{name}'."
             ))]
 
-        # Defense in depth (F1 root cause 3): current_session is a process-global
-        # field on the single hosted server that multiplexes all users, so a
-        # concurrent request from another tenant can flip it underneath this
-        # caller between their set_active_session and this dispatch. Re-verify
-        # ownership before touching any workspace. Bound (Codex) mode is already
-        # constrained to one owner-validated session, so it is exempt. The
-        # durable fix is to request-scope current_session (REVIEW_FINDINGS P0 #1).
+        # Defense in depth (F1 root cause 3): current_session is now keyed per
+        # user (and durable on hosted), so another tenant can no longer flip it.
+        # Ownership is still re-verified before touching any workspace, because
+        # a stored pointer can outlive the session or its ownership. Bound
+        # (Codex) mode is already constrained to one owner-validated session,
+        # so it is exempt.
         if (
             self._hosted
             and not self.bound_session
-            and not self.session_manager.owns_session(self.current_session, self.scoped_user_id())
+            and not self.session_manager.owns_session(active_session, self.scoped_user_id())
         ):
             return [TextContent(type="text", text="❌ No active session for this user. Select one with set_active_session.")]
 
@@ -789,7 +845,6 @@ Tools act on this session's workspace; files you create are stored there."""
         
         # Execute the tool
         tool_func = tool_map[name]
-        active_session = self.current_session
         # Pre-resolved path for the ONE place events may still be written
         # outside the bound scope: the scope-entry failure fallback in the
         # except handler below. Both normal-path events (call AND result) are
