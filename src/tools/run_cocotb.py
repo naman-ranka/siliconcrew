@@ -23,6 +23,8 @@ import base64
 import json
 import os
 import re
+import shlex
+import sys
 import uuid
 
 from src.platform_engines.tool_engine import get_tool_engine
@@ -230,8 +232,15 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
     uid = uuid.uuid4().hex[:8]
     runner_path = f"/tmp/sc_cocotb_runner_{uid}.py"
     b64 = base64.b64encode(_RUNNER.encode()).decode()
-    # Same command under both engines: materialize the runner, then run it in cwd.
-    command = f"echo {b64} | base64 -d > {runner_path} && python3 {runner_path}"
+    engine = get_tool_engine()
+    docker = _is_docker_engine(engine)
+    # Materialize the runner, then run it in cwd. In the container that is the
+    # image's python3. Natively it is this server's own interpreter: a bare
+    # `python3` resolves on PATH, which on a virtualenv install (server started
+    # as venv/bin/python, venv not activated) is the system Python, without
+    # cocotb, and every run ended "No module named 'cocotb'".
+    python = "python3" if docker else shlex.quote(sys.executable or "python3")
+    command = f"echo {b64} | base64 -d > {runner_path} && {python} {runner_path}"
     env = {
         "SC_SOURCES": json.dumps(sources),
         "SC_TOPLEVEL": toplevel,
@@ -242,8 +251,7 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
         "SC_RUN_TAG": uid,
     }
 
-    engine = get_tool_engine()
-    if coverage and not _is_docker_engine(engine):
+    if coverage and not docker:
         # The native engine runs whatever verilator/cocotb is on PATH, which is
         # not the pinned pair the coverage image exists to guarantee. Numbers
         # from an unknown toolchain, reported as measured, are worse than none.
@@ -292,6 +300,9 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
         "timed_out": timed_out,
         "stdout": stdout,
         "stderr": stderr,
+        # Where it ran: "docker" is the grader's pinned image, "native" is the
+        # toolchain on this server's PATH. A verdict should say which.
+        "engine": "docker" if docker else "native",
         "command": res.get("command", command),
     }
     if coverage:
