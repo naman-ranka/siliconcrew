@@ -103,6 +103,32 @@ def test_store_outage_falls_back_to_this_users_last_value(make_server, monkeypat
     assert server.current_session is None  # never another user's value
 
 
+def test_a_switch_the_store_did_not_save_is_not_confirmed(make_server, monkeypatch):
+    """Review follow-up: a failed write used to be swallowed, so the tool said
+    "Switched" while the durable pointer still named the old session — and the
+    next successful read (here, or on another instance) silently went back."""
+    actor = {"uid": "alice"}
+    server = make_server(True, actor)
+    old = server.session_manager.create_session("old", user_id="alice")
+    new = server.session_manager.create_session("new", user_id="alice")
+    server.current_session = old
+
+    real_set = server.session_manager.set_active_session
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db down")
+
+    monkeypatch.setattr(server.session_manager, "set_active_session", boom)
+    out = _text(asyncio.run(server.call_tool("set_active_session", {"session_id": new})))
+    assert "Switched" not in out and "Did not switch" in out, out
+    assert server.current_session == old  # what every instance agrees on
+
+    monkeypatch.setattr(server.session_manager, "set_active_session", real_set)
+    out = _text(asyncio.run(server.call_tool("set_active_session", {"session_id": new})))
+    assert "Switched" in out
+    assert server.current_session == new
+
+
 def test_self_host_keeps_one_active_session_per_process(make_server):
     """Two local stdio clients each keep their own selection (unchanged)."""
     actor = {"uid": None}

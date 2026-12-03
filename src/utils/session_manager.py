@@ -11,6 +11,11 @@ from src.platform_engines.metadata_store import (
 )
 
 
+
+class ActiveSessionNotSaved(RuntimeError):
+    """The active-session pointer could not be persisted. On hosted another
+    instance would not see the switch, so callers must not confirm it."""
+
 class SessionManager:
     """Owns the session/project *filesystem* layout; delegates all relational
     metadata to a swappable :class:`MetadataStore` (SQLite for self-host, Cloud
@@ -241,7 +246,9 @@ class SessionManager:
         return sid
 
     def set_active_session(self, user_id, session_id) -> None:
-        self._store.set_active_session(self._active_key(user_id), session_id, datetime.datetime.now())
+        self._store.set_active_session(
+            self._active_key(user_id), session_id, datetime.datetime.now(datetime.timezone.utc)
+        )
 
     def owns_session(self, session_id, user_id) -> bool:
         """True iff ``session_id`` exists and is owned by ``user_id``.

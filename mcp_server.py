@@ -55,7 +55,7 @@ from src.tools.wrappers import (
     tools_on_surface,
 )
 from src.utils.session_context import SessionContext, session_scope
-from src.utils.session_manager import SessionManager
+from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
@@ -274,12 +274,17 @@ class RTLDesignMCPServer:
         if self.bound_session:
             return  # pinned: the getter always answers the bound session
         key = self._active_key()
-        self._active_by_user[key] = session_id
         if getattr(self, "_hosted", False):
             try:
                 self.session_manager.set_active_session(key or None, session_id)
             except Exception as exc:
-                print(f"Warning: could not persist the active MCP session: {exc}", file=sys.stderr)
+                # Not confirmed anywhere: the next request may land on another
+                # instance that never saw it, so the caller has to say so
+                # rather than report a switch that did not happen.
+                raise ActiveSessionNotSaved(
+                    f"the session store is unavailable, so '{session_id}' was not made active ({exc})"
+                ) from exc
+        self._active_by_user[key] = session_id
 
     def _resolve_identity(self):
         """Resolve the MCP session identity (token in hosted, else local)."""
@@ -752,13 +757,12 @@ Tools act on this session's workspace; files you create are stored there."""
                 f"'{name}'."
             ))]
 
-        # Defense in depth (F1 root cause 3): current_session is a process-global
-        # field on the single hosted server that multiplexes all users, so a
-        # concurrent request from another tenant can flip it underneath this
-        # caller between their set_active_session and this dispatch. Re-verify
-        # ownership before touching any workspace. Bound (Codex) mode is already
-        # constrained to one owner-validated session, so it is exempt. The
-        # durable fix is to request-scope current_session (REVIEW_FINDINGS P0 #1).
+        # Defense in depth (F1 root cause 3): current_session is now keyed per
+        # user (and durable on hosted), so another tenant can no longer flip it.
+        # Ownership is still re-verified before touching any workspace, because
+        # a stored pointer can outlive the session or its ownership. Bound
+        # (Codex) mode is already constrained to one owner-validated session,
+        # so it is exempt.
         if (
             self._hosted
             and not self.bound_session
