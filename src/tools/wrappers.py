@@ -1090,6 +1090,57 @@ def edit_file(
     return json.dumps(result, indent=2)
 
 
+@tool(parse_docstring=True)
+@policy(category="editing", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True,
+        attempt_role="rtl_change")
+def delete_file(filename: str) -> str:
+    """
+    Deletes ONE file from the workspace — the way to remove a stale or
+    duplicate source (an old copy that still declares the same module, a
+    scratch testbench) instead of emptying it with write_file, which leaves a
+    zero-byte file the manifest still lists.
+    Refuses, deleting nothing: a path outside the workspace, a directory, a
+    file that does not exist, manifest.json (use update_manifest), and files
+    under run directories (sim_runs/, synth_runs/, orfs_*) or hidden
+    directories, which are the record of past runs.
+    Returns JSON: `success`, `deleted`, `bytes`, `role` (the manifest role the
+    file had), and the manifest's `synthTop`, `simTop` and `manifestWarnings`
+    after the delete, so a removed top or testbench is visible at once.
+
+    Args:
+        filename: Workspace-relative path of the file to delete, e.g.
+            'old/counter_v1.v'. Give the path exactly; no basename guessing.
+    """
+    workspace = get_workspace_path()
+    try:
+        out = file_ops.delete_file(workspace, filename)
+    except ValueError as exc:
+        return json.dumps({"success": False, "message": str(exc)}, indent=2)
+    result = {"success": True, "deleted": out["path"], "bytes": out["bytes"], "role": out["role"]}
+    try:
+        m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
+        result["synthTop"] = m.synthTop
+        result["simTop"] = m.simTop
+        warnings = list(m.warnings)
+        # A top the user set (or that was inferred earlier) is kept by the
+        # manifest even when the file declaring it is gone. Say so here, where
+        # the cause is known, instead of letting the next run fail on it.
+        defined = manifest_mod.modules_defined_by(workspace, m, [f.path for f in m.files])
+        for key in ("synthTop", "simTop"):
+            top = getattr(m, key)
+            if top and top not in defined:
+                warnings.append(
+                    f"{key} '{top}' is no longer declared by any design file; "
+                    f"set a new one with update_manifest."
+                )
+        if warnings:
+            result["manifestWarnings"] = warnings
+    except Exception:
+        pass
+    return json.dumps(result, indent=2)
+
+
 from src.tools.build_interactive_sim import build_websim_netlist
 from src.tools.generate_schematic import generate_schematic
 from src.tools.design_report import generate_design_report, save_design_report
@@ -2112,6 +2163,7 @@ ALL_TOOLS = [
     write_file,
     read_file,
     edit_file,
+    delete_file,
     list_files_tool,
     # Design manifest (shared source of truth with the UI)
     get_manifest,

@@ -63,3 +63,77 @@ def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     rel = os.path.relpath(abspath, workspace)
     reconcile_roles(workspace, rel)
     return {"path": rel, "bytes": len(content)}
+
+
+# Paths delete_file refuses, and why. Run directories are provenance: a sim or
+# synthesis run is a record the UI, reports and compare tools read back, and
+# deleting one of its files would leave a record that lies about what ran. The
+# manifest is edited through update_manifest, never removed (a removed manifest
+# is silently re-derived, which would discard every role the user set).
+_PROTECTED_DIRS = frozenset({
+    "synth_runs", "sim_runs", "orfs_reports", "orfs_logs", "results",
+})
+_PROTECTED_FILES = frozenset({"manifest.json"})
+
+
+def delete_file(workspace: str, path: str) -> Dict[str, Any]:
+    """Delete ONE regular file (workspace-relative) and reconcile roles.
+
+    The typed counterpart of :func:`write_file`: the only place a file in a
+    workspace is removed on purpose, so every caller gets the same refusals.
+
+    Raises ``ValueError`` (nothing is removed) when the path:
+      * escapes the workspace, lexically or through a symlink;
+      * does not exist, or names a directory (one file per call, no rmtree);
+      * is ``manifest.json``, or lies in a run-artifact or dot directory.
+
+    A symlink inside the workspace is removed as a link; its target is never
+    touched. Returns ``{"path", "bytes", "role"}`` where ``role`` is the
+    manifest role the file had before deletion (``None`` for a non-design file).
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("Nothing to delete: empty filename.")
+    abspath = _safe_join(workspace, path)  # lexical containment
+    ws_abs = os.path.normpath(os.path.abspath(workspace))
+    if abspath == ws_abs:
+        raise ValueError("Refusing to delete the workspace itself.")
+    # The PARENT must really be inside the workspace too: a symlinked directory
+    # would otherwise let "link/x.v" remove a file elsewhere on the host.
+    parent_real = os.path.realpath(os.path.dirname(abspath))
+    if not is_within(os.path.realpath(workspace), parent_real):
+        raise ValueError(f"Refusing to delete outside the workspace: {path}")
+
+    rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
+    parts = rel.split("/")
+    if rel in _PROTECTED_FILES:
+        raise ValueError(
+            f"Refusing to delete {rel}: edit roles and tops with update_manifest instead."
+        )
+    if any(p in _PROTECTED_DIRS for p in parts[:-1]):
+        raise ValueError(
+            f"Refusing to delete {rel}: files under run directories are the record of "
+            "a past run, not design files."
+        )
+    if any(p.startswith(".") for p in parts[:-1]):
+        raise ValueError(f"Refusing to delete {rel}: it is inside a hidden directory.")
+
+    if not os.path.lexists(abspath):
+        raise ValueError(f"File {rel} does not exist.")
+    if os.path.isdir(abspath) and not os.path.islink(abspath):
+        raise ValueError(f"Refusing to delete {rel}: it is a directory. Delete files one at a time.")
+
+    role = None
+    if rel.lower().endswith(_DESIGN_SUFFIXES):
+        try:
+            from src.tools import manifest as manifest_mod
+            from src.utils.session_context import current_session_id
+
+            m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
+            role = next((f.role for f in m.files if f.path == rel), None)
+        except Exception:
+            role = None
+
+    size = os.lstat(abspath).st_size
+    os.unlink(abspath)
+    reconcile_roles(workspace, rel)
+    return {"path": rel, "bytes": size, "role": role}
