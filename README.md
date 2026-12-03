@@ -238,8 +238,11 @@ cd frontend && npm install && cd ..
 # Synthesis (start_synthesis)
 docker pull openroad/orfs:latest
 
-# Formal verification (sby_tool)
-docker build -t siliconcrew-sby:latest - < Dockerfile.sby
+# Formal verification (sby_tool — the bundled `sby` plugin)
+python -m src.plugins build sby
+
+# Google XLS HLS (run_xls_flow — the bundled `xls` plugin)
+python -m src.plugins build xls
 
 # Measured code coverage for cocotb tests (cocotb_tool coverage=True)
 docker build -t siliconcrew/cocotb-coverage:1 - < Dockerfile.cocotb-coverage
@@ -365,6 +368,27 @@ Run `python mcp_server.py --help` for all transport, tool-filter, and host/port 
 
 Sessions are shared across all interfaces — a design started in Claude Desktop can be resumed in the web UI and vice versa.
 
+### Plugins: add any open-source EDA tool
+
+SymbiYosys (`sby_tool`) and Google XLS (`run_xls_flow`) ship as bundled
+**plugins** under `plugins/`. A plugin is a directory with a
+`siliconcrew-plugin.yaml` manifest that contributes tools (in-process Python, a
+declarative wrapper around any CLI, or a proxied MCP server), skills, and the
+image its tools run in. `plugins/yosys-stat` wraps Yosys in about 30 lines of
+YAML, with no Python.
+
+```bash
+python -m src.plugins list                    # what is installed, on/off, which tools
+python -m src.plugins new my-tool             # scaffold a declarative plugin in ~/.siliconcrew/plugins
+python -m src.plugins enable my-tool          # user plugins are off until enabled
+python -m src.plugins doctor                  # can each enabled plugin run here?
+python -m src.plugins export claude-code --out ./siliconcrew-plugin   # or: codex
+```
+
+Format reference: [docs/PLUGINS.md](docs/PLUGINS.md). How SiliconCrew should be
+delivered (packaged MCP vs own UI vs hosted sandbox):
+[docs/PLUGINS_DELIVERY.md](docs/PLUGINS_DELIVERY.md).
+
 ### Docker Compose
 
 ```bash
@@ -405,7 +429,6 @@ counter_4bit:
 ├── mcp_server.py                   # MCP server (stdio / SSE / HTTP)
 ├── docker-compose.yml              # Container orchestration
 ├── Dockerfile                      # Backend Docker image
-├── Dockerfile.xls                  # Google XLS HLS toolchain image
 ├── requirements.txt
 │
 ├── src/
@@ -416,6 +439,7 @@ counter_4bit:
 │   │   └── architect.py            # Primary ReAct agent + system prompt
 │   ├── state/
 │   │   └── state.py                # DesignState TypedDict
+│   ├── plugins/                    # Plugin manifest, loader, command/MCP tool kinds, CLI
 │   ├── tools/
 │   │   ├── wrappers.py             # 31 LangChain @tool definitions + their policy
 │   │   ├── spec_manager.py         # YAML spec handling + validation
@@ -426,8 +450,6 @@ counter_4bit:
 │   │   ├── synthesis_manager.py    # ORFS run lifecycle + staged PD tooling
 │   │   ├── run_docker.py           # Docker command runner
 │   │   ├── run_cocotb.py           # Cocotb runner (osvb reference container)
-│   │   ├── run_sby.py              # SymbiYosys formal verification (containerized)
-│   │   ├── run_xls.py              # Google XLS / DSLX HLS flow
 │   │   ├── read_waveform.py        # VCD parsing
 │   │   ├── search_logs.py          # Log/report grep
 │   │   ├── edit_file.py            # Surgical file editing with diff
@@ -440,6 +462,11 @@ counter_4bit:
 ├── legacy/                         # Earlier multi-agent graph (coder→verifier→synth), kept for reference
 ├── bench-orchestrator/             # Generic benchmark runner (agents, runs, dashboards)
 ├── cvdp-pipeline/                  # CVDP glue: select → run → grade-in-container → results.json
+│
+├── plugins/                        # Bundled plugins (docs/PLUGINS.md)
+│   ├── sby/                        # SymbiYosys formal: sby_tool, engine, Dockerfile
+│   ├── xls/                        # Google XLS HLS: run_xls_flow, engine, Dockerfile, skill
+│   └── yosys-stat/                 # Declarative example: Yosys `stat` in YAML (off by default)
 │
 ├── frontend/                       # Next.js 14 application
 │   ├── app/                        # App Router (layout, page)

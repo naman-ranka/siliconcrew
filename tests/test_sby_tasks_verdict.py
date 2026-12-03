@@ -12,7 +12,9 @@ import shutil
 import pytest
 
 import src.platform_engines.tool_engine as te
-from src.tools.run_sby import run_sby
+from src.plugins import plugin_module
+
+run_sby = plugin_module("sby", "engine").run_sby   # the sby plugin's engine (was src/tools/run_sby.py)
 
 
 class SbyLikeEngine:

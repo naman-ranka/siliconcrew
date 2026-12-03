@@ -2,7 +2,11 @@
 import pytest
 
 import src.platform_engines.tool_engine as te
-from src.tools.run_xls import compile_dslx_to_ir, run_dslx_interpreter
+from src.plugins import plugin_module
+
+_xls = plugin_module("xls", "engine")   # the xls plugin's engine (was src/tools/run_xls.py)
+compile_dslx_to_ir = _xls.compile_dslx_to_ir
+run_dslx_interpreter = _xls.run_dslx_interpreter
 
 
 class RecordingEngine:

@@ -203,8 +203,12 @@ def test_sby_tool_resolves_nested_basename(ws, monkeypatch):
         seen["file"] = abs_file
         return {"status": "PASS", "stdout": "", "stderr": ""}
 
-    monkeypatch.setattr(wrappers, "run_sby", fake_sby)
-    out = wrappers.sby_tool.func(sby_file="fifo.sby")
+    from src.plugins import plugin_module
+
+    sby_tools = plugin_module("sby", "tools")   # sby_tool now lives in the sby plugin
+    monkeypatch.setattr(sby_tools, "get_workspace_path", lambda: ws)
+    monkeypatch.setattr(sby_tools, "run_sby", fake_sby)
+    out = sby_tools.sby_tool.func(sby_file="fifo.sby")
     assert "PASSED" in out
     assert seen["file"] == os.path.join(ws, "verif/fifo.sby")
 

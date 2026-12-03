@@ -39,9 +39,11 @@ from typing import Dict, Optional, Protocol
 ToolResult = Dict[str, object]
 
 
-def _result(success: bool, stdout: str, stderr: str, command: str, timed_out: bool = False) -> ToolResult:
+def _result(success: bool, stdout: str, stderr: str, command: str, timed_out: bool = False,
+            returncode: Optional[int] = None) -> ToolResult:
     return {
         "success": success,
+        "returncode": returncode,
         "stdout": stdout or "",
         "stderr": stderr or "",
         "command": command,
@@ -138,7 +140,7 @@ class NativeToolEngine:
             )
             stdout, stderr = proc.communicate(timeout=timeout)
             rc = proc.returncode
-            return _result(rc == 0, stdout, stderr, command, timed_out=False)
+            return _result(rc == 0, stdout, stderr, command, timed_out=False, returncode=rc)
         except subprocess.TimeoutExpired:
             _kill_group(proc)
             try:

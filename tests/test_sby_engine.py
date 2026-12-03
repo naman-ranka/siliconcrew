@@ -4,7 +4,10 @@ import re
 import pytest
 
 import src.platform_engines.tool_engine as te
-from src.tools.run_sby import run_sby
+from src.plugins import plugin_module
+
+_engine = plugin_module("sby", "engine")   # the sby plugin's engine (was src/tools/run_sby.py)
+run_sby = _engine.run_sby
 
 
 class FakeEngine:
@@ -82,7 +85,7 @@ def test_docker_path_unchanged_via_run_docker_command(tmp_path, monkeypatch):
     # The formal image is built on the machine, so the docker path checks it is
     # there before running (tests/test_image_guard.py). Say it is: this test is
     # about the command, not the image.
-    monkeypatch.setattr("src.tools.run_sby.local_image_exists", lambda image: True)
+    monkeypatch.setattr(_engine, "local_image_exists", lambda image: True)
     res = run_sby(_sby(tmp_path), timeout=99)
     assert res["status"] == "PASS"
     assert seen["workspace_path"] == str(tmp_path) and seen["cwd"] == "/workspace"
