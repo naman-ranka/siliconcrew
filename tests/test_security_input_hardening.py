@@ -134,6 +134,9 @@ def _norm(ws, text, sby_dir=None):
     "tcl /tmp/evil.tcl",
     "plugin -i /tmp/evil.so",
     "select -write /tmp/x *",
+    "abc -exe /tmp/evil",
+    "abc -script /tmp/evil.abc",
+    "sat -dump_vcd /tmp/x.vcd -prove-asserts",
 ])
 def test_dangerous_yosys_commands_are_refused(ws, line):
     from src.tools.run_sby import SbyPolicyError
@@ -261,9 +264,31 @@ def test_equiv_check_never_runs_an_injected_script(monkeypatch):
     monkeypatch.setattr(sm.shutil, "which", lambda n: "/usr/bin/yosys")
     monkeypatch.setattr(sm.subprocess, "run", lambda *a, **k: ran.append(a))
     out = sm._run_equiv_check(["a.v"], "gate.v", "top; exec -- sh -c id")
-    assert out["status"] == "fail" and ran == []
+    assert out["status"] == "skip" and ran == []   # not run is a skip, never a false "fail"
     out = sm._run_equiv_check(["a.v; exec -- id"], "gate.v", "top")
-    assert out["status"] == "fail" and ran == []
+    assert out["status"] == "skip" and ran == []
+    out = sm._run_equiv_check(["a.v"], "gate.v", "top$HOME")
+    assert out["status"] == "skip" and ran == []
+
+
+def test_equiv_check_accepts_ordinary_absolute_paths(monkeypatch):
+    """Absolute run-dir paths (with ~, @, ':' or a drive letter) are fine."""
+    ran = []
+
+    class _P:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(sm.shutil, "which", lambda n: "/usr/bin/yosys")
+    monkeypatch.setattr(sm.subprocess, "run", lambda *a, **k: ran.append(a) or _P())
+    for root in ("/home/me~x/ws@1/synth_runs/synth_0001", "C:/Users/me/ws/synth_runs/synth_0001"):
+        out = sm._run_equiv_check([f"{root}/inputs/top.v"], f"{root}/orfs_results/6_final.v", "top")
+        assert out["status"] == "pass"
+    assert len(ran) == 2
+
+
+def test_start_synthesis_rejects_unsafe_input_names_up_front(tmp_path):
+    res = sm.start_synthesis_job(str(tmp_path), ["my design.v"], "top")
+    assert res["status"] == "error" and "file name" in res["message"]
 
 
 def test_schematic_rejects_shell_metacharacters(tmp_path, monkeypatch):

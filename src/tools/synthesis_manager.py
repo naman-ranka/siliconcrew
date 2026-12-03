@@ -442,7 +442,11 @@ _ORFS_OVERRIDE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:=+\- ]*$")
 # Tokens interpolated into config.mk (make) and yosys -p scripts. A top module
 # like "top\nexport PRE_GLOBAL_ROUTE_TCL = ..." or "top; exec -- sh ..." would
 # inject a make variable / yosys command, so each is held to its plain shape.
-_SAFE_TOP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+# No '$' (legal in Verilog identifiers, but make/bash would expand it).
+_SAFE_TOP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Paths spliced into a `yosys -p` script: anything but a command separator,
+# quote, comment, expansion or whitespace (which would split the token anyway).
+_UNSAFE_YOSYS_PATH_RE = re.compile(r"[;\s\"'`$#{}\[\]]")
 _SAFE_PLATFORM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9._/+\-]+$")
 
@@ -1368,12 +1372,16 @@ def _find_netlist(run_dir: str, top_module: str) -> Optional[str]:
 def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, timeout_sec: int = 300) -> Dict[str, str]:
     if not shutil.which("yosys"):
         return {"status": "skip", "note": "yosys not available"}
+    # Every token below is spliced into a `yosys -p` script, where ';' starts
+    # a new command (and yosys has `exec`). Not run is "skip", never "fail".
     try:
-        # Every token below is spliced into a `yosys -p` script, where ';'
-        # starts a new command (and yosys has `exec`).
-        _check_flow_tokens(top_module, None, list(golden_files) + [gate_file])
+        _check_flow_tokens(top_module)
     except ValueError as exc:
-        return {"status": "fail", "note": f"equivalence check not run: {exc}"}
+        return {"status": "skip", "note": f"equivalence check not run: {exc}"}
+    bad = [p for p in list(golden_files) + [gate_file] if _UNSAFE_YOSYS_PATH_RE.search(str(p))]
+    if bad:
+        return {"status": "skip",
+                "note": f"equivalence check not run: path(s) with spaces, quotes or ';' can't be passed to yosys: {bad}"}
 
     script = [
         "read_verilog " + " ".join(golden_files),
@@ -2612,7 +2620,8 @@ def start_synthesis_job(
             "supported_stages": PD_STAGE_SEQUENCE,
         }
     try:
-        _check_flow_tokens(top_module, platform)
+        _check_flow_tokens(top_module, platform,
+                           [f"/workspace/inputs/{os.path.basename(str(f))}" for f in (verilog_files or [])])
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
 

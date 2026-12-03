@@ -59,8 +59,15 @@ def _check_script_line(line: str) -> None:
                 "reads and elaborates the design (read -formal, prep -top, chparam, hierarchy, ...) and "
                 "must not run programs or write files."
             )
-        if head == "select" and any(t.startswith("-write") for t in toks[1:]):
-            raise SbyPolicyError("[script] 'select -write' is not allowed in a formal run here.")
+        # Options that name a program/script to run or a file to write
+        # (abc -exe/-script, sat -dump_vcd, select -write, ...).
+        bad = [t for t in toks[1:] if t.lower() in ("-exe", "-script")
+               or t.lower().startswith(("-dump", "-write"))]
+        if bad:
+            raise SbyPolicyError(
+                f"[script] option '{bad[0]}' on '{toks[0]}' is not allowed in a formal run here "
+                "(it runs a program or writes a file)."
+            )
 
 
 def _check_inside(path: str, workdir: str, what: str) -> None:

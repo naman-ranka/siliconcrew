@@ -5,7 +5,7 @@ from .run_docker import run_docker_command
 
 # Both values are spliced into `bash -c "yosys -p '...'"`: a quote or ';' would
 # run extra shell or yosys commands, so each is held to its plain shape.
-_SAFE_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_SAFE_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # no $: bash -c would expand it
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9._/+-]+$")
 
 def generate_schematic(verilog_file, top_module, cwd=None):
