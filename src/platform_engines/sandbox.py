@@ -48,7 +48,6 @@ import logging
 import os
 import shutil
 import subprocess
-from functools import lru_cache
 from typing import Iterable, List, Optional, Sequence
 
 logger = logging.getLogger(__name__)
@@ -110,6 +109,11 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 _HOME_SECRETS = (".ssh", ".aws", ".config", ".docker", ".gnupg", ".kube", ".codex",
                  ".siliconcrew", ".cache", ".local/share")
 _HOME_SECRET_FILES = (".netrc", ".git-credentials", ".pypirc", ".npmrc", ".bash_history")
+# Service sockets and secret mounts the backend has but a child must not reach.
+# A read-only bind does not stop connect() on a unix socket, and an unshared
+# network namespace does not cover filesystem sockets (e.g. the Cloud SQL proxy).
+_SERVICE_DIRS = ("/cloudsql", "/secrets", "/var/secrets", "/etc/secrets", "/var/run/secrets")
+_REPO_SECRET_FILES = (".env", ".env.docker", ".env.local", ".env.production", "state.db")
 _NEVER_MASK = ("/", "/usr", "/bin", "/lib", "/lib64", "/etc", "/opt", "/app", "/proc", "/dev")
 
 
@@ -132,15 +136,16 @@ def session_root(cwd: str) -> str:
     """The directory the child may write: the whole session workspace that
     contains ``cwd`` (a simulation runs in ``<ws>/sim_runs/sim_0001`` but
     compiles sources from ``<ws>``), or ``cwd`` itself outside known roots."""
-    cwd_real = os.path.realpath(cwd)
-    for root in sorted(_workspace_roots(), key=len, reverse=True):
-        if cwd_real.startswith(root + os.sep):
-            first = os.path.relpath(cwd_real, root).split(os.sep)[0]
-            return os.path.join(root, first)
-    # Unknown layout: climb out of per-run dirs (<ws>/sim_runs/sim_0001).
-    p = cwd_real
+    # First climb out of per-run dirs (<ws>/sim_runs/sim_0001 -> <ws>).
+    p = os.path.realpath(cwd)
     while os.path.basename(os.path.dirname(p)).endswith("_runs") and os.path.dirname(os.path.dirname(p)) != "/":
         p = os.path.dirname(os.path.dirname(p))
+    # Then, inside a root that holds per-session dirs, the session is the
+    # root's direct child. A workspace that IS a root (single-workspace
+    # RTL_WORKSPACE self-host) stays itself.
+    for root in sorted(_workspace_roots(), key=len, reverse=True):
+        if p.startswith(root + os.sep):
+            return os.path.join(root, os.path.relpath(p, root).split(os.sep)[0])
     return p
 
 
@@ -160,10 +165,16 @@ def _masks() -> tuple:
     for var in ("RTL_DATA_DIR", "CODEX_STATE_DIR", "CODEX_HOME", "SILICONCREW_DATA_DIR"):
         if os.environ.get(var):
             dirs.add(os.path.realpath(os.environ[var]))
-    files = set()
+    dirs.update(_SERVICE_DIRS)
+    dirs.update(x for x in os.environ.get("SANDBOX_EXTRA_MASKS", "").split(os.pathsep) if x)
+    files = {os.path.join(_REPO_ROOT, f) for f in _REPO_SECRET_FILES}
     home = os.path.realpath(os.path.expanduser("~"))
     if home and home != "/":
-        if _usable(home):
+        # Mask all of $HOME unless toolchains live there (oss-cad-suite,
+        # ~/.local/bin, a venv): then mask only the credential locations.
+        path_in_home = any(os.path.realpath(d).startswith(home + os.sep)
+                           for d in os.environ.get("PATH", "").split(os.pathsep) if d)
+        if _usable(home) and not path_in_home:
             dirs.add(home)
         else:
             dirs.update(os.path.join(home, d) for d in _HOME_SECRETS)
@@ -209,8 +220,25 @@ def bwrap_prefix(cwd: str, *, ro_binds: Iterable[str] = (), rw_binds: Iterable[s
     return argv
 
 
-@lru_cache(maxsize=1)
+_PROBE_RETRY_SEC = 60.0
+_probe_state = {"ok": None, "at": 0.0}
+
+
 def _bwrap_works() -> bool:
+    """Cached probe. A success is cached for the process; a failure is retried
+    after a minute, so one slow cold-start probe can't disable tools for the
+    instance's whole life (it fails closed meanwhile)."""
+    import time
+
+    if _probe_state["ok"] or (_probe_state["ok"] is False
+                              and time.monotonic() - _probe_state["at"] < _PROBE_RETRY_SEC):
+        return bool(_probe_state["ok"])
+    ok = _probe_bwrap()
+    _probe_state.update(ok=ok, at=time.monotonic())
+    return ok
+
+
+def _probe_bwrap() -> bool:
     """Probe once: can this host actually create the namespaces we ask for?
     (Docker's default seccomp profile, or a kernel with user namespaces off,
     makes ``bwrap`` exist but fail.)"""
@@ -260,4 +288,4 @@ def wrap_argv(argv: Sequence[str], cwd: str, *, ro_binds: Iterable[str] = (),
 
 def reset_sandbox_cache() -> None:
     """Test hook: re-probe bubblewrap on the next call."""
-    _bwrap_works.cache_clear()
+    _probe_state.update(ok=None, at=0.0)

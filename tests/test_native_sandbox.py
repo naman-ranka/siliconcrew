@@ -251,3 +251,68 @@ def test_native_engine_hides_siblings_network_and_host_processes(sandbox_on, mon
     assert "hunter2-do-not-leak" not in out
     assert "NET_OK" not in out and "NO_NET" in out
     assert "RO_ROOT" in out
+
+
+def test_a_workspace_that_is_itself_a_root_stays_whole(monkeypatch, tmp_path):
+    """Single-workspace self-host (RTL_WORKSPACE is the workspace): a sim in
+    <ws>/sim_runs/sim_0001 must bind <ws>, not <ws>/sim_runs."""
+    ws = tmp_path / "ws"
+    run_dir = ws / "sim_runs" / "sim_0001"
+    run_dir.mkdir(parents=True)
+    monkeypatch.setenv("RTL_WORKSPACE", str(ws))
+    assert sb.session_root(str(run_dir)) == os.path.realpath(str(ws))
+    assert sb.session_root(str(ws)) == os.path.realpath(str(ws))
+
+
+def test_service_sockets_and_extra_masks_are_hidden(monkeypatch, tmp_path):
+    sock_dir = tmp_path / "cloudsql"
+    sock_dir.mkdir()
+    monkeypatch.setenv("SANDBOX_EXTRA_MASKS", str(sock_dir))
+    dirs, _ = sb._masks()
+    assert os.path.realpath(str(sock_dir)) in dirs
+    assert "/cloudsql" in sb._SERVICE_DIRS
+
+
+def test_home_with_toolchains_masks_only_credentials(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / "oss-cad-suite" / "bin").mkdir(parents=True)
+    (home / ".netrc").write_text("machine x password y")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{home}/oss-cad-suite/bin{os.pathsep}/usr/bin")
+    dirs, files = sb._masks()
+    assert os.path.realpath(str(home)) not in dirs
+    assert os.path.realpath(str(home / ".ssh")) in dirs
+    assert str(home / ".netrc") in files
+
+    monkeypatch.setenv("PATH", "/usr/bin")
+    dirs, _ = sb._masks()
+    assert os.path.realpath(str(home)) in dirs
+
+
+def test_a_failed_probe_is_retried_later(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sb, "_probe_bwrap", lambda: calls.append(1) or len(calls) > 1)
+    sb.reset_sandbox_cache()
+    try:
+        assert sb._bwrap_works() is False
+        assert sb._bwrap_works() is False and len(calls) == 1   # within the retry window
+        monkeypatch.setattr(sb, "_PROBE_RETRY_SEC", 0.0)
+        assert sb._bwrap_works() is True and len(calls) == 2
+        assert sb._bwrap_works() is True and len(calls) == 2    # success is cached
+    finally:
+        sb.reset_sandbox_cache()
+
+
+@needs_bwrap
+def test_a_masked_service_dir_is_empty_inside(sandbox_on, monkeypatch, tmp_path):
+    import src.platform_engines.tool_engine as te
+
+    svc = tmp_path / "svc"
+    svc.mkdir()
+    (svc / "db.sock.info").write_text("secret socket")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("SANDBOX_EXTRA_MASKS", str(svc))
+    res = te.NativeToolEngine().run(image="x", command=f"ls -A {svc}; echo END", cwd=str(ws), timeout=30)
+    assert "db.sock.info" not in res["stdout"] and "END" in res["stdout"]
