@@ -1,6 +1,6 @@
 """Tiny MCP client: one SiliconCrew tool call per invocation, logged to a transcript.
 
-usage: python sc_call.py TOOL '{"arg": ...}'   |  sc.py --list
+usage: python sc_call.py TOOL '{"arg": ...}'   |  sc_call.py --list
 """
 import asyncio, json, os, sys, time
 from mcp import ClientSession

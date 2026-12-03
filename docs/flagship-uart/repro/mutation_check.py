@@ -36,9 +36,17 @@ for name, f, a, b in MUTANTS:
     r = json.loads(call("run_simulation", {}))
     tail = r.get("stdoutTail", "")
     errs = [l for l in tail.splitlines() if "ERROR" in l or "FAILED" in l]
-    rows.append((name, r["id"], r["simStatus"], errs[:2]))
+    rows.append({"mutant": name, "sim_run": r["id"], "verdict": r["simStatus"],
+                 "sample_errors_from_log_tail": errs[:2]})
     call("write_file", {"filename": f, "content": src})
 r = json.loads(call("run_simulation", {}))
-rows.append(("baseline (no mutation)", r["id"], r["simStatus"], []))
-json.dump(rows, open("mutation_results.json", "w"), indent=1)
-for row in rows: print(row)
+rows.append({"mutant": "baseline (no mutation)", "sim_run": r["id"], "verdict": r["simStatus"],
+             "sample_errors_from_log_tail": []})
+json.dump(rows, open("mutation_results.json", "w"), indent=2)
+for row in rows:
+    print(row["verdict"].ljust(12), row["mutant"])
+# A regression check, not a printout: every mutant must fail and the baseline must pass.
+escaped = [r["mutant"] for r in rows[:-1] if r["verdict"] == "test_passed"]
+if escaped or rows[-1]["verdict"] != "test_passed":
+    sys.exit("mutation check FAILED: escaped=%s baseline=%s" % (escaped, rows[-1]["verdict"]))
+print("mutation check passed: %d/%d mutants caught, baseline passes" % (len(rows) - 1, len(rows) - 1))

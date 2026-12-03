@@ -1,6 +1,6 @@
 uart_core:
   description: Full-duplex UART transceiver (8N1), 115200 baud at 100 MHz (CLKS_PER_BIT
-    = 868, any value >= 4 at elaboration), 2-FF RX synchronizer, mid-bit sampling,
+    = 868, any value >= 8 at elaboration), 2-FF RX synchronizer, mid-bit sampling,
     framing-error and overrun flags, valid/ready byte interface on both sides.
   tech_node: SkyWater 130HD
   clock_period: 10.0ns

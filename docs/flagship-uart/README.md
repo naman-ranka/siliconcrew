@@ -119,6 +119,16 @@ the sampling grid is 54 times finer, so the window there should be at least as
 wide; the gate-level run confirms +/-3% at 868, and the full sweep was not
 repeated there.
 
+**Supported divider range: `CLKS_PER_BIT >= 8`.** The first draft of the spec
+said `>= 4`; an automated review on the PR pointed out that small dividers
+should break the +/-3% guarantee, and re-running the same testbench confirmed
+it. At 4 clocks per bit the receiver fails at -3% (20 errors); at 8 it passes
++/-3% with nothing to spare (it fails at -4%); at 16 it passes -4% to +5%. The
+synchronizer latency is a fixed two clocks, so the smaller the divider, the
+further off-centre the sample lands. The spec now says `>= 8`. Centring the
+sample (waiting one clock less in the start state) would widen the window and
+is a natural next change.
+
 **Mutation check.** Each row is one planted bug and the run that caught it
 ([`mutation_results.json`](mutation_results.json),
 [`repro/mutation_check.py`](repro/mutation_check.py)):
@@ -151,8 +161,11 @@ the block.
 
 Run files: [`synth_runs/synth_0003`](../../examples/uart_core/workspace/synth_runs/synth_0003)
 (reports, logs, config). The GDS, DEF and netlists are split out of git by the
-bundle tooling (`.sc_binaries.json`); re-running `start_synthesis` on the
-bundled RTL regenerates them in under a minute.
+bundle tooling (`.sc_binaries.json`) and are not yet uploaded to the templates
+bucket, so a fork of `uart_core` has every report and metric but no GDS until
+`start_synthesis` is re-run on the bundled RTL (under a minute). `synth_0002`
+and `synth_0003` are the same flow on the same RTL; both stay because the
+gate-level runs `sim_0006` and `sim_0007` point at them.
 
 ## What is not verified
 
@@ -166,10 +179,13 @@ Saying what a green run does not cover is part of the result.
 - **No signoff DRC or LVS.** The router reports 0 DRC violations and ORFS reports
   0 antenna violations, but Magic/KLayout signoff DRC and LVS were not run.
 - **RTL-to-gate formal equivalence was not established by SiliconCrew.** Its
-  `run_equiv` check fails on every sky130 design (see findings). ORFS's own
+  `run_equiv=true` option fails on every sky130 design (see findings). ORFS's own
   logical-equivalence checks between the synthesized and the final netlist did
-  pass (`4_rsz_lec_check.log`, `6_final_lec_check.log`: "Circuits are
-  IDENTICAL").
+  pass: see
+  [`4_rsz_lec_check.log`](../../examples/uart_core/workspace/synth_runs/synth_0003/orfs_logs/sky130hd/uart_core/base/4_rsz_lec_check.log)
+  and
+  [`6_final_lec_check.log`](../../examples/uart_core/workspace/synth_runs/synth_0003/orfs_logs/sky130hd/uart_core/base/6_final_lec_check.log)
+  ("SAT solver finished: UNSAT", "Circuits are IDENTICAL").
 - **Code coverage was not measured.** `cocotb_tool coverage=True` needs its
   simulator container, which was not built here. The coverage above is
   functional (12 named bins), not line or toggle coverage.
@@ -217,7 +233,8 @@ python sc_call.py start_synthesis '{"verilog_files": ["uart_tx.v","uart_rx.v","u
 python sc_call.py get_synthesis_status '{"run_id": "synth_0001", "wait_sec": 120}'
 python sc_call.py run_simulation '{"sim_top": "uart_core_tb_gate", "mode": "post_synth"}'
 
-# 3. Planted-bug check (creates its own session)
+# 3. Planted-bug check (creates its own session; exits 1 unless every
+#    mutant fails and the baseline passes)
 python mutation_check.py
 
 # 4. Images
@@ -225,7 +242,9 @@ python render_gds.py <run>/orfs_results/sky130hd/uart_core/base/6_final.gds sky1
 python render_wave.py <sim_run>/uart_core_tb.vcd wave.png 52900 57900
 ```
 
-`render_gds.py` needs `pip install klayout` and the `sky130hd.lyp` layer file
+`sc_call.py` appends each call to `$SC_TRANSCRIPT` (default
+`./mcp_tool_calls.jsonl`, so a run from `repro/` starts a new log beside the
+scripts and leaves the committed one alone). `render_gds.py` needs `pip install klayout` and the `sky130hd.lyp` layer file
 from the ORFS image (`flow/platforms/sky130hd/`). Post-synthesis simulation
 needs the sky130 cell models: `python scripts/bootstrap_stdcells.py --platform
 sky130hd --workspace .`.
