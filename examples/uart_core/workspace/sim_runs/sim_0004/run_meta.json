@@ -1,0 +1,44 @@
+{
+  "id": "sim_0004",
+  "kind": "sim",
+  "status": "failed",
+  "createdAt": "2026-12-03T05:05:13.752025+00:00",
+  "top": "uart_core_tb_gate",
+  "pinned": false,
+  "parentRunId": null,
+  "provenance": {
+    "repoCommit": "4620d795fb1e39abc5dfdf055fd8207e80a7d19e",
+    "iverilogVersion": "12.0",
+    "orfsImageDigest": null,
+    "pdk": "sky130hd",
+    "numCores": null
+  },
+  "mode": "post_synth",
+  "vcdPath": "",
+  "xDetected": null,
+  "xScan": null,
+  "warnings": [],
+  "stagedDataFiles": [],
+  "passMarkerFound": false,
+  "passMarker": "TEST PASSED",
+  "failure": {
+    "type": "compile",
+    "firstFailureLine": "Standard-cell cache missing for platform 'sky130hd'. Run: python scripts/bootstrap_stdcells.py --platform sky130hd --workspace <repo>\nStandard-cell models are missing for post-synthesis simulation. They ship baked into the backend image at the install root, so on a hosted or self-host deploy this should never happen \u2014 report it. For a local checkout, populate them with: PYTHONPATH=. python scripts/bootstrap_stdcells.py --workspace \"<repo>\" --platform sky130hd.",
+    "timeNs": null
+  },
+  "resolvedRunId": "synth_0001",
+  "resolvedNetlist": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.v",
+  "stdcellSource": "sky130hd",
+  "outcome": "stdcell_cache_missing",
+  "recovery": {
+    "kind": "infra",
+    "label": "Standard-cell simulation models for sky130hd are missing.",
+    "detail": "Hosted: they are baked into the backend image and should never be missing (report it). Self-host: they bootstrap at boot \u2014 restart the backend, or the next post_synth run retries the bootstrap internally."
+  },
+  "compileCommand": "",
+  "simCommand": "",
+  "simStatus": "compile_failed",
+  "stdoutTail": "",
+  "stderrTail": "Standard-cell cache missing for platform 'sky130hd'. Run: python scripts/bootstrap_stdcells.py --platform sky130hd --workspace <repo>\nStandard-cell models are missing for post-synthesis simulation. They ship baked into the backend image at the install root, so on a hosted or self-host deploy this should never happen \u2014 report it. For a local checkout, populate them with: PYTHONPATH=. python scripts/bootstrap_stdcells.py --workspace \"<repo>\" --platform sky130hd.",
+  "logTruncated": false
+}

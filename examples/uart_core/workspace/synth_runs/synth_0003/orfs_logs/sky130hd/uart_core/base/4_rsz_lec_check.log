@@ -1,0 +1,79 @@
+[2026-12-03 05:09:02.444] [miter_logger] [info] MiterStrategy::run starting
+[2026-12-03 05:09:02.444] [miter_logger] [info] Collecting POs for design 0: uart_core
+
+[2026-12-03 05:09:02.446] [miter_logger] [info] Collected 76 PIs for design 0
+
+[2026-12-03 05:09:02.446] [miter_logger] [info] Collected 139 POs for design 0
+
+[2026-12-03 05:09:02.446] [miter_logger] [info] design 0 PI summary by model/term (76 total terminals, 7 unique rows):
+| Model                    | Term     | Count |
+|--------------------------|----------|-------|
+| sky130_fd_sc_hd__dfxtp_1 | Q        |    63 |
+| uart_core                | tx_data  |     8 |
+| uart_core                | clk      |     1 |
+| uart_core                | rst_n    |     1 |
+| uart_core                | rx       |     1 |
+| uart_core                | rx_ready |     1 |
+| uart_core                | tx_valid |     1 |
+
+[2026-12-03 05:09:02.446] [miter_logger] [info] design 0 PO summary by model/term (139 total terminals, 8 unique rows):
+| Model                    | Term      | Count |
+|--------------------------|-----------|-------|
+| sky130_fd_sc_hd__dfxtp_1 | CLK       |    63 |
+| sky130_fd_sc_hd__dfxtp_1 | D         |    63 |
+| uart_core                | rx_data   |     8 |
+| uart_core                | frame_err |     1 |
+| uart_core                | overrun   |     1 |
+| uart_core                | rx_valid  |     1 |
+| uart_core                | tx        |     1 |
+| uart_core                | tx_ready  |     1 |
+
+[2026-12-03 05:09:02.446] [miter_logger] [info] Collecting POs for design 1: uart_core
+
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of common inputs: 76
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff0 inputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff1 inputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] Collected 76 PIs for design 1
+
+[2026-12-03 05:09:02.448] [miter_logger] [info] Collected 139 POs for design 1
+
+[2026-12-03 05:09:02.448] [miter_logger] [info] design 1 PI summary by model/term (76 total terminals, 7 unique rows):
+| Model                    | Term     | Count |
+|--------------------------|----------|-------|
+| sky130_fd_sc_hd__dfxtp_1 | Q        |    63 |
+| uart_core                | tx_data  |     8 |
+| uart_core                | clk      |     1 |
+| uart_core                | rst_n    |     1 |
+| uart_core                | rx       |     1 |
+| uart_core                | rx_ready |     1 |
+| uart_core                | tx_valid |     1 |
+
+[2026-12-03 05:09:02.448] [miter_logger] [info] design 1 PO summary by model/term (139 total terminals, 8 unique rows):
+| Model                    | Term      | Count |
+|--------------------------|-----------|-------|
+| sky130_fd_sc_hd__dfxtp_1 | CLK       |    63 |
+| sky130_fd_sc_hd__dfxtp_1 | D         |    63 |
+| uart_core                | rx_data   |     8 |
+| uart_core                | frame_err |     1 |
+| uart_core                | overrun   |     1 |
+| uart_core                | rx_valid  |     1 |
+| uart_core                | tx        |     1 |
+| uart_core                | tx_ready  |     1 |
+
+[2026-12-03 05:09:02.448] [miter_logger] [info] normalizeInputs: starting
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of common inputs: 76
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff0 inputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff1 inputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] normalizeOutputs: starting
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of common outputs: 139
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff0 outputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of diff1 outputs: 0
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of PIs in circuit 0: 76
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of PIs in circuit 1: 76
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of POs in circuit 0: 139
+[2026-12-03 05:09:02.448] [miter_logger] [info] size of POs in circuit 1: 139
+[2026-12-03 05:09:02.452] [miter_logger] [info] Building miter expression
+[2026-12-03 05:09:02.452] [miter_logger] [info] Finished building miter expression
+[2026-12-03 05:09:02.452] [miter_logger] [info] Starting solver
+[2026-12-03 05:09:02.452] [miter_logger] [info] SAT solver finished: UNSAT
+[2026-12-03 05:09:02.452] [miter_logger] [info] Circuits are IDENTICAL

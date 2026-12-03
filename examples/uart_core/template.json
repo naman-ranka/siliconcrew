@@ -1,0 +1,14 @@
+{
+  "id": "uart_core",
+  "name": "Full-duplex UART (flagship, spec to GDS)",
+  "description": "A full-duplex 8N1 UART at 115200 baud / 100 MHz taken spec -> RTL -> self-checking sim -> mutation check -> ORFS layout on sky130hd -> gate-level sim of the routed netlist, entirely through SiliconCrew's MCP tools.",
+  "highlights": [
+    "GDSII on sky130hd: 303 cells, 2,828 um2 synth area, 92 x 92 um die, 0 route DRC",
+    "Timing met at 100 MHz, WNS 0.0 ns, worst slack +7.54 ns (Fmax ~406 MHz, TT)",
+    "12/12 functional-coverage bins; independent line driver/decoder; RX baud window -4%..+5%",
+    "Same testbench passes on the routed gate-level netlist at the shipping 868 clocks/bit"
+  ],
+  "top_module": "uart_core",
+  "platform": "sky130hd",
+  "source_note": "Driven by Claude as an MCP client of SiliconCrew (no chat UI); every artifact comes from a SiliconCrew tool call. See docs/flagship-uart/."
+}
