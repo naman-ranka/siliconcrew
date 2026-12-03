@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import shutil
 import stat as stat_module
@@ -35,6 +36,8 @@ import time
 import uuid
 from contextlib import suppress
 from typing import Callable, List, Optional, Protocol, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +462,113 @@ class CloudWorkspaceProvider:
             with suppress(OSError):
                 os.symlink(link_target, full)
 
+    # -- concurrent writers (#72) ---------------------------------------------
+    #
+    # The store is last-writer-wins on the manifest, and an instance's index is
+    # its BASE: the tree it last hydrated or committed. Two writers (two
+    # instances, or the API process and a Codex MCP subprocess) each change the
+    # workspace relative to their own base. Before, whoever committed or
+    # hydrated last silently discarded the other's changes: a stale instance's
+    # sync dropped a file another instance had already committed, and a
+    # hydration swap deleted a file written locally but not yet synced. Both
+    # now apply THIS side's changes since its base on top of the other side's
+    # tree. A file both sides changed keeps this side's version (the newer
+    # local write is what this instance's caller was just told succeeded). A
+    # local delete wins unless the other side changed that file meanwhile.
+    # Residual window: two syncs that both fetch the manifest before either
+    # commits still race; closing it needs a conditional put on the manifest.
+
+    @staticmethod
+    def _local_delta(base: dict, ours: dict) -> Tuple[dict, set]:
+        """(files changed or added since base, paths deleted since base)."""
+        changed = {
+            rel: ent for rel, ent in ours.items()
+            if (base.get(rel) or {}).get("h") != ent["h"]
+        }
+        deleted = {rel for rel in base if rel not in ours}
+        return changed, deleted
+
+    def _overlay_unsynced(self, session_id: str, scratch: str, dest: str, manifest: dict) -> int:
+        """Copy this instance's unsynced changes from ``scratch`` onto the
+        freshly materialized ``dest``. Returns how many paths it carried."""
+        index = self._read_index(session_id)
+        if index is None or not os.path.isdir(scratch):
+            return 0  # no base → nothing provably ours; remote wins as before
+        base = index.get("entries", {})
+        ours, _entries, _ns = self._scan_tree(scratch, base, index.get("scan_ns"))
+        changed, deleted = self._local_delta(base, ours["files"])
+        theirs = manifest.get("files", {})
+        carried = 0
+        for rel in changed:
+            target = self._guard_member(dest, rel)
+            if os.path.isdir(target) and not os.path.islink(target):
+                continue  # the other side made it a directory; theirs wins
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.lexists(target):
+                    os.remove(target)
+                shutil.copy2(os.path.join(scratch, rel), target)
+            except OSError as exc:
+                # e.g. the other side turned a parent directory into a file.
+                # Never let carrying our edits fail the hydration itself: that
+                # would leave the session unable to open at all.
+                logger.warning("workspace %s: not carrying unsynced %s over the remote tree: %s",
+                               session_id, rel, exc)
+                continue
+            carried += 1
+        for rel in deleted:
+            their = theirs.get(rel)
+            if their is not None and their.get("h") == base[rel].get("h"):
+                with suppress(OSError):
+                    os.remove(self._guard_member(dest, rel))
+                    carried += 1
+        return carried
+
+    @classmethod
+    def _merge_manifests(cls, base: dict, ours: dict, theirs: dict) -> dict:
+        """Three-way merge: ``theirs`` plus our changes since ``base``."""
+        files = dict(theirs.get("files", {}))
+        changed, deleted = cls._local_delta(base, ours.get("files", {}))
+        files.update(changed)
+        for rel in deleted:
+            their = files.get(rel)
+            if their is not None and their.get("h") == base[rel].get("h"):
+                del files[rel]
+        symlinks = dict(theirs.get("symlinks", {}))
+        symlinks.update(ours.get("symlinks", {}))
+        dirs = set(theirs.get("dirs", [])) | set(ours.get("dirs", []))
+        ours_leaves = set(changed) | set(ours.get("symlinks", {}))
+        cls._reconcile_paths(files, symlinks, dirs, ours_leaves)
+        return {**ours, "files": files, "symlinks": symlinks, "dirs": sorted(dirs)}
+
+    @staticmethod
+    def _reconcile_paths(files: dict, symlinks: dict, dirs: set, ours_leaves: set) -> None:
+        """Make the merged tree materializable: one side may have turned a
+        directory into a file (or the reverse) while the other wrote under it.
+        Each side is consistent on its own, so every clash pairs one of our
+        paths with one of theirs; ours wins, as it does for a same-file clash
+        (it is what this instance's caller was told succeeded)."""
+        def ancestors(rel: str):
+            parts = rel.split("/")
+            return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+        leaves = set(files) | set(symlinks)
+        for rel in sorted(leaves):
+            if rel not in files and rel not in symlinks:
+                continue  # dropped earlier in this pass
+            for anc in ancestors(rel):
+                if anc in files or anc in symlinks:
+                    # A leaf sits where the other path needs a directory.
+                    loser = rel if anc in ours_leaves else anc
+                    files.pop(loser, None)
+                    symlinks.pop(loser, None)
+                    if loser == rel:
+                        break
+        leaves = set(files) | set(symlinks)
+        for d in list(dirs):
+            if d in leaves or any(a in leaves for a in ancestors(d)):
+                dirs.discard(d)
+
     @staticmethod
     def _index_after_hydration(manifest: dict) -> dict:
         """Stat-cache entries matching the tree just materialized (sizes and
@@ -556,6 +666,10 @@ class CloudWorkspaceProvider:
                 tmp = f"{scratch}.tmp.{uuid.uuid4().hex}"
                 try:
                     self._materialize_manifest(session_id, manifest, tmp)
+                    # Never let the swap delete work this instance has not
+                    # synced yet (a deferred Codex write, a read's activity
+                    # append): carry it over onto the newer tree (#72).
+                    self._overlay_unsynced(session_id, scratch, tmp, manifest)
                     self._atomic_swap(tmp, scratch)
                     self._write_marker(session_id, f"m:{manifest_hash}")
                     self._write_index(session_id, self._index_after_hydration(manifest))
@@ -689,6 +803,7 @@ class CloudWorkspaceProvider:
 
             raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
             manifest_hash = hashlib.sha256(raw).hexdigest()
+            committed = manifest  # what this sync makes the remote tree
 
             if not upload_map and prior_marker == f"m:{manifest_hash}":
                 # Nothing changed since the commit this instance last made/saw —
@@ -700,6 +815,27 @@ class CloudWorkspaceProvider:
                     "remote_hashes": sorted(known_hashes),
                 })
                 return
+
+            # Someone else committed since this instance's base: commit our
+            # changes ON TOP of theirs instead of replacing their tree (#72).
+            merged_over_remote = False
+            if index is not None and prior_marker and prior_marker.startswith("m:"):
+                fetched = self._fetch_manifest(session_id)
+                if fetched is not None and prior_marker != f"m:{fetched[0]}":
+                    committed = self._merge_manifests(prev_entries, manifest, fetched[1])
+                    raw = json.dumps(committed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    manifest_hash = hashlib.sha256(raw).hexdigest()
+                    merged_over_remote = True
+                    if manifest_hash == fetched[0]:
+                        # Nothing of ours to add (e.g. the sync right after a
+                        # merge, before the next hydration): the remote tree
+                        # already is the merge. No blob or manifest write.
+                        self._write_index(session_id, {
+                            "scan_ns": scan_ns,
+                            "entries": entries,
+                            "remote_hashes": sorted({e["h"] for e in committed["files"].values()}),
+                        })
+                        return
 
             def push(content_hash: str, snap: str) -> None:
                 self._store.put_file(self._blob_key(session_id, content_hash), snap)
@@ -724,11 +860,16 @@ class CloudWorkspaceProvider:
                     os.remove(tmp)
         finally:
             shutil.rmtree(snap_dir, ignore_errors=True)
-        self._write_marker(session_id, f"m:{manifest_hash}")
+        if not merged_over_remote:
+            self._write_marker(session_id, f"m:{manifest_hash}")
+        # After a merge the local tree is OUR side only, so the marker keeps
+        # its old value: the next workspace_for sees the merged manifest as
+        # newer and hydrates the other side's changes in. The index records our
+        # tree as the base, so that hydration carries nothing extra over.
         self._write_index(session_id, {
             "scan_ns": scan_ns,
             "entries": entries,
-            "remote_hashes": sorted({ent["h"] for ent in manifest["files"].values()}),
+            "remote_hashes": sorted({ent["h"] for ent in committed["files"].values()}),
         })
 
         # One-time conversion cleanup: this workspace was last hydrated from the
