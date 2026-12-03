@@ -15,8 +15,9 @@
     }
   ],
   "exit_code": 1,
-  "duration_s": 0.4,
+  "duration_s": 0.41,
   "patched": false,
+  "unpatched_verdict": null,
   "missing_solution_files": [],
   "summary": "1 failed in 0.06s",
   "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_agentic/problems/fixed_arbiter_0001/empty"

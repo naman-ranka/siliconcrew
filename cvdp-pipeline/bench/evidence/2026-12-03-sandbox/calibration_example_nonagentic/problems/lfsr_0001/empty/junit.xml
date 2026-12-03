@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.061" timestamp="2026-12-03T05:14:23.397747+00:00" hostname="e7a8044a7160"><testcase classname="test_runner" name="test_runner" time="0.006"><failure message="subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'lfsr_8bit', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/lfsr_8bit.sv']' returned non-zero exit status 1.">def test_runner():
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.064" timestamp="2026-12-03T05:18:30.400423+00:00" hostname="1bcecc0ef1f1"><testcase classname="test_runner" name="test_runner" time="0.006"><failure message="subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'lfsr_8bit', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/lfsr_8bit.sv']' returned non-zero exit status 1.">def test_runner():
     
         runner = get_runner(sim)
 &gt;       runner.build(

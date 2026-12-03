@@ -15,8 +15,9 @@
     }
   ],
   "exit_code": 1,
-  "duration_s": 0.37,
+  "duration_s": 0.39,
   "patched": false,
+  "unpatched_verdict": null,
   "missing_solution_files": [],
   "summary": "1 failed in 0.06s",
   "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_nonagentic/problems/lfsr_0001/empty"

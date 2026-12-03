@@ -2,11 +2,11 @@
   "schema": "siliconcrew.cvdp-bench.results/v1",
   "kind": "calibration",
   "name": "example_nonagentic",
-  "created_at": "2026-12-03T05:14:23+00:00",
+  "created_at": "2026-12-03T05:18:30+00:00",
   "provenance": {
     "git": {
-      "commit": "c8a410e519271b00088a337b89690c8bcf584167",
-      "dirty": false,
+      "commit": "f00ff2fb2d0e643ff81217f06574600f1bd872d8",
+      "dirty": true,
       "branch": "cvdp-bench-harness"
     },
     "host": {
@@ -71,15 +71,16 @@
           {
             "name": "test_runner::test_runner",
             "outcome": "passed",
-            "time_s": 0.241,
+            "time_s": 0.254,
             "message": ""
           }
         ],
         "exit_code": 0,
-        "duration_s": 0.59,
+        "duration_s": 0.61,
         "patched": false,
+        "unpatched_verdict": null,
         "missing_solution_files": [],
-        "summary": "1 passed in 0.26s",
+        "summary": "1 passed in 0.27s",
         "log_dir": "problems/lfsr_0001/golden"
       },
       "empty": {
@@ -99,8 +100,9 @@
           }
         ],
         "exit_code": 1,
-        "duration_s": 0.37,
+        "duration_s": 0.39,
         "patched": false,
+        "unpatched_verdict": null,
         "missing_solution_files": [],
         "summary": "1 failed in 0.06s",
         "log_dir": "problems/lfsr_0001/empty"

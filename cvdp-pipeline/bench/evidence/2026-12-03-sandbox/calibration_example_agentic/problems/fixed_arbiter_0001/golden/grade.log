@@ -11,7 +11,7 @@ INFO     Icarus:runner.py:632 Running command vvp -M /venv/lib/python3.12/site-p
      -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:93   in _embed_init_python              Using Python 3.12.4 interpreter at /venv/bin/python3
      -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:79   in gpi_print_registered_impl       VPI registered
      0.00ns INFO     cocotb                             Running on Icarus Verilog version 13.0 (stable)
-     0.00ns INFO     cocotb                             Seeding Python random module with 1796274861
+     0.00ns INFO     cocotb                             Seeding Python random module with 1796275108
      0.00ns INFO     cocotb                             Initialized cocotb v2.0.1 from /venv/lib/python3.12/site-packages/cocotb
      0.00ns INFO     cocotb                             Running tests
      0.00ns INFO     cocotb.regression                  running test_fixed_priority_arbiter.test_fixed_priority_arbiter (1/1)
@@ -32,12 +32,12 @@ INFO     Icarus:runner.py:632 Running command vvp -M /venv/lib/python3.12/site-p
    170.00ns INFO     cocotb.regression                  *****************************************************************************************************************
                                                         ** TEST                                                     STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
                                                         *****************************************************************************************************************
-                                                        ** test_fixed_priority_arbiter.test_fixed_priority_arbiter   PASS         170.00           0.00      88840.23  **
+                                                        ** test_fixed_priority_arbiter.test_fixed_priority_arbiter   PASS         170.00           0.00      87253.02  **
                                                         *****************************************************************************************************************
-                                                        ** TESTS=1 PASS=1 FAIL=0 SKIP=0                                           170.00           0.00      55736.08  **
+                                                        ** TESTS=1 PASS=1 FAIL=0 SKIP=0                                           170.00           0.00      53551.01  **
                                                         *****************************************************************************************************************
 INFO     Icarus:runner.py:602 Results file: /code/rundir/sim_build/test_areg_param[0].result.xml
 PASSED
 
 ------------------ generated xml file: /code/rundir/junit.xml ------------------
-============================== 1 passed in 0.24s ===============================
+============================== 1 passed in 0.25s ===============================
