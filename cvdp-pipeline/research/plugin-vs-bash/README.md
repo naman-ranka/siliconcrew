@@ -110,20 +110,24 @@ Recorded per run from the stream-json log and the grader:
 
 - Unit of analysis is the problem: average each arm's pass rate over seeds, take B minus A per problem,
   test with a paired Wilcoxon signed-rank test (ties split with `zero_method="zsplit"`, not dropped,
-  since many problems will tie at 3 seeds) and a bootstrap 95% CI over problems. `bench.py compare`
+  since many problems will tie at 3 seeds) and a bootstrap CI over problems at the level the look uses (below). `bench.py compare`
   gives the per-seed McNemar view as a cross-check.
 - Cost and time are compared per problem as the mean over **all** runs of that problem, failures
   included, plus cost per pass as a secondary number. Same paired test and bootstrap CI.
 - What the design can resolve: at 30 x 3 the smallest effect detected reliably is about 20 points
   (Power). A true 10-point effect will usually read as "no clear difference". That is a property of
   the budget, so the rule says so instead of pretending otherwise.
-- **Plugin wins clearly** if the pass-rate CI excludes 0 with a point estimate of at least +10, or the
-  pass-rate CI includes 0 with a point estimate above -5 while mean cost or time is at least 25% lower
-  with its CI excluding 0.
-- **Plugin loses** if the pass-rate CI is entirely below 0.
-- **Extend** if the point estimate is between +5 and +15 and the CI includes 0: add two seeds to the
-  same 30 problems (30 x 5) and apply the same rule once more. No further extensions.
-- Anything else is "no clear difference". Then break the results down by category and by tool
+- **Two looks, pre-registered.** Look 1 at 30 x 3; look 2 (two more seeds, 30 x 5) only if look 1
+  is not decisive and its point estimate is between +5 and +15. Both looks use Pocock's two-look
+  boundary: test at alpha 0.0294 and report 97.06% CIs, which keeps the overall false-win rate at 5%
+  across the two looks. No further looks.
+- Outcomes are checked in this order and the first match wins, so they cannot overlap:
+  1. **Plugin loses** if the pass-rate CI is entirely below 0.
+  2. **Plugin wins on pass rate** if the pass-rate CI excludes 0 and the point estimate is at least +10.
+  3. **Plugin wins on efficiency** only if it is non-inferior on pass rate (the CI's lower bound is
+     above -5 points) and mean cost or time is at least 25% lower with its CI excluding 0.
+  4. Otherwise, at look 1 apply the look-2 trigger above; at look 2, "no clear difference".
+- Whatever the verdict, break the results down by category and by tool
   family to see where the plugin helps (expected: formal, multi-clock, PnR) and where it does not.
 - Arm C answers "tools or text?": if C is close to B, the value is in the instructions.
 
@@ -139,8 +143,9 @@ with sd 1.5, 2,000 simulations per cell), probability of detecting a true pass-r
 | 30 x 5 | 46% | 80% | 96% |
 | 40 x 3 | 41% | 72% | 92% |
 
-So 30 x 3 reliably detects about 20 points. If the main run lands between 8 and 15 points, add two
-more seeds to the same 30 problems rather than more problems. Set B, with 10 tasks, is for direction
+So 30 x 3 reliably detects about 20 points. The second look (Analysis) adds two seeds to the same 30
+problems rather than more problems. The table is at alpha 0.05; at the two-look alpha of 0.0294 power
+is a few points lower. Set B, with 10 tasks, is for direction
 and for the write-up story, not for significance.
 
 ## Cost and time estimates
