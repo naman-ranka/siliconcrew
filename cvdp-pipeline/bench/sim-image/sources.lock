@@ -1,0 +1,6 @@
+# name            dest                url                                              ref          commit
+iverilog          src/iverilog        https://github.com/steveicarus/iverilog          v13_0        dfeee909ed9f20b4870dd93423156c0170c0e1ff
+yosys             src/yosys           https://github.com/YosysHQ/yosys                 yosys-0.40   a1bb0255d654ffd0d8503577274f24b349a42995
+abc               src/yosys/abc       https://github.com/YosysHQ/abc                   0cd90d0      0cd90d0d2c5338277d832a1d890bed286486bcf5
+verilator         src/verilator       https://github.com/verilator/verilator           v5.038       f037ac50b419f675ea23fa38abfc363505d7b43a
+cocotbext-pcie    src/cocotbext-pcie  https://github.com/alexforencich/cocotbext-pcie  92732edd2d8cef002f0e984697ff31ccfe8a19a9  92732edd2d8cef002f0e984697ff31ccfe8a19a9

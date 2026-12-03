@@ -162,8 +162,22 @@ def make_run_summary(
             "attempt_count": attempts.get("attempt_count") if isinstance(attempts, dict) else None,
         },
         "cvdp_replay": cvdp,
+        # What the agent itself believed at the end, read from its event log —
+        # beside the grader's verdict above, so calibration (does the agent
+        # know when it is right?) can be read off every run summary.
+        "self_verification": _self_verification(workspace),
         "generated_sources": generated_sources,
     }
+
+
+def _self_verification(workspace: Path | None) -> dict[str, Any] | None:
+    if not workspace or not (workspace / "attempt_events.jsonl").exists():
+        return None
+    from dataclasses import asdict
+
+    from .calibration import read_events, self_verdict_from_events
+
+    return asdict(self_verdict_from_events(read_events(workspace / "attempt_events.jsonl")))
 
 
 def _overall_status(runner_status: str, run_meta: dict[str, Any] | None, cvdp: dict[str, Any] | None) -> str:

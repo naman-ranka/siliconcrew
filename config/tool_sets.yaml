@@ -67,7 +67,19 @@ tool_sets:
     categories: [essential, verification]
     read_only_categories: [manifest, skills]
 
-# The built-in subagent roles. Two, on purpose: this is not a general spawner.
+  # An independent oracle: it writes ITS OWN reference and testbench from the
+  # spec and runs the design as a black box. The same tools as verify-tb; what
+  # differs is the blindfold (`blind: true` on the role below), which is
+  # enforced per call in src/agents/blindfold.py, not by a shorter list —
+  # "may read the spec but not the RTL" is a statement about files, and no
+  # category can express it.
+  spec-oracle:
+    description: A second, independent reading of the spec, judged against the design as a black box.
+    surface: agent
+    categories: [essential, verification]
+    read_only_categories: [manifest, skills]
+
+# The built-in subagent roles. Three, on purpose: this is not a general spawner.
 #
 # `skills` names skills from the shipped store (skills/), which is where
 # procedure already lives — a subagent role is procedure plus a tool set, so it
@@ -105,3 +117,32 @@ subagents:
       (the file you wrote), "status" ("pass", "fail" or "inconclusive"),
       "cases" (how many you exercised), and "note" (one sentence naming the
       first failure, or why you believe the pass is real).
+
+  # The answer to the CVDP post-mortem's central finding: the agent's own
+  # checks caught 2 of 34 real failures, because RTL, reference and testbench
+  # all came from one reading of the spec. This child gets a second reading
+  # that CANNOT see the first: `blind: true` hides every pre-existing file that
+  # is not a spec document, refuses the parent's own testbenches, and refuses
+  # any write to the spec, the manifest or the parent's files (see
+  # src/agents/blindfold.py). `recursion_limit` is higher than the default
+  # because the job is write-reference, write-testbench, run, check — capped by
+  # the deployment's subagent_recursion_ceiling.
+  spec-oracle:
+    tool_set: spec-oracle
+    skills: [independent-oracle, self-verification-standard]
+    blind: true
+    recursion_limit: 64
+    description: >-
+      An independent check that cannot share your blind spots: a child that
+      reads only the spec, writes its own reference and testbench, and judges
+      the design as a black box. It cannot read your RTL, testbenches or logs.
+      Name the spec file and top module in the task; never paste RTL or your
+      own interpretation.
+    output: >-
+      A JSON object as the last thing in your reply, with keys: "verdict"
+      ("agree", "disagree" or "inconclusive"), "reference" and "testbench" (the
+      files you wrote), "cases" (how many cases ran), "mismatches" (a list of
+      at most five objects with "case", "cycle", "expected", "observed"),
+      "ambiguities" (a list of strings, each a point the spec leaves open and
+      the reading you took), and "note" (one sentence). Every observed value
+      must come from a run you actually made.

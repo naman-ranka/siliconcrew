@@ -1,0 +1,32 @@
+{
+  "host": {
+    "platform": "Linux-6.18.44-fc-v1157-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "git": {
+    "commit": "c8a410e519271b00088a337b89690c8bcf584167",
+    "dirty": false,
+    "branch": "cvdp-bench-harness"
+  },
+  "image": "cvdp-sim:siliconcrew-v1",
+  "image_id": "sha256:6c80d5623cf962f313d412521f53fb5b9e5dcaba8ba359bef074e2c451ad162a",
+  "toolchain": {
+    "raw": {
+      "iverilog": "Icarus Verilog version 13.0 (stable) (v13_0)",
+      "yosys": "Yosys 0.40 (git sha1 a1bb0255d, g++ 13.3.0-6ubuntu2~24.04.1 -fPIC -Os)",
+      "verilator": "Verilator 5.038 2025-07-08 rev UNKNOWN.REV",
+      "python": "Python 3.12.3",
+      "cocotb": "2.0.1",
+      "pytest": "8.3.2",
+      "cocotb-bus": "0.3.0",
+      "cocotbext-axi": "0.1.28"
+    },
+    "iverilog": "13.0",
+    "yosys": "0.40",
+    "verilator": "5.038",
+    "cocotb": "2.0.1",
+    "pytest": "8.3.2"
+  },
+  "profile": "cvdp-sim-v1"
+}
+doctor: OK

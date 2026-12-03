@@ -193,13 +193,27 @@ def test_scan_streams_and_never_materializes_the_file(tmp_path, monkeypatch):
     assert set(result["xSignals"]) == {"tb.data", "tb.dut.out"}
 
 
-def test_scan_bails_honestly_on_oversized_vcd(tmp_path):
+def test_oversized_vcd_with_x_in_the_scanned_part_is_a_partial_finding(tmp_path):
+    """A VCD over the budget used to be skipped whole ("skipped (size)"), so a
+    gate-level sim — the case most likely to show X — got no X check. X found
+    in the scanned prefix is a real finding, labelled partial."""
+    vcd = _write(str(tmp_path / "dump.vcd"), VCD_WITH_X)
+    # The budget counts body bytes (after $enddefinitions): stop right after
+    # the t=10 X changes, before the rest of the file.
+    budget = VCD_WITH_X.index("#15") - VCD_WITH_X.index("#0")
+    result = scan_vcd_for_x(vcd, max_bytes=budget)
+    assert result["status"] == "scanned"
+    assert result["xDetected"] is True
+    assert result["partial"] is True
+    assert result["sizeBytes"] > result["scannedBytes"]
+
+
+def test_oversized_vcd_without_x_in_the_scanned_part_is_not_called_clean(tmp_path):
     vcd = _write(str(tmp_path / "dump.vcd"), VCD_WITH_X)
     result = scan_vcd_for_x(vcd, max_bytes=10)
-    assert result["status"] == "skipped (size)"
+    assert result["status"] == "partial"
+    assert result["xDetected"] is None  # unknown, never a fake False
     assert result["sizeBytes"] > 10
-    assert "xDetected" not in result           # no fake verdict on a skip
-
 
 def test_scan_missing_file_is_skipped_not_false(tmp_path):
     result = scan_vcd_for_x(str(tmp_path / "nope.vcd"))

@@ -122,13 +122,11 @@ def _untar_bytes_to_dir(data: bytes, local_dir: str, subdirs: Optional[List[str]
 
 
 def _safe_extract(tar: tarfile.TarFile, dest: str, members) -> None:
-    """Extract guarding against path traversal (CVE-2007-4559 class)."""
-    dest_real = os.path.realpath(dest)
-    for m in members:
-        target = os.path.realpath(os.path.join(dest, m.name))
-        if not (target == dest_real or target.startswith(dest_real + os.sep)):
-            raise ValueError(f"Refusing path-traversal tar member: {m.name}")
-    tar.extractall(dest, members=members)
+    """Extract guarding against path traversal (CVE-2007-4559 class) AND the
+    symlink pivot a name check misses — see src/utils/safe_tar.py."""
+    from src.utils.safe_tar import safe_extractall
+
+    safe_extractall(tar, dest, members)
 
 
 class InMemoryObjectStore:

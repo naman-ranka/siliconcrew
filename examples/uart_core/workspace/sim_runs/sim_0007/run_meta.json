@@ -1,0 +1,41 @@
+{
+  "id": "sim_0007",
+  "kind": "sim",
+  "status": "passed",
+  "createdAt": "2026-12-03T05:09:51.633999+00:00",
+  "top": "uart_core_tb_gate",
+  "pinned": false,
+  "parentRunId": null,
+  "provenance": {
+    "repoCommit": "4620d795fb1e39abc5dfdf055fd8207e80a7d19e",
+    "iverilogVersion": "12.0",
+    "orfsImageDigest": null,
+    "pdk": "sky130hd",
+    "numCores": null
+  },
+  "mode": "post_synth",
+  "vcdPath": "sim_runs/sim_0007/uart_core_tb_gate.vcd",
+  "xDetected": null,
+  "xScan": {
+    "status": "skipped (size)",
+    "sizeBytes": 511949105,
+    "maxBytes": 67108864
+  },
+  "warnings": [],
+  "stagedDataFiles": [],
+  "passMarkerFound": true,
+  "passMarker": "TEST PASSED",
+  "failure": null,
+  "resolvedRunId": "synth_0003",
+  "resolvedNetlist": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final.v",
+  "stdcellSource": "sky130hd",
+  "outcome": "test_passed",
+  "recovery": null,
+  "compileCommand": "iverilog -g2012 -gsupported-assertions -I <repo>/_stdcells/sky130hd/sim -I <workspace> -I <workspace>/synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base -s uart_core_tb_gate -o <workspace>/sim_runs/sim_0007/uart_core_tb_gate.out -f <workspace>/sim_runs/sim_0007/iverilog_2rv61h6f.f",
+  "simCommand": "vvp <workspace>/sim_runs/sim_0007/uart_core_tb_gate.out",
+  "simStatus": "test_passed",
+  "stdoutTail": "VCD info: dumpfile uart_core_tb_gate.vcd opened for output.\nT2 TX: 33 frames decoded off the line, 31 back-to-back spacings checked\nT3 RX: 38 zero-gap frames received while TX ran a 32-frame burst\nT4 RX: 32 frames at -3% and 32 at +3% bit period, zero gap\nSUMMARY: tx_frames=67 rx_frames=105 frame_err=1 overrun=1 errors=0\nTEST PASSED\n<workspace>/uart_core_tb.v:386: $finish called at 12824795000 (1ps)",
+  "stderrTail": "",
+  "logTruncated": false,
+  "logFile": "sim_runs/sim_0007/sim.log"
+}
