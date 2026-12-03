@@ -43,12 +43,14 @@ def test_constant_values_pass_into_the_signature(ws):
 
 
 @pytest.mark.parametrize("value", ["8", "WIDTH*2", "$clog2(DEPTH)", "8'hFF", '"FAST"', "(A+B)/2",
-                                   "1.5", "DEPTH-1", "{4{1'b0}}", "A ? B : C", "1e3"])
+                                   "1.5", "DEPTH-1", "{4{1'b0}}", "A ? B : C", "1e3",
+                                   "'0", "'1", "'x", '"line\\n"', "-1"])
 def test_constant_expressions(value):
     assert _is_constant_expression(value)
 
 
-@pytest.mark.parametrize("value", ["baud rate in Hz", "115200 baud", "The number of bits", "", "8 bits wide"])
+@pytest.mark.parametrize("value", ["baud rate in Hz", "115200 baud", "The number of bits", "", "8 bits wide",
+                                   "8 +", "WIDTH *"])
 def test_prose_is_not_an_expression(value):
     assert not _is_constant_expression(value)
 
@@ -62,3 +64,13 @@ def test_non_scalar_and_bad_names():
     assert any("L = [1, 2]" in e for e in errors)
     assert any("'2X'" in e for e in errors)
     assert not any("OK" in e for e in errors)
+
+
+def test_non_finite_numbers_are_refused():
+    spec = DesignSpec(module_name="m", description="d", clock_period_ns=10.0,
+                      ports=[PortSpec(name="clk", direction="input")],
+                      parameters={"N": float("nan"), "I": float("inf"), "F": 2.5})
+    errors = validate_spec(spec)["errors"]
+    assert any("N = nan" in e for e in errors)
+    assert any("I = inf" in e for e in errors)
+    assert not any("F" in e for e in errors)

@@ -6,6 +6,7 @@ managing design specifications in YAML format.
 """
 
 import os
+import math
 import re
 import yaml
 from typing import Dict, Any, Optional, List, Union
@@ -248,9 +249,10 @@ _PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
 _EXPR_TOKEN_RE = re.compile(
     r"\s*("
     r"\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+"   # sized/based literal: 8'hFF, 'b1
+    r"|'[01xXzZ](?![0-9A-Za-z_])"             # SV unbased fill: '0, '1, 'x
     r"|\d[\d_]*\.\d+(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+"  # real
     r"|\d[\d_]*"                              # decimal
-    r'|"[^"\\]*"'                             # string literal
+    r'|"(?:[^"\\]|\\.)*"'                    # string literal, escapes allowed
     r"|\$?[A-Za-z_][A-Za-z0-9_$]*"           # identifier / $clog2
     r"|<<<|>>>|<<|>>|<=|>=|===|!==|==|!=|&&|\|\||\*\*"
     r"|[-+*/%()<>!&|^~?:,{}\[\]]"
@@ -281,7 +283,8 @@ def _is_constant_expression(text: str) -> bool:
             prev_operand = False  # function call: $clog2(  / f(
             continue
         prev_operand = operand or tok in (")", "]", "}")
-    return tokens > 0
+    # "8 +" ends on an operator: not an expression.
+    return tokens > 0 and prev_operand
 
 
 def parameter_errors(parameters: Any) -> List[str]:
@@ -297,6 +300,8 @@ def parameter_errors(parameters: Any) -> List[str]:
             continue
         if isinstance(value, bool):
             errors.append(f"Parameter {name} = {value!r}: use 1 or 0, not a boolean")
+        elif isinstance(value, float) and not math.isfinite(value):
+            errors.append(f"Parameter {name} = {value!r} is not a finite number")
         elif isinstance(value, (int, float)):
             continue
         elif isinstance(value, str) and _is_constant_expression(value):
