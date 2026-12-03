@@ -17,6 +17,7 @@ solver but agent-written .sby mistakes — see cvdp-pipeline/research/AUDIT_XLS_
 """
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shutil
@@ -143,7 +144,11 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
     """Run `sby` on a (normalized) copy of the agent's .sby via the selected ToolEngine.
 
     Returns: {success, status: PASS|FAIL|TIMEOUT|ERROR|UNKNOWN, timed_out, stdout, stderr,
-              counter_example, command}
+              tasks, traces, counter_example, command}
+
+    ``status`` is PASS only when every task passed. ``traces`` lists the VCDs sby
+    reported, copied to formal_traces/ (the run dirs are deleted); ``counter_example``
+    is the first counterexample among them, or None.
     """
     abs_sby = os.path.abspath(sby_file)
     if not os.path.exists(abs_sby):
@@ -185,44 +190,116 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         return _err(f"Formal image '{image}' is not built on this server. Build it with: "
                     f"docker build -t {image} - < Dockerfile.sby", command)
 
+    agent_stem = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.splitext(os.path.basename(abs_sby))[0])
+    traces: list = []
     try:
         res = engine.run(
             image=image, command=command, cwd=workdir, timeout=timeout, name_prefix="sc_sby"
         )
+        raw_out = (res.get("stdout", "") or "") + "\n" + (res.get("stderr", "") or "")
+        traces = _keep_traces(raw_out, workdir, sby_name[:-4], agent_stem)
     finally:
         for p in (norm_path,):
             try:
                 os.remove(p)
             except OSError:
                 pass
-        shutil.rmtree(task_dir, ignore_errors=True)
+        # sby names the run dir after the .sby stem, and a .sby with [tasks]
+        # gets one dir per task: <stem>_<task>. Remove them all, not just <stem>.
+        for d in [task_dir, *glob.glob(glob.escape(task_dir) + "_*")]:
+            shutil.rmtree(d, ignore_errors=True)
 
     stdout = res.get("stdout", "") or ""
     stderr = res.get("stderr", "") or ""
     if notes:
         stdout = "[sby_tool normalized: " + "; ".join(notes) + "]\n" + stdout
     timed_out = bool(res.get("timed_out"))
+    tasks = _task_statuses(stdout + "\n" + stderr, sby_name[:-4])
     status = _classify(stdout + stderr, 0 if res.get("success") else 1, timed_out)
+    cex = [t["path"] for t in traces if t["kind"] == "counterexample"]
     return {
         "success": status == "PASS",
         "status": status,
         "timed_out": timed_out,
         "stdout": stdout,
         "stderr": stderr,
-        "counter_example": None,
+        "tasks": tasks,
+        "traces": traces,
+        "counter_example": cex[0] if cex else None,
         "command": res.get("command", command),
     }
 
 
+# One "DONE (<STATUS>" per task; with [tasks] sby prints one line per task plus a
+# final "The following tasks failed: [...]".
+_DONE_RE = re.compile(r"DONE \((\w+)")
+_TASK_DONE_RE = re.compile(r"\[(?P<dir>[^\]\s]+)\]\s+DONE \((?P<status>\w+)")
+_TRACE_RE = re.compile(
+    r"\[(?P<dir>[^\]\s]+)\]\s+summary:\s+(?P<label>counterexample trace(?: \[(?P<phase>\w+)\])?|trace):\s+(?P<path>\S+\.vcd)"
+)
+TRACE_DIR = "formal_traces"
+
+
+def _task_name(run_dir: str, temp_stem: str) -> str:
+    """'_sc_sby_ab12_bmc' -> 'bmc'; the untasked run dir '_sc_sby_ab12' -> ''."""
+    if run_dir == temp_stem:
+        return ""
+    if run_dir.startswith(temp_stem + "_"):
+        return run_dir[len(temp_stem) + 1:]
+    return run_dir
+
+
+def _task_statuses(out: str, temp_stem: str) -> dict:
+    """{task: STATUS} from sby's per-task DONE lines ('' is an untasked .sby)."""
+    return {_task_name(m.group("dir"), temp_stem): m.group("status")
+            for m in _TASK_DONE_RE.finditer(out)}
+
+
+def _keep_traces(out: str, workdir: str, temp_stem: str, agent_stem: str) -> list:
+    """Copy the traces sby reports out of its run dirs before they are deleted.
+
+    The run dirs carry a random temp name and are removed after every run, so a
+    path sby prints is dead by the time the agent reads it. Kept copies live at
+    formal_traces/<sby stem>/<task>/<engine>/<file>.vcd, replaced on each run of
+    the same .sby. Induction traces are not counterexamples (the step may be
+    unreachable) and are not kept.
+    """
+    kept, dest_root = [], os.path.join(workdir, TRACE_DIR, agent_stem)
+    cleared = False
+    for m in _TRACE_RE.finditer(out):
+        rel = m.group("path")
+        if m.group("phase") == "induction" or not rel.startswith(m.group("dir") + "/"):
+            continue
+        src = os.path.join(workdir, rel)
+        if not os.path.isfile(src):
+            continue
+        if not cleared:
+            shutil.rmtree(dest_root, ignore_errors=True)
+            cleared = True
+        task = _task_name(m.group("dir"), temp_stem) or "default"
+        dest = os.path.join(dest_root, task, rel[len(m.group("dir")) + 1:])
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(src, dest)
+        kept.append({
+            "task": task,
+            "kind": "counterexample" if m.group("label").startswith("counterexample") else "cover",
+            "path": os.path.relpath(dest, workdir).replace(os.sep, "/"),
+        })
+    return kept
+
+
 def _classify(out: str, rc: int, timed_out: bool) -> str:
+    """Overall verdict. Every task must pass for PASS: a .sby with [tasks]
+    prints one DONE line per task, and any FAIL among them is the verdict."""
     if timed_out:
         return "TIMEOUT"
-    if "DONE (PASS" in out:
-        return "PASS"
-    if "DONE (FAIL" in out:
+    done = _DONE_RE.findall(out)
+    if "FAIL" in done:
         return "FAIL"
-    if "DONE (UNKNOWN" in out or "DONE (TIMEOUT" in out or "DONE (ERROR" in out:
+    if any(d != "PASS" for d in done) or "The following tasks failed" in out:
         return "ERROR"
+    if done:
+        return "PASS"
     if "ERROR:" in out or "Traceback (most recent call last)" in out or rc != 0:
         return "ERROR"
     return "UNKNOWN"

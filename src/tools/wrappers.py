@@ -1607,6 +1607,24 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
                 "verified in the reference container", "run under Verilator for coverage")
     return json.dumps(payload, indent=2)
 
+def _sby_detail(result: dict, full_output: str) -> str:
+    """Per-task verdicts, the failed properties and the kept waveforms: the
+    600-char output tail shows only the last task, and with [tasks] that can be
+    a passing one."""
+    lines = []
+    tasks = result.get("tasks") or {}
+    if len(tasks) > 1 or any(tasks):
+        lines.append("Tasks: " + ", ".join(f"{t or 'default'}={v}" for t, v in tasks.items()))
+    failed = [ln.split("summary:", 1)[1].strip() for ln in full_output.splitlines()
+              if "summary:" in ln and ("failed assertion" in ln or "unreached cover" in ln)]
+    if failed:
+        lines.append("Failed: " + "; ".join(failed[:6]))
+    cex = [t["path"] for t in result.get("traces") or [] if t.get("kind") == "counterexample"]
+    if cex:
+        lines.append("Counterexample waveform (open with waveform_tool): " + ", ".join(cex[:4]))
+    return ("\n" + "\n".join(lines)) if lines else ""
+
+
 @tool(parse_docstring=True)
 @policy(category="verification", protected=True, mutates=True, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True)
@@ -1660,12 +1678,14 @@ def sby_tool(sby_file: str) -> str:
 
     result = run_sby(abs_file, cwd=workspace)
     status = result["status"]
-    tail = ((result.get("stdout") or "") + "\n" + (result.get("stderr") or "")).strip()[-600:]
+    full = (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
+    tail = full.strip()[-600:]
+    detail = _sby_detail(result, full)
 
     if status == "PASS":
-        return f"SBY Formal PASSED ✅ — property proven.\nOutput:\n{tail}"
+        return f"SBY Formal PASSED ✅ — property proven.{detail}\nOutput:\n{tail}"
     if status == "FAIL":
-        return f"SBY Formal FAILED ❌ — property violated (counterexample found).\nOutput:\n{tail}"
+        return f"SBY Formal FAILED ❌ — property violated (counterexample found).{detail}\nOutput:\n{tail}"
     if status == "TIMEOUT":
         return ("SBY DID NOT FINISH ⏱️ within the time budget — the proof is inconclusive (deepen "
                 f"incrementally or simplify the property). Output:\n{tail}")
