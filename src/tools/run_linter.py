@@ -72,6 +72,8 @@ import subprocess
 import tempfile
 from typing import Any, Collection, Dict, List, Optional
 
+from src.tools.lint_rules import run_lint_rules
+
 ENGINES = ("auto", "iverilog", "verilator")
 
 # iverilog stderr: "file.v:12: warning: ..." / "file.v:12: syntax error".
@@ -470,6 +472,11 @@ def run_linter(
         cmd = ["iverilog", "-t", "null", "-g2012", "-gsupported-assertions"] + include_args + list(verilog_files)
         raw = _run(cmd, cwd, timeout)
         diagnostics = parse_iverilog_diagnostics(raw["stderr"], cwd)
+
+    # Platform rules: hazards in how the design will SIMULATE that neither
+    # engine reports (src/tools/lint_rules.py). Warnings only — they never
+    # flip success.
+    diagnostics.extend(run_lint_rules(verilog_files, cwd))
 
     notes: List[str] = []
     excused = 0
