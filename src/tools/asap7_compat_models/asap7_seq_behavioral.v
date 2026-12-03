@@ -6,7 +6,9 @@
 // checks, warns "delayed signal ... will not be driven", and every such cell's
 // output stays X. These models keep the vendor function (same ports, same
 // edge/level, same QN inversion, same scan mux and clock-gate latch) without
-// the timing wrapper. Generated from the vendor file's functional netlists.
+// the timing wrapper. Written by hand from the vendor functional netlists and
+// checked against them in tests/test_asap7_seq_compat_models.py (every cell,
+// random stimulus, vendor delayed_* wires tied to their inputs).
 `timescale 1ns/1ps
 
 module DFFHQNx1_ASAP7_75t_R (QN, D, CLK);
@@ -78,6 +80,7 @@ module DHLx1_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (CLK) s = D;
+  initial #0 if (CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -86,6 +89,7 @@ module DHLx2_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (CLK) s = D;
+  initial #0 if (CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -94,6 +98,7 @@ module DHLx3_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (CLK) s = D;
+  initial #0 if (CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -102,6 +107,7 @@ module DLLx1_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (!CLK) s = D;
+  initial #0 if (!CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -110,6 +116,7 @@ module DLLx2_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (!CLK) s = D;
+  initial #0 if (!CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -118,6 +125,7 @@ module DLLx3_ASAP7_75t_R (Q, D, CLK);
   input D, CLK;
   reg s;
   always @(*) if (!CLK) s = D;
+  initial #0 if (!CLK) s = D;
   assign Q = s;
 endmodule
 
@@ -125,7 +133,10 @@ module ICGx1_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -133,7 +144,10 @@ module ICGx2_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -141,7 +155,10 @@ module ICGx2p67DC_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -149,7 +166,10 @@ module ICGx3_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -157,7 +177,10 @@ module ICGx4DC_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -165,7 +188,10 @@ module ICGx4_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -173,7 +199,10 @@ module ICGx5_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -181,7 +210,10 @@ module ICGx5p33DC_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -189,7 +221,10 @@ module ICGx6p67DC_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 
@@ -197,7 +232,10 @@ module ICGx8DC_ASAP7_75t_R (GCLK, ENA, SE, CLK);
   output GCLK;
   input ENA, SE, CLK;
   reg en;
-  always @(*) if (!CLK) en = ENA | SE;   // latch transparent while CLK is low
+  // Latch transparent while CLK is low. The initial evaluation covers a CLK
+  // that starts low with ENA/SE that never change: @(*) would never fire.
+  always @(*) if (!CLK) en = ENA | SE;
+  initial #0 if (!CLK) en = ENA | SE;
   assign GCLK = CLK & en;
 endmodule
 

@@ -94,3 +94,130 @@ def test_models_simulate_without_x(tmp_path):
                    check=True, capture_output=True, text=True)
     out = subprocess.run(["vvp", "-n", str(exe)], capture_output=True, text=True, timeout=30).stdout
     assert "TEST PASSED" in out, out
+
+
+# ---------------------------------------------------------------------------
+# Equivalence with the vendor cells. The vendor SEQ file is not in the repo
+# (it is downloaded into the stdcell cache), so this runs wherever the asap7
+# cache exists. Its delayed_* wires are tied to their inputs, which is what a
+# simulator with delayed-signal timing checks does at zero delay, so every
+# vendor cell becomes simulable and is compared with its model on random
+# stimulus. Every one of the 33 cells, every drive strength.
+
+from src.tools.stdcells import stdcell_cache_dir, stdcell_root
+
+SEQ_NAME = "asap7sc7p5t_SEQ_RVT_TT_220101.v"
+
+
+def _vendor_seq():
+    for root in (stdcell_root(), os.getcwd()):
+        p = os.path.join(stdcell_cache_dir(root, "asap7"), SEQ_NAME)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _wired_vendor(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        line = re.sub(r"^(module\s+\w+)_ASAP7_75t_R\b", r"\1_ASAP7_75t_R_V", line)
+        out.append(line)
+        m = re.match(r"^\s*wire\s+(delayed_\w+(?:\s*,\s*delayed_\w+)*)\s*;", line)
+        if m:
+            for name in [n.strip() for n in m.group(1).split(",")]:
+                out.append(f"\tassign {name} = {name[len('delayed_'):]};")
+    return "\n".join(out) + "\n"
+
+
+def _ports(text: str, cell: str):
+    m = re.search(rf"^module\s+{cell}_ASAP7_75t_R\s*\(([^)]*)\)", text, re.M)
+    names = [p.strip() for p in m.group(1).split(",")]
+    body = text[m.end():text.index("endmodule", m.end())]
+    outs = set()
+    for decl in re.findall(r"^\s*output\s+([^;]+);", body, re.M):
+        outs.update(n.strip() for n in decl.split(","))
+    return [n for n in names if n in outs], [n for n in names if n not in outs]
+
+
+def _equiv_tb(vendor_text: str) -> str:
+    lines = ["`timescale 1ns/1ps", "module eq_tb;", "  reg CLK = 0, D = 0, SE = 0, SI = 0, ENA = 0, RESETN = 1, SETN = 1;",
+             "  integer errors = 0, i, seed = 7;"]
+    checks = []
+    for cell in VENDOR_SEQ_CELLS:
+        outs, ins = _ports(vendor_text, cell)
+        conn = ", ".join(f".{p}({p})" for p in ins)
+        for o in outs:
+            lines.append(f"  wire {cell}_{o}_m, {cell}_{o}_v;")
+        lines.append(f"  {cell}_ASAP7_75t_R   m_{cell}({conn}, " + ", ".join(f".{o}({cell}_{o}_m)" for o in outs) + ");")
+        lines.append(f"  {cell}_ASAP7_75t_R_V v_{cell}({conn}, " + ", ".join(f".{o}({cell}_{o}_v)" for o in outs) + ");")
+        for o in outs:
+            checks.append(f'    if ({cell}_{o}_v !== 1\'bx && {cell}_{o}_m !== {cell}_{o}_v) begin errors = errors + 1; '
+                          f'if (errors < 20) $display("MISMATCH {cell}.{o} t=%0t model=%b vendor=%b", $time, {cell}_{o}_m, {cell}_{o}_v); end')
+    lines.append("  task check; begin")
+    lines += checks
+    lines.append("  end endtask")
+    lines.append("""  initial begin
+    #1 check;
+    for (i = 0; i < 4000; i = i + 1) begin
+      case ($unsigned($random(seed)) % 8)
+        0, 1, 2: CLK = ~CLK;
+        3: D = $random(seed);
+        4: SE = $random(seed);
+        5: SI = $random(seed);
+        6: ENA = $random(seed);
+        7: begin RESETN = ($unsigned($random(seed)) % 8) != 0; SETN = ($unsigned($random(seed)) % 8) != 0; end
+      endcase
+      #1 check;
+    end
+    if (errors == 0) $display("EQUIV PASSED"); else $display("EQUIV FAILED %0d", errors);
+    $finish;
+  end
+endmodule""")
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.requires_eda
+@pytest.mark.skipif(shutil.which("iverilog") is None, reason="iverilog not installed")
+@pytest.mark.skipif(_vendor_seq() is None, reason="asap7 stdcell cache not populated")
+def test_every_model_matches_its_vendor_cell(tmp_path):
+    vendor_text = open(_vendor_seq()).read()
+    assert sorted(re.findall(r"^module\s+(\w+)_ASAP7_75t_R\b", vendor_text, re.M)) == sorted(VENDOR_SEQ_CELLS)
+    (tmp_path / "vendor_wired.v").write_text(_wired_vendor(vendor_text))
+    (tmp_path / "eq_tb.v").write_text(_equiv_tb(vendor_text))
+    exe = tmp_path / "eq.out"
+    comp = subprocess.run(["iverilog", "-g2012", "-o", str(exe), str(tmp_path / "eq_tb.v"),
+                           str(tmp_path / "vendor_wired.v"), *get_asap7_compat_model_files()],
+                          capture_output=True, text=True)
+    assert comp.returncode == 0, comp.stderr[-2000:]
+    out = subprocess.run(["vvp", "-n", str(exe)], capture_output=True, text=True, timeout=60).stdout
+    assert "EQUIV PASSED" in out, out[-3000:]
+
+
+TIME_ZERO_TB = r"""
+`timescale 1ns/1ps
+module tz_tb;
+  reg clk = 0;
+  wire gclk, q_dll;
+  // Tied inputs never change, so an @(*) block alone would never run.
+  ICGx1_ASAP7_75t_R g(.GCLK(gclk), .ENA(1'b1), .SE(1'b0), .CLK(clk));
+  DLLx1_ASAP7_75t_R l(.Q(q_dll), .D(1'b1), .CLK(clk));
+  initial begin
+    #1 if (q_dll !== 1'b1) $display("FAIL DLL %b", q_dll);
+    clk = 1; #1 if (gclk !== 1'b1) $display("FAIL ICG %b", gclk);
+    $display("DONE");
+    $finish;
+  end
+endmodule
+"""
+
+
+@pytest.mark.requires_eda
+@pytest.mark.skipif(shutil.which("iverilog") is None, reason="iverilog not installed")
+def test_latches_with_tied_inputs_are_not_x_on_the_first_edge(tmp_path):
+    tb = tmp_path / "tz.v"
+    tb.write_text(TIME_ZERO_TB)
+    exe = tmp_path / "tz.out"
+    subprocess.run(["iverilog", "-g2012", "-o", str(exe), str(tb), *get_asap7_compat_model_files()],
+                   check=True, capture_output=True, text=True)
+    out = subprocess.run(["vvp", "-n", str(exe)], capture_output=True, text=True, timeout=30).stdout
+    assert "DONE" in out and "FAIL" not in out, out
