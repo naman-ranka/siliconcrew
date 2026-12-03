@@ -726,6 +726,9 @@ def build_actions_router(
         return _ok({
             "status": "passed" if result.get("success") else "failed",
             "engine": result.get("engine"),
+            # "lint" (verilator rules ran) or "syntax" (iverilog: syntax and
+            # elaboration only) — a clean "syntax" result is not a lint pass.
+            "scope": result.get("scope"),
             "warnings": out["warnings"],
             "errors": out["errors"],
             "byFile": out["byFile"],

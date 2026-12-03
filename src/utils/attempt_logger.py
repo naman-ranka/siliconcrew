@@ -200,7 +200,7 @@ def _extract_synth_metrics(result_text: str | None) -> tuple[float | None, float
 def attempt_lint(attempt: dict[str, Any], arguments: dict[str, Any],
                  result_text: str | None, status: str) -> None:
     text = (result_text or "").lower()
-    l_status = "pass" if ("syntax ok" in text or "lint passed" in text) else "fail"
+    l_status = "pass" if ("syntax ok" in text or "lint passed" in text or "lint clean" in text) else "fail"
     attempt["rtl_lint"] = l_status
     attempt["_had_failure"] = attempt["_had_failure"] or l_status == "fail"
 
