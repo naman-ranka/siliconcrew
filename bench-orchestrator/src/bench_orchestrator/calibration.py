@@ -32,6 +32,8 @@ with no grader verdict are counted and listed, never guessed.
 from __future__ import annotations
 
 import json
+import re
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -51,8 +53,29 @@ SOURCE_SUFFIXES = (".v", ".sv", ".vh", ".svh", ".py", ".sby", ".x", ".mem", ".he
 
 _PASS_STATUSES = frozenset({"passed", "test_passed", "pass"})
 _FAIL_STATUSES = frozenset({
-    "failed", "test_failed", "compile_failed", "sim_failed", "timeout", "fail", "error",
+    "failed", "test_failed", "compile_failed", "sim_failed", "timeout", "fail",
 })
+
+#: A structured status field, found even in a result the event logger cut off
+#: at 4,000 characters (``attempt_logger._compact_result``), where the JSON no
+#: longer parses. The tools write their verdict field first, so it survives.
+_SIM_STATUS_RE = re.compile(r'"simStatus"\s*:\s*"(\w+)"')
+_STATUS_RE = re.compile(r'"status"\s*:\s*"(\w+)"')
+_SUCCESS_FALSE_RE = re.compile(r'"success"\s*:\s*false')
+_FILES_CHANGED_RE = re.compile(r'"files_changed"\s*:\s*\[([^\]]*)\]')
+
+
+def _structured_status(text: str) -> Optional[str]:
+    """The verdict word of a JSON result, parsed or (if truncated) scanned."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        word = data.get("simStatus") or data.get("status")
+        return str(word).lower() if word else ""
+    m = _SIM_STATUS_RE.search(text) or _STATUS_RE.search(text)
+    return m.group(1).lower() if m else ""
 
 
 def verdict_of(tool: str, result: Optional[str], status: Optional[str]) -> Optional[str]:
@@ -64,29 +87,30 @@ def verdict_of(tool: str, result: Optional[str], status: Optional[str]) -> Optio
     if not text or text.startswith("Error:"):
         return None
     if text.startswith("{"):
-        try:
-            data = json.loads(text)
-        except ValueError:
-            data = None
-        if isinstance(data, dict):
-            word = str(data.get("simStatus") or data.get("status") or "").lower()
-            if word in _PASS_STATUSES:
-                return "pass"
-            if word in _FAIL_STATUSES:
-                # A cocotb "error" status is an infrastructure failure, not a
-                # verdict; everything else in the fail set is the design.
-                return None if (tool == "cocotb_tool" and word == "error") else "fail"
-            return None
-    head = text[:300].upper()
-    if "DID NOT TERMINATE" in head:
+        # Structured results carry their verdict in a field; "error" there is
+        # the tool failing (a build that never ran a test), not the design.
+        word = _structured_status(text)
+        if word in _PASS_STATUSES:
+            return "pass"
+        if word in _FAIL_STATUSES:
+            return "fail"
+        return None
+    # Prose results lead with their verdict line ("SBY Formal PASSED ✅ ...",
+    # "Cocotb Test DID NOT TERMINATE ..."). Only that line is read, so a log
+    # excerpt quoted below it cannot flip the verdict.
+    line = text.splitlines()[0]
+    first = line.upper()
+    if "DID NOT TERMINATE" in first:
         return "fail"  # a hang is a failure (cocotb, simulation)
-    if "DID NOT FINISH" in head or "DID NOT COMPLETE" in head:
+    if "DID NOT FINISH" in first or "DID NOT COMPLETE" in first:
         return None  # an unfinished or errored proof says nothing either way
-    if "FAILED" in head:
-        return "fail"
-    if "PASSED" in head:
-        return "pass"
-    return None
+    # The tools write their verdict word in capitals; a lower-case "failed"
+    # ("0 failed assertions") is a count, not a verdict.
+    has_pass = re.search(r"\bPASSED\b", line) is not None
+    has_fail = re.search(r"\bFAILED\b", line) is not None
+    if has_pass != has_fail:
+        return "pass" if has_pass else "fail"
+    return None  # neither, or both: not a verdict we can read
 
 
 @dataclass
@@ -98,11 +122,26 @@ class SelfVerdict:
     writes_after_last_check: List[str] = field(default_factory=list)
 
 
-def _written_file(args: Any) -> Optional[str]:
-    if not isinstance(args, dict):
-        return None
-    name = args.get("filename") or args.get("spec_filename") or args.get("path")
-    return str(name) if name else None
+def _written_files(args: Any, result: Optional[str]) -> List[str]:
+    """Files a write call actually changed, or [] when it changed nothing.
+
+    A write that reported failure in its result (edit_file's
+    ``success: false``, or an ``Error:`` string) is not a change, whatever
+    status the event logger gave it. edit_file's unified-diff form names no
+    file in its arguments; its result's ``files_changed`` does."""
+    text = (result or "").strip()
+    if text.startswith("Error") or _SUCCESS_FALSE_RE.search(text):
+        return []
+    names: List[str] = []
+    if isinstance(args, dict):
+        for key in ("filename", "spec_filename", "path"):
+            if args.get(key):
+                names.append(str(args[key]))
+                break
+    m = _FILES_CHANGED_RE.search(text)
+    if m:
+        names += [n.strip().strip('"') for n in m.group(1).split(",") if n.strip().strip('"')]
+    return names
 
 
 def self_verdict_from_events(events: Iterable[Dict[str, Any]]) -> SelfVerdict:
@@ -130,10 +169,9 @@ def self_verdict_from_events(events: Iterable[Dict[str, Any]]) -> SelfVerdict:
             checks_failed += v == "fail"
             last_verdict, last_tool = v, tool
             writes_after = []
-        elif tool in WRITE_TOOLS and ev.get("status") != "error":
-            name = _written_file(args)
-            if name and name.lower().endswith(SOURCE_SUFFIXES) and last_verdict is not None:
-                if name not in writes_after:
+        elif tool in WRITE_TOOLS and ev.get("status") != "error" and last_verdict is not None:
+            for name in _written_files(args, ev.get("result")):
+                if name.lower().endswith(SOURCE_SUFFIXES) and name not in writes_after:
                     writes_after.append(name)
 
     if last_verdict is None:
@@ -190,8 +228,10 @@ def _grader_from_summary(summary: Any) -> Optional[str]:
     if not isinstance(summary, dict):
         return None
     replay = summary.get("cvdp_replay")
-    if isinstance(replay, dict) and "passed" in replay:
-        return "pass" if replay.get("passed") else "fail"
+    # Only a real boolean is a verdict: a replay that errored or never graded
+    # carries passed=None, and scoring that as a fail would invent failures.
+    if isinstance(replay, dict) and isinstance(replay.get("passed"), bool):
+        return "pass" if replay["passed"] else "fail"
     return None
 
 
@@ -239,6 +279,7 @@ def _rate(num: int, den: int) -> Optional[float]:
 
 def calibrate(records: List[RunRecord]) -> Dict[str, Any]:
     counts = {"true_pass": 0, "false_pass": 0, "caught_fail": 0, "false_alarm": 0}
+    stale_counts = {"true_pass": 0, "false_pass": 0}
     by_diff: Dict[str, Dict[str, int]] = {}
     ungraded, unverified, stale = [], [], []
     for r in records:
@@ -252,6 +293,8 @@ def calibrate(records: List[RunRecord]) -> Dict[str, Any]:
         if o is None:
             continue
         counts[o] += 1
+        if r.self.verdict == "stale-green":
+            stale_counts[o] += 1
         if o in ("true_pass", "false_pass"):
             d = by_diff.setdefault(str(r.difficulty or "unknown"), {"believed_pass": 0, "false_pass": 0})
             d["believed_pass"] += 1
@@ -263,6 +306,10 @@ def calibrate(records: List[RunRecord]) -> Dict[str, Any]:
         "runs": len(records),
         "scored": sum(counts.values()),
         "matrix": counts,
+        # How many of the believed passes were STALE (an edit after the last
+        # check). Reported apart so the matrix stays comparable with a method
+        # that ignores staleness (CVDP_FINAL_RESULTS.md §5).
+        "stale_in_matrix": stale_counts,
         "self_pass_precision": _rate(counts["true_pass"], believed),
         "failures_caught_by_own_checks": _rate(counts["caught_fail"], real_fails),
         "false_pass_rate_by_difficulty": {
@@ -296,6 +343,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
         "| | Grader PASS | Grader FAIL |",
         "|---|---|---|",
         f"| **Agent believed PASS** | {m['true_pass']} | **{m['false_pass']}** (false pass) |",
+        f"| ↳ of which stale (edited after the last check) | {report['stale_in_matrix']['true_pass']} "
+        f"| {report['stale_in_matrix']['false_pass']} |",
         f"| **Agent believed FAIL** | {m['false_alarm']} | {m['caught_fail']} |",
         "",
         f"- **Self-pass precision:** {_pct(report['self_pass_precision'])} "
@@ -328,7 +377,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     verdicts = load_verdicts(args.verdicts)
+    missing = [d for d in args.run_dirs if not d.is_dir()]
+    for d in missing:
+        print(f"warning: {d} is not a directory; skipped", file=sys.stderr)
     records = [record_for_run(d, verdicts) for d in args.run_dirs if d.is_dir()]
+    if args.verdicts is not None:
+        if not verdicts:
+            print(f"warning: no usable verdicts in {args.verdicts}", file=sys.stderr)
+        matched = sum(1 for r in records if r.problem in verdicts)
+        if records and matched < len(records):
+            print(f"warning: only {matched} of {len(records)} runs matched a problem id in "
+                  f"{args.verdicts}; unmatched runs are ungraded unless their own "
+                  "run_summary.json carries a replay verdict", file=sys.stderr)
     report = calibrate(records)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

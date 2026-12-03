@@ -200,3 +200,68 @@ def test_every_run_summary_carries_the_self_verdict(tmp_path):
     summary = make_run_summary(run, {"problem": {"id": "s"}}, "completed", 0, ws, [])
     assert summary["self_verification"]["verdict"] == "red"
     assert make_run_summary(run, {}, "completed", 0, None, [])["self_verification"] is None
+
+
+# --- review findings -----------------------------------------------------------------
+
+def test_a_truncated_passing_cocotb_record_still_reads_as_a_pass():
+    """attempt_logger cuts results at 4,000 chars; the JSON no longer parses,
+    and its '"failed": 0' must not be read as a FAILED verdict."""
+    payload = json.dumps({"status": "test_passed", "passed": 3, "failed": 0,
+                          "output_tail": "x" * 5000})
+    logged = payload[:4000] + "\n...(truncated)"
+    assert cal.verdict_of("cocotb_tool", logged, "success") == "pass"
+
+
+@pytest.mark.parametrize("tool", ["run_simulation", "sby_tool", "cocotb_tool"])
+def test_a_structured_error_is_never_a_design_verdict(tool):
+    assert cal.verdict_of(tool, json.dumps({"status": "error"}), "success") is None
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Simulation PASSED (0 failed assertions)", "pass"),
+    ("SBY Formal PASSED ✅ — property proven.\nOutput:\n... FAILED to open cache, retried", "pass"),
+    ("Lint FAILED — 1 error(s)", "fail"),
+])
+def test_prose_verdicts_are_read_from_the_verdict_line(text, expected):
+    assert cal.verdict_of("sby_tool", text, "success") == expected
+
+
+def test_a_replay_without_a_boolean_verdict_is_ungraded(tmp_path):
+    run = _run(tmp_path, "n", _events(("cocotb_tool", {}, COCOTB_PASS)))
+    (run / "run_summary.json").write_text(json.dumps({"cvdp_replay": {"passed": None}}), encoding="utf-8")
+    assert cal.record_for_run(run, {}).grader is None
+
+
+def test_a_rejected_edit_does_not_make_a_green_stale():
+    sv = cal.self_verdict_from_events(_events(
+        ("cocotb_tool", {}, COCOTB_PASS),
+        ("edit_file", {"filename": "d.v"}, json.dumps({"success": False, "message": "no match"})),
+    ))
+    assert sv.verdict == "green"
+
+
+def test_a_unified_diff_edit_makes_a_green_stale():
+    sv = cal.self_verdict_from_events(_events(
+        ("cocotb_tool", {}, COCOTB_PASS),
+        ("edit_file", {"unified_diff": "--- a/rtl/d.v"},
+         json.dumps({"success": True, "files_changed": ["rtl/d.v"]})),
+    ))
+    assert sv.verdict == "stale-green" and sv.writes_after_last_check == ["rtl/d.v"]
+
+
+def test_stale_greens_are_a_visible_sub_count(tmp_path):
+    stale = _events(("cocotb_tool", {}, COCOTB_PASS), ("edit_file", {"filename": "d.v"}, "ok"))
+    report = cal.calibrate([cal.record_for_run(_run(tmp_path, "s1", stale, "fail"), {})])
+    assert report["stale_in_matrix"] == {"true_pass": 0, "false_pass": 1}
+    assert "of which stale" in cal.render_markdown(report)
+
+
+def test_the_cli_warns_about_missing_dirs_and_unmatched_verdicts(tmp_path, capsys):
+    run = _run(tmp_path, "zz", _events(("cocotb_tool", {}, COCOTB_PASS)))
+    vfile = tmp_path / "v.json"
+    vfile.write_text(json.dumps([{"problem": "other", "verdict": "PASS"}]), encoding="utf-8")
+    cal.main([str(run), str(tmp_path / "nope"), "--verdicts", str(vfile)])
+    err = capsys.readouterr().err
+    assert "nope is not a directory" in err
+    assert "only 0 of 1 runs matched" in err
