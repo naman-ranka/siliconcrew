@@ -167,6 +167,14 @@ PD_PREREQ_FILES = {
     "finish": [("5_route.odb", "5_route.odb"), ("5_route.sdc", "5_route.sdc")],
 }
 
+# Parent artifacts a child needs later in its flow but that no start stage
+# produces. ORFS's final report runs an equivalence check of 1_synth_lec.v (the
+# synthesized netlist) against 6_final_lec.v; a child that starts after synth
+# never writes the former, so without the parent's copy every retry that
+# reaches finish failed in 6_report with "1_synth_lec.v does not exist".
+# Optional: an older parent or an ORFS build without LEC has none.
+PD_CARRY_FORWARD_FILES = ("1_synth_lec.v",)
+
 # Per-stage completion markers for runs bounded by max_stage. Each entry lists
 # (scope, filename) candidates; ANY present artifact proves the stage actually
 # completed. Chosen per stage:
@@ -1746,6 +1754,17 @@ def _validate_retry_prerequisites(parent_run_dir: str, start_stage: str) -> Dict
     return found
 
 
+def _first_incomplete_stage(run_dir: str, stages: List[str]) -> str:
+    """Where a failed retry stopped: the first stage in its range without a
+    completion marker, else the last one (it failed after writing its marker,
+    e.g. in finish's report/equivalence step). Reporting the start stage instead
+    sent the agent to tune placement for a failure in the final report."""
+    for stage in stages:
+        if not _find_stage_completion_marker(run_dir, stage):
+            return stage
+    return stages[-1]
+
+
 def _copy_retry_prerequisites(parent_run_dir: str, child_run_dir: str, start_stage: str) -> Dict[str, str]:
     parent_results = os.path.join(parent_run_dir, "orfs_results")
     child_results = _ensure_dir(os.path.join(child_run_dir, "orfs_results"))
@@ -1757,6 +1776,15 @@ def _copy_retry_prerequisites(parent_run_dir: str, child_run_dir: str, start_sta
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
         copied[artifact_key] = dst
+
+    for filename in PD_CARRY_FORWARD_FILES:
+        src = _find_artifact_file(parent_run_dir, "orfs_results", filename)
+        if not src:
+            continue
+        dst = os.path.join(child_results, os.path.relpath(src, parent_results))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        copied[filename] = dst
 
     return copied
 
@@ -1907,7 +1935,10 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
     )
     run_meta["finished_at"] = _now_iso()
     run_meta["elapsed_sec"] = round(time.time() - start, 2)
-    run_meta["current_stage"] = args["max_stage"] if run_meta["status"] == "completed" else args["start_stage"]
+    run_meta["current_stage"] = (
+        args["max_stage"] if run_meta["status"] == "completed"
+        else _first_incomplete_stage(run_dir, _stage_range(args["start_stage"], args["max_stage"]))
+    )
     run_meta = _refresh_stage_metadata(run_dir, run_meta, terminal_status=run_meta["status"])
 
     _persist_run_meta_durable(run_dir, run_meta)
