@@ -167,6 +167,12 @@ class PlatformSettings:
     # dispatch, poll, read a report, answer — and 12 calls is generous for
     # that. The ceiling exists so a confused child cannot spend without end.
     subagent_recursion_limit: int = 24
+    # The most any ROLE may declare for itself (``recursion_limit`` on a role in
+    # config/tool_sets.yaml). An independent oracle has to write a reference,
+    # write a testbench and run both before it can answer, which does not fit
+    # in 12 calls; 64 buys it 32. This is the operator's cap on the data file:
+    # a role can ask for more than the default, never more than this.
+    subagent_recursion_ceiling: int = 64
     # How many children one delegation may run. Extra tasks are dropped, not
     # queued: the parent asked for a fan-out it can read in one reply.
     subagent_max_children: int = 6
@@ -358,6 +364,7 @@ def get_settings() -> PlatformSettings:
         python_engine=_env("PYTHON_ENGINE", "native" if hosted else "docker"),
         subagents_enabled=_flag("SILICONCREW_SUBAGENTS", default=True),
         subagent_recursion_limit=_int_env("SUBAGENT_RECURSION_LIMIT", 24),
+        subagent_recursion_ceiling=_int_env("SUBAGENT_RECURSION_CEILING", 64),
         subagent_max_children=_int_env("SUBAGENT_MAX_CHILDREN", 6),
         agent_read_only=_flag("SILICONCREW_AGENT_READ_ONLY", default=False),
         python_image=_env("PYTHON_ANALYSIS_IMAGE", "siliconcrew/python-analysis:1"),

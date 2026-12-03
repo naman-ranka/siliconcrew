@@ -27,6 +27,7 @@ from src.tools.file_patch import apply_unified_patch
 # sites in this file resolve the workspace via get_workspace_path().
 from src.utils.workspace import get_workspace_path, resolve_in_workspace
 from src.utils.session_context import current_session_id
+from src.utils.session_manager import ActiveSessionNotSaved
 
 # ONE file-value resolution contract for every tool that takes a file name:
 # ws-relative path, basename, or basename-without-extension all resolve the
@@ -374,7 +375,7 @@ def linter_tool(
     notes = filter_notes + manifest_mod.override_drop_notes(
         "lint", manifest_mod.files_for_stage(m, "lint"), rel_files,
         compiled=files_compiled(result), engine=result.get("engine"),
-    )
+    ) + list(result.get("notes") or [])
 
     diags = result.get("diagnostics") or []
     warnings = [d for d in diags if d["severity"] == "warning"]
@@ -390,13 +391,22 @@ def linter_tool(
             return text
         return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes)
 
+    # The verdict names what was checked: a clean iverilog run is a syntax
+    # check, not a lint pass (it runs no lint rules at all).
+    syntax_only = (result.get("scope") or
+                   ("syntax" if result.get("engine") == "iverilog" else "lint")) == "syntax"
     if result["success"] and not warnings:
-        return _with_notes(f"Syntax OK. (engine: {result.get('engine')})")
+        if syntax_only:
+            return _with_notes(
+                f"Syntax OK — syntax/elaboration check only, no lint rules ran. "
+                f"(engine: {result.get('engine')})"
+            )
+        return _with_notes(f"Lint clean. (engine: {result.get('engine')})")
     if result["success"]:
         lines = "\n".join(_fmt(d) for d in warnings)
-        return _with_notes(
-            f"Lint passed with {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
-        )
+        head = (f"Syntax OK with {len(warnings)} warning(s) — syntax/elaboration check only, "
+                f"no lint rules ran" if syntax_only else f"Lint passed with {len(warnings)} warning(s)")
+        return _with_notes(f"{head} (engine: {result.get('engine')}):\n{lines}")
     lines = "\n".join(_fmt(d) for d in (errors + warnings)) or result["stderr"]
     return _with_notes(
         f"Lint FAILED — {len(errors)} error(s), {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
@@ -522,6 +532,7 @@ def run_simulation(
     platform: str = None,
     sim_profile: Literal["auto", "pinned", "compat"] = "auto",
     pass_marker: str = "",
+    timeout_sec: int = 0,
 ) -> str:
     """
     Compiles and runs an iverilog simulation in its own sim_runs/sim_NNNN/
@@ -564,6 +575,13 @@ def run_simulation(
             for asap7 and pinned elsewhere.
         pass_marker: stdout substring that means PASS. Empty uses the manifest's
             passMarker, then "TEST PASSED".
+        timeout_sec: Seconds the compile and the run may EACH take. 0 (or
+            negative) uses the default: 60 for rtl, 110 for post_synth
+            (gate-level runs are much slower). Raise it only for a testbench you
+            know is long, such as a gate-level regression; a hung one times out
+            at any limit. Capped at the server maximum (900 by default); the run
+            record's `timeoutSec` says what was used. A long budget can outlast
+            your client's own tool-call limit.
     """
     workspace = get_workspace_path()
     m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
@@ -607,6 +625,7 @@ def run_simulation(
         platform_override=platform,
         sim_profile=sim_profile,
         pass_marker=pass_marker,
+        timeout=timeout_sec or None,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, files, extra_notes=notes), indent=2
@@ -1087,6 +1106,57 @@ def edit_file(
         rel = os.path.relpath(abs_file, workspace)
         file_ops.reconcile_roles(workspace, [rel])
         result["files_changed"] = [rel]
+    return json.dumps(result, indent=2)
+
+
+@tool(parse_docstring=True)
+@policy(category="editing", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True,
+        attempt_role="rtl_change")
+def delete_file(filename: str) -> str:
+    """
+    Deletes ONE file from the workspace — the way to remove a stale or
+    duplicate source (an old copy that still declares the same module, a
+    scratch testbench) instead of emptying it with write_file, which leaves a
+    zero-byte file the manifest still lists.
+    Refuses, deleting nothing: a path outside the workspace, a directory, a
+    file that does not exist, manifest.json (use update_manifest), and files
+    under run directories (sim_runs/, synth_runs/, orfs_*) or hidden
+    directories, which are the record of past runs.
+    Returns JSON: `success`, `deleted`, `bytes`, `role` (the manifest role the
+    file had), and the manifest's `synthTop`, `simTop` and `manifestWarnings`
+    after the delete, so a removed top or testbench is visible at once.
+
+    Args:
+        filename: Workspace-relative path of the file to delete, e.g.
+            'old/counter_v1.v'. Give the path exactly; no basename guessing.
+    """
+    workspace = get_workspace_path()
+    try:
+        out = file_ops.delete_file(workspace, filename)
+    except ValueError as exc:
+        return json.dumps({"success": False, "message": str(exc)}, indent=2)
+    result = {"success": True, "deleted": out["path"], "bytes": out["bytes"], "role": out["role"]}
+    try:
+        m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
+        result["synthTop"] = m.synthTop
+        result["simTop"] = m.simTop
+        warnings = list(m.warnings)
+        # A top the user set (or that was inferred earlier) is kept by the
+        # manifest even when the file declaring it is gone. Say so here, where
+        # the cause is known, instead of letting the next run fail on it.
+        defined = manifest_mod.modules_defined_by(workspace, m, [f.path for f in m.files])
+        for key in ("synthTop", "simTop"):
+            top = getattr(m, key)
+            if top and top not in defined:
+                warnings.append(
+                    f"{key} '{top}' is no longer declared by any design file; "
+                    f"set a new one with update_manifest."
+                )
+        if warnings:
+            result["manifestWarnings"] = warnings
+    except Exception:
+        pass
     return json.dumps(result, indent=2)
 
 
@@ -1572,10 +1642,17 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
     # "Error", and the API-side substring heuristic would classify a passing
     # run as an error from its own tail. A structured status keeps the verdict
     # out of the tail's hands (same contract as run_simulation).
+    # Fail safe: claim the reference container only when the run says it used it.
+    if coverage:
+        where = "run under Verilator for coverage"
+    elif r.get("engine") == "docker":
+        where = "verified in the reference container"
+    else:
+        where = "run on this server's native toolchain, not the grader's container"
     if status == "PASS":
         payload = {
             "status": "test_passed",
-            "summary": f"Cocotb Test PASSED ✅  ({r['passed']} testcase(s)) — verified in the reference container.",
+            "summary": f"Cocotb Test PASSED ✅  ({r['passed']} testcase(s)) — {where}.",
             "passed": r["passed"],
             "failed": 0,
             "output_tail": tail[-4000:],
@@ -1602,9 +1679,6 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         }
     if coverage:
         payload["coverage"] = r.get("coverage") or {"measured": False}
-        if status == "PASS":
-            payload["summary"] = payload["summary"].replace(
-                "verified in the reference container", "run under Verilator for coverage")
     return json.dumps(payload, indent=2)
 
 @tool(parse_docstring=True)
@@ -1897,9 +1971,15 @@ def create_session_tool(session_name: str, model_name: Optional[str] = "claude-v
             project_id=project_id or None,
             user_id=host.scoped_user_id(),
         )
-        host.current_session = session_id
         workspace = host.workspace_path(session_id)
         project_line = f"\nProject: {project_id}" if project_id else ""
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return (
+                f"⚠️ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
+                f"but it is NOT active: {exc}. Call set_active_session('{session_id}') to retry."
+            )
         return (
             f"✅ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
             "This session is now active."
@@ -1955,7 +2035,10 @@ def set_active_session(session_id: str) -> str:
         return f"❌ Session '{session_id}' not found."
     workspace = host.workspace_path(session_id)
 
-    host.current_session = session_id
+    try:
+        host.current_session = session_id
+    except ActiveSessionNotSaved as exc:
+        return f"❌ Did not switch sessions: {exc}. The previous session is still active; retry."
     return (
         f"✅ Switched to session '{session_id}'\nWorkspace: {workspace}\n"
         "All tools will now use this workspace."
@@ -2024,7 +2107,10 @@ def inject_architect_prompt(session_id: Optional[str] = "") -> str:
         if not host.session_manager.owns_session(session_id, host.scoped_user_id()):
             return f"❌ Session '{session_id}' not found."
         workspace = host.workspace_path(session_id)
-        host.current_session = session_id
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return f"❌ Could not activate session '{session_id}': {exc}. Retry."
     else:
         # No session named: fall back to the active one ONLY if this caller owns
         # it. Reading the process-global pointer here is how tenant B learned
@@ -2124,6 +2210,7 @@ ALL_TOOLS = [
     write_file,
     read_file,
     edit_file,
+    delete_file,
     list_files_tool,
     # Design manifest (shared source of truth with the UI)
     get_manifest,

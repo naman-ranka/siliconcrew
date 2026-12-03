@@ -6,8 +6,15 @@ import time
 from src.tools import synthesis_manager as sm
 
 
-def _fixture_workspace() -> str:
-    return os.path.join(os.path.dirname(__file__), "fixtures", "retry_pd_workspace")
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "retry_pd_workspace")
+
+
+def _fixture_workspace(tmp_path) -> str:
+    """A private copy of the fixture: these tests run jobs that rewrite
+    index.json and run_meta.json, which must never land in the tracked tree."""
+    ws = str(tmp_path / "ws")
+    shutil.copytree(FIXTURE, ws)
+    return ws
 
 
 def _reset_workspace(workspace: str) -> None:
@@ -36,8 +43,8 @@ def _wait_for_terminal(run_id: str, workspace: str) -> dict:
     raise AssertionError("job did not reach terminal status")
 
 
-def test_retry_pd_job_validates_missing_prerequisites():
-    workspace = _fixture_workspace()
+def test_retry_pd_job_validates_missing_prerequisites(tmp_path):
+    workspace = _fixture_workspace(tmp_path)
     result = sm.retry_pd_job(
         workspace=workspace,
         source_run_id="synth_missing",
@@ -47,8 +54,8 @@ def test_retry_pd_job_validates_missing_prerequisites():
     assert result["status"] == "error"
 
 
-def test_retry_pd_job_creates_child_run_and_lineage(monkeypatch):
-    workspace = _fixture_workspace()
+def test_retry_pd_job_creates_child_run_and_lineage(monkeypatch, tmp_path):
+    workspace = _fixture_workspace(tmp_path)
     _reset_workspace(workspace)
 
     calls = {}
@@ -128,8 +135,8 @@ def test_retry_pd_job_creates_child_run_and_lineage(monkeypatch):
     assert data["pd_parameters"] == {"utilization": 42, "aspect_ratio": 1.5, "core_margin": 3.0}
 
 
-def test_retry_pd_job_rejects_unsafe_orfs_overrides():
-    workspace = _fixture_workspace()
+def test_retry_pd_job_rejects_unsafe_orfs_overrides(tmp_path):
+    workspace = _fixture_workspace(tmp_path)
     _reset_workspace(workspace)
 
     bad_key = sm.retry_pd_job(
@@ -155,8 +162,8 @@ def test_retry_pd_job_rejects_unsafe_orfs_overrides():
     assert synth_dirs == ["synth_0001"]
 
 
-def test_retry_pd_job_copies_root_level_spec_when_present(monkeypatch):
-    workspace = _fixture_workspace()
+def test_retry_pd_job_copies_root_level_spec_when_present(monkeypatch, tmp_path):
+    workspace = _fixture_workspace(tmp_path)
     _reset_workspace(workspace)
 
     parent_run = os.path.join(workspace, "synth_runs", "synth_0001")

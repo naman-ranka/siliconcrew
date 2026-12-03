@@ -148,6 +148,14 @@ class DesignManifest(BaseModel):
     # full inference on EVERY read (sc#81). Not a source of truth: losing the
     # field (hand edit, older writer) costs exactly one re-inference.
     topsInferredFingerprint: str = ""
+    # DERIVED, never user-maintained: the value inference last produced for
+    # each top it filled in ({"synthTop": "uart_top", ...}). A top that still
+    # equals its entry here was never chosen by anyone, so it follows the
+    # design: when the file set changes it is re-inferred (bottom-up authoring
+    # used to lock synthTop to the first leaf module written). A top set
+    # through write_manifest drops its entry and is never overwritten. Absent
+    # (older manifests) = treat every non-empty top as user-set, as before.
+    inferredTops: Dict[str, str] = Field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -769,6 +777,7 @@ def build_manifest(workspace: str, session_id: str = "") -> DesignManifest:
         testbenches=_derive_testbenches(files, scans),
         warnings=_collision_warnings(scans, _roles_by_path(files)),
         topsInferredFingerprint=_fingerprint_digest(fingerprint, files),
+        inferredTops={k: v for k, v in (("synthTop", synth_top), ("simTop", sim_top)) if v},
     )
 
 
@@ -854,6 +863,12 @@ def _manifest_from_raw(raw: Dict[str, Any]) -> tuple[DesignManifest, bool]:
     ignore = raw.get("ignore")
     if isinstance(ignore, list):
         manifest.ignore = [p for p in ignore if isinstance(p, str) and p]
+    inferred = raw.get("inferredTops")
+    if isinstance(inferred, dict):
+        manifest.inferredTops = {
+            k: v for k, v in inferred.items()
+            if k in ("synthTop", "simTop") and isinstance(v, str) and v
+        }
     return manifest, coerced
 
 
@@ -917,18 +932,26 @@ def _reconcile(workspace: str, stored: DesignManifest) -> DesignManifest:
 
     fingerprint = _scan_fingerprint(workspace, merged)
     scans = _scan_design_files(workspace, merged, texts=texts, fingerprint=fingerprint)
-    if not stored.synthTop or not stored.simTop:
+    # A top follows inference while it is empty or still equals what inference
+    # last chose for it (``inferredTops``); a top someone set is never touched.
+    auto = {
+        key: (not getattr(stored, key)) or stored.inferredTops.get(key) == getattr(stored, key)
+        for key in ("synthTop", "simTop")
+    }
+    if any(auto.values()):
         # A top may be EMPTY because inference already ran and found nothing
         # (e.g. no testbench -> simTop stays ""). The persisted marker tells
         # that apart from "not yet inferred": re-infer only when the design
         # file set — content stats OR roles — actually changed since inference
-        # last ran (sc#81). A user-set top is never overwritten either way
-        # (`or` keeps it).
+        # last ran (sc#81).
         digest = _fingerprint_digest(fingerprint, merged)
         if stored.topsInferredFingerprint != digest:
             synth_top, sim_top = _infer_tops(merged, scans)
-            stored.synthTop = stored.synthTop or synth_top
-            stored.simTop = stored.simTop or sim_top
+            for key, value in (("synthTop", synth_top), ("simTop", sim_top)):
+                if not auto[key] or not value:
+                    continue  # user-set, or inference found nothing: keep it
+                setattr(stored, key, value)
+                stored.inferredTops[key] = value
             stored.topsInferredFingerprint = digest
     stored.testbenches = _derive_testbenches(merged, scans)
     stored.warnings = _collision_warnings(scans, _roles_by_path(merged))
@@ -1044,6 +1067,9 @@ def write_manifest(workspace: str, updates: Dict[str, Any], session_id: str = ""
     for key in ("synthTop", "simTop", "platform", "sessionId"):
         if key in updates and isinstance(updates[key], str) and updates[key]:
             setattr(current, key, updates[key])
+            # Chosen now, so it no longer follows inference — even when the
+            # chosen value happens to equal the inferred one.
+            current.inferredTops.pop(key, None)
     # passMarker accepts the empty string on purpose: clearing it means "back
     # to the simulation default", which is a legitimate edit (unlike blanking
     # a top, which would just be re-inferred).

@@ -197,7 +197,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 TOOL_SETS_PATH = os.path.join(_REPO_ROOT, "config", TOOL_SETS_FILENAME)
 
 _SET_KEYS = frozenset({"description", "surface", "categories", "read_only_categories"})
-_ROLE_KEYS = frozenset({"tool_set", "skills", "description", "output"})
+_ROLE_KEYS = frozenset({"tool_set", "skills", "description", "output", "blind", "recursion_limit"})
 
 _focus_cache: Optional[Dict[str, Any]] = None
 
@@ -297,6 +297,13 @@ def _load_focus(path: Optional[str] = None) -> Dict[str, Any]:
         skills = spec.get("skills")
         if not isinstance(skills, list) or not skills or not all(isinstance(x, str) for x in skills):
             raise ToolSetError(f"{target}: subagent {role!r} must list at least one skill name")
+        if "blind" in spec and not isinstance(spec["blind"], bool):
+            raise ToolSetError(f"{target}: subagent {role!r}: 'blind' must be true or false")
+        limit = spec.get("recursion_limit")
+        if "recursion_limit" in spec and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 2):
+            raise ToolSetError(
+                f"{target}: subagent {role!r}: 'recursion_limit' must be an integer of at least 2"
+            )
 
     resolved = {"tool_sets": sets, "subagents": roles, "path": target}
     # Resolve every set eagerly: a typo that empties a set must fail at load,
