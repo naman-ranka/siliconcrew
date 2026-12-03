@@ -1,0 +1,114 @@
+{
+  "schema": "siliconcrew.cvdp-bench.results/v1",
+  "kind": "calibration",
+  "name": "floating_osvb_tag",
+  "created_at": "2026-12-03T05:14:24+00:00",
+  "provenance": {
+    "git": {
+      "commit": "c8a410e519271b00088a337b89690c8bcf584167",
+      "dirty": false,
+      "branch": "cvdp-bench-harness"
+    },
+    "host": {
+      "platform": "Linux-6.18.44-fc-v1157-x86_64-with-glibc2.39",
+      "python": "3.13.18"
+    },
+    "profile": "cvdp-sim-v1+image-override",
+    "image": "hdlc/sim:osvb",
+    "image_id": "sha256:c9f29397b217fb165c7c5a45309da6e2760b9db24058b401f9531a7894c6fe46",
+    "image_id_pinned": null,
+    "toolchain": {
+      "iverilog": "14.0",
+      "yosys": null,
+      "verilator": "5.053",
+      "cocotb": "0.0.0",
+      "pytest": "8.4.2"
+    },
+    "grader": "cvdp-pipeline/cvdp_bench/grader.py",
+    "leak_detector": "cvdp-pipeline/leak_detector.py",
+    "timeout_s": 600,
+    "network": "none",
+    "lock_upstream_commit": "a9f7de35e075039507658e890fad7bae98df6c62",
+    "command_line": "cvdp-pipeline/bench.py calibrate --dataset tests/fixtures/cvdp/cvdp_v1.1.0_example_agentic_code_generation_no_commercial_with_solutions.jsonl --image hdlc/sim:osvb --name floating_osvb_tag --out cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_floating_osvb_tag",
+    "dataset": {
+      "file": "cvdp_v1.1.0_example_agentic_code_generation_no_commercial_with_solutions.jsonl",
+      "sha256": "ce6bf1a298e751aaea33e69f0841714d7c5c0c4f8a319ca7c67d15e62794dfb6",
+      "lock_status": "match"
+    }
+  },
+  "summary": {
+    "total": 1,
+    "counted_pass": 0,
+    "pass_rate": null,
+    "raw_pass": null,
+    "leak_excluded": 0,
+    "verdicts": {},
+    "leak_status": {},
+    "by_difficulty": {},
+    "by_cid": {}
+  },
+  "calibration": {
+    "ok": 0,
+    "total": 1,
+    "grader_errors": [
+      "fixed_arbiter_0001"
+    ],
+    "defects": []
+  },
+  "problems": [
+    {
+      "problem": "fixed_arbiter_0001",
+      "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+      "difficulty": "easy",
+      "cid": "cid003",
+      "golden": {
+        "problem": "fixed_arbiter_0001",
+        "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+        "verdict": "ERROR",
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner",
+            "outcome": "error",
+            "time_s": 0.0,
+            "message": "collection failure"
+          }
+        ],
+        "exit_code": 2,
+        "duration_s": 0.41,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 error in 0.10s",
+        "log_dir": "problems/fixed_arbiter_0001/golden"
+      },
+      "empty": {
+        "problem": "fixed_arbiter_0001",
+        "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+        "verdict": "ERROR",
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0,
+        "tests": [
+          {
+            "name": "test_runner",
+            "outcome": "error",
+            "time_s": 0.0,
+            "message": "collection failure"
+          }
+        ],
+        "exit_code": 2,
+        "duration_s": 0.43,
+        "patched": false,
+        "missing_solution_files": [],
+        "summary": "1 error in 0.10s",
+        "log_dir": "problems/fixed_arbiter_0001/empty"
+      },
+      "calibration": "GRADER_ERROR",
+      "detail": "harness never ran for either tree (ERROR/ERROR): check the image, not the benchmark"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "problem": "lfsr_0001",
+  "datapoint_id": "cvdp_copilot_lfsr_0001",
+  "verdict": "PASS",
+  "passed": 1,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "tests": [
+    {
+      "name": "test_runner::test_runner",
+      "outcome": "passed",
+      "time_s": 0.254,
+      "message": ""
+    }
+  ],
+  "exit_code": 0,
+  "duration_s": 0.61,
+  "patched": false,
+  "unpatched_verdict": null,
+  "missing_solution_files": [],
+  "summary": "1 passed in 0.27s",
+  "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_nonagentic/problems/lfsr_0001/golden"
+}
