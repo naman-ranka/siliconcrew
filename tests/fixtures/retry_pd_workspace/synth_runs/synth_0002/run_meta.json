@@ -1,8 +1,8 @@
 {
   "run_id": "synth_0002",
-  "dispatched_at": "2026-12-03T05:09:57.578550+00:00",
+  "dispatched_at": "2026-09-24T04:20:43.164199+00:00",
   "timeout_sec": 3600,
-  "created_at": "2026-12-03T05:09:57.580621+00:00",
+  "created_at": "2026-09-24T04:20:43.174228+00:00",
   "status": "completed",
   "mode": "pd_retry",
   "parent_run_id": "synth_0001",
@@ -55,41 +55,41 @@
     "place": {
       "status": "completed",
       "artifacts": {
-        "odb": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/3_place.odb",
-        "sdc": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/3_place.sdc"
+        "odb": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\3_place.odb",
+        "sdc": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\3_place.sdc"
       }
     },
     "cts": {
       "status": "completed",
       "artifacts": {
-        "report": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_reports/sky130hd/demo_top/base/4_cts_final.rpt",
-        "odb": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/4_cts.odb"
+        "report": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_reports\\sky130hd\\demo_top\\base\\4_cts_final.rpt",
+        "odb": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\4_cts.odb"
       }
     },
     "grt": {
       "status": "completed",
       "artifacts": {
-        "odb": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/5_1_grt.odb"
+        "odb": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\5_1_grt.odb"
       }
     },
     "route": {
       "status": "completed",
       "artifacts": {
-        "report": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_reports/sky130hd/demo_top/base/5_route_drc.rpt",
-        "odb": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/5_route.odb"
+        "report": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_reports\\sky130hd\\demo_top\\base\\5_route_drc.rpt",
+        "odb": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\5_route.odb"
       }
     },
     "finish": {
       "status": "completed",
       "artifacts": {
-        "report": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_reports/sky130hd/demo_top/base/6_finish.rpt",
-        "netlist": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/6_final.v"
+        "report": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_reports\\sky130hd\\demo_top\\base\\6_finish.rpt",
+        "netlist": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\6_final.v"
       }
     }
   },
   "retry_prerequisites": {
-    "3_place.odb": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/3_place.odb",
-    "3_place.sdc": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/3_place.sdc"
+    "3_place.odb": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\3_place.odb",
+    "3_place.sdc": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\3_place.sdc"
   },
   "provenance": {
     "repo_commit": "deadbeefcafe",
@@ -109,7 +109,7 @@
   "docker_success": true,
   "docker_stdout_tail": "ok",
   "docker_stderr_tail": "",
-  "netlist_path": "/home/claude/siliconcrew/tests/fixtures/retry_pd_workspace/synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/6_final.v",
+  "netlist_path": "C:\\Users\\naman\\Desktop\\Projects\\SiliconCrew\\siliconcrew\\tests\\fixtures\\retry_pd_workspace\\synth_runs\\synth_0002\\orfs_results\\sky130hd\\demo_top\\base\\6_final.v",
   "sim_contract": {
     "schema_version": 1,
     "mode": "post_synth",
@@ -118,7 +118,7 @@
     "netlist": "synth_runs/synth_0002/orfs_results/sky130hd/demo_top/base/6_final.v",
     "netlist_origin": "synthesis",
     "stdcell_platform": "sky130hd",
-    "stdcell_manifest_version": null
+    "stdcell_manifest_version": "2026-09-22T04:24:10.644828+00:00"
   },
   "summary_metrics": {
     "area_um2": null,
@@ -136,6 +136,6 @@
     "metrics_schema_version": 3
   },
   "next_action": "Inspect stage summaries and continue tuning.",
-  "finished_at": "2026-12-03T05:09:57.581444+00:00",
-  "elapsed_sec": 0.0
+  "finished_at": "2026-09-24T04:20:43.184257+00:00",
+  "elapsed_sec": 0.02
 }
