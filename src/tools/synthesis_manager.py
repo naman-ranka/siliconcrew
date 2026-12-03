@@ -1312,11 +1312,18 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
         f"read_verilog {gate_file}",
         f"prep -top {top_module}",
         "design -stash gate",
-        "design -copy-from gold -as gold_top gold",
-        "design -copy-from gate -as gate_top gate",
+        # `-copy-from <stash> -as <new> <MODULE>`: the last argument selects a
+        # module inside the stash, and both stashes hold `top_module` — there
+        # is no module named "gold"/"gate", which made this check fail on
+        # every design, equivalent or not.
+        f"design -copy-from gold -as gold_top {top_module}",
+        f"design -copy-from gate -as gate_top {top_module}",
         "equiv_make gold_top gate_top equiv",
         "hierarchy -top equiv",
-        "equiv_simple",
+        # -seq/equiv_induct: without them every register output stays an
+        # unproven $equiv cell, so any sequential design "fails".
+        "equiv_simple -seq 5",
+        "equiv_induct -seq 5",
         "equiv_status -assert",
     ]
     cmd = ["yosys", "-q", "-p", "; ".join(script)]
@@ -1329,8 +1336,25 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
 
     if proc.returncode == 0:
         return {"status": "pass", "note": "yosys equivalence passed"}
-    tail = (proc.stderr or proc.stdout or "")[-400:]
-    return {"status": "fail", "note": f"yosys equivalence failed: {tail}"}
+    out = proc.stderr or proc.stdout or ""
+    missing = _EQUIV_MISSING_CELL_RE.search(out)
+    if missing:
+        # A PDK gate netlist instantiates standard cells yosys has no
+        # functional model for here. That is not a verdict on the design, and
+        # reporting it as "fail" told the agent its synthesis was wrong.
+        return {
+            "status": "skip",
+            "note": (
+                f"equivalence not checked: the gate netlist uses standard cell "
+                f"'{missing.group(1)}', which this yosys check cannot model. ORFS's "
+                "own LEC step (LEC_CHECK, on by default on self-host) checks the "
+                "gate-level netlist."
+            ),
+        }
+    return {"status": "fail", "note": f"yosys equivalence failed: {out[-400:]}"}
+
+
+_EQUIV_MISSING_CELL_RE = re.compile(r"Module `\\?([^']+)' referenced in module .* is not part of the design")
 
 
 def _run_orfs(
