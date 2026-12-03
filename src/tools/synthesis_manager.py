@@ -1338,6 +1338,16 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
         return {"status": "pass", "note": "yosys equivalence passed"}
     out = proc.stderr or proc.stdout or ""
     missing = _EQUIV_MISSING_CELL_RE.search(out)
+    if missing and _golden_references(golden_files, missing.group(1)):
+        # The RTL itself instantiates a module that wasn't handed in: an input
+        # error, not an unmodellable PDK cell, so it stays a failure.
+        return {
+            "status": "fail",
+            "note": (
+                f"yosys equivalence failed: the RTL instantiates module "
+                f"'{missing.group(1)}', which is not in the files checked"
+            ),
+        }
     if missing:
         # A PDK gate netlist instantiates standard cells yosys has no
         # functional model for here. That is not a verdict on the design, and
@@ -1355,6 +1365,20 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
 
 
 _EQUIV_MISSING_CELL_RE = re.compile(r"Module `\\?([^']+)' referenced in module .* is not part of the design")
+
+
+def _golden_references(golden_files: List[str], module: str) -> bool:
+    """True when the golden RTL names ``module``: the missing module is then
+    the RTL's own (a file left out), not a standard cell from the netlist."""
+    pattern = re.compile(r"(?<![\w$])" + re.escape(module) + r"(?![\w$])")
+    for path in golden_files:
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                if pattern.search(fh.read()):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def _run_orfs(

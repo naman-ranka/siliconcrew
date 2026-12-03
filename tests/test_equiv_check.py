@@ -92,3 +92,18 @@ def test_pdk_cell_netlist_is_skipped(tmp_path):
     )
     out = sm._run_equiv_check([str(tmp_path / "rtl.v")], str(gate), "top")
     assert out["status"] == "skip", out["note"]
+
+
+@pytest.mark.requires_eda
+@needs_yosys
+def test_a_module_missing_from_the_rtl_is_a_fail_not_a_skip(tmp_path):
+    """Review follow-up: the golden side's own missing submodule raises the
+    same yosys error as a PDK cell, but it is an input error, not a cell the
+    check cannot model, so it must not read as a skip."""
+    rtl = tmp_path / "rtl.v"
+    rtl.write_text("module top(input a, input b, output y);\n adder u(.a(a), .b(b), .y(y));\nendmodule\n")
+    gate = tmp_path / "gate.v"
+    gate.write_text("module top(input a, input b, output y);\n assign y = a ^ b;\nendmodule\n")
+    out = sm._run_equiv_check([str(rtl)], str(gate), "top")
+    assert out["status"] == "fail", out
+    assert "adder" in out["note"] and "RTL" in out["note"]
