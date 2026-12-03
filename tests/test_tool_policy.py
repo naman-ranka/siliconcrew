@@ -212,6 +212,7 @@ EXPECTED_TOOL_ACTIONS = {
     "write_spec": "save",
     "write_file": "save",
     "edit_file": "save",
+    "delete_file": "save",
     "update_manifest": "save",
     "cocotb_tool": "save",
     "sby_tool": "save",
@@ -379,7 +380,7 @@ def test_attempt_roles_still_describe_the_flow():
     changes = {n for n, r in roles.items() if r in ("rtl_change", "synth_change")}
     checkpoints = {n for n, r in roles.items() if r == "checkpoint"}
     assert changes == {
-        "write_spec", "write_file", "edit_file", "start_synthesis",
+        "write_spec", "write_file", "edit_file", "delete_file", "start_synthesis",
     }
     assert checkpoints == {
         "linter_tool", "run_simulation",

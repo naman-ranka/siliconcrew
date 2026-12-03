@@ -437,7 +437,8 @@ def test_linter_tool_wrapper_covering_the_manifest_set_has_no_notes(tmp_path, mo
         lambda files, cwd, engine="auto", **kw: {"success": True, "engine": "iverilog", "stderr": "", "command": "", "diagnostics": [], "notes": []},
     )
     out = wrappers.linter_tool.func(verilog_files=["counter.v"])
-    assert out == "Syntax OK. (engine: iverilog)"
+    # iverilog is a syntax check, and the verdict says so (no lint rules ran).
+    assert out == "Syntax OK — syntax/elaboration check only, no lint rules ran. (engine: iverilog)"
 
 
 def test_start_synthesis_wrapper_filters_non_sources_with_the_twin_note(tmp_path, monkeypatch):

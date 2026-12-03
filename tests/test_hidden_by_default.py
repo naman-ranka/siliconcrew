@@ -74,13 +74,13 @@ def test_a_hidden_tool_keeps_its_full_policy(name):
     assert isinstance(policy.mutates, bool)
 
 
-# The nineteen tools that DO the design work. The skill tools sit beside them
+# The flow tools that DO the design work. The skill tools sit beside them
 # and are listed separately below, because they act on knowledge rather than on
 # the workspace — and because a reader counting the agent's levers should get
-# nineteen, not twenty-one.
+# the flow count, not that plus two.
 FLOW_TOOLS = {
     "write_spec", "read_spec",
-    "write_file", "read_file", "edit_file", "list_files_tool",
+    "write_file", "read_file", "edit_file", "delete_file", "list_files_tool",
     "get_manifest", "update_manifest",
     "linter_tool", "run_simulation", "waveform_tool",
     "cocotb_tool", "sby_tool",

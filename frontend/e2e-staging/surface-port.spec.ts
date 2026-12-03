@@ -752,8 +752,9 @@ test("surface port: nested design, overrides, file-scoped lint, sim, context men
         throw new Error(`engine ${body.engine} produced no scope note naming alu: ${JSON.stringify(notes8)}`);
       }
     }
-    await check("toast reports 'Lint passed'", () =>
-      expect(page.getByRole("status").filter({ hasText: /Lint passed/ }).first()).toBeVisible({
+    // iverilog-only hosts report a syntax check, not a lint pass.
+    await check("toast reports 'Lint passed' or 'Syntax OK'", () =>
+      expect(page.getByRole("status").filter({ hasText: /Lint passed|Syntax OK/ }).first()).toBeVisible({
         timeout: 10_000,
       })
     );

@@ -51,6 +51,11 @@ the spec and compare against that. Where a script is useful for the reference
 model or its vectors, write it to the workspace and run it rather than deriving
 expected values by hand from the RTL you are testing.
 
+An independent reference that YOU wrote is still your reading of the spec. Where
+your tool list has `run_subagents`, the `spec-oracle` role is a reader that
+cannot see your RTL or your tests; the `independent-oracle` skill says when to
+use it and what to do when it disagrees with you.
+
 **A run that never finished.** Non-termination is a failure, not an inconclusive
 result: suspect a combinational loop or a missing liveness condition, and fix
 the design. The simulation tooling already records a timed-out run as failed —

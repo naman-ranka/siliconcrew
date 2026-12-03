@@ -40,6 +40,7 @@ export const TOOL = {
 export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "build_interactive_sim",
   "cocotb_tool",
+  "delete_file",
   "edit_file",
   "generate_report_tool",
   "retry_pd",

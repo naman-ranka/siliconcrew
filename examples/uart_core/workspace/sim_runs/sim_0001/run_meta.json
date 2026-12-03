@@ -1,0 +1,47 @@
+{
+  "id": "sim_0001",
+  "kind": "sim",
+  "status": "passed",
+  "createdAt": "2026-12-03T05:01:55.070777+00:00",
+  "top": "uart_core_tb",
+  "pinned": false,
+  "parentRunId": null,
+  "provenance": {
+    "repoCommit": "4620d795fb1e39abc5dfdf055fd8207e80a7d19e",
+    "iverilogVersion": "12.0",
+    "orfsImageDigest": null,
+    "pdk": "sky130hd",
+    "numCores": null
+  },
+  "mode": "rtl",
+  "vcdPath": "sim_runs/sim_0001/uart_core_tb.vcd",
+  "xDetected": true,
+  "xScan": {
+    "status": "scanned",
+    "xDetected": true,
+    "xEventCount": 7,
+    "xSignalCount": 1,
+    "xSignals": [
+      "uart_core_tb.mon_byte"
+    ]
+  },
+  "warnings": [
+    "x-blind-pass"
+  ],
+  "stagedDataFiles": [],
+  "passMarkerFound": true,
+  "passMarker": "TEST PASSED",
+  "failure": null,
+  "resolvedRunId": null,
+  "resolvedNetlist": null,
+  "stdcellSource": null,
+  "outcome": "test_passed",
+  "recovery": null,
+  "compileCommand": "iverilog -g2012 -gsupported-assertions -I <workspace> -s uart_core_tb -o <workspace>/sim_runs/sim_0001/uart_core_tb.out -f <workspace>/sim_runs/sim_0001/iverilog_dpknrf5g.f",
+  "simCommand": "vvp <workspace>/sim_runs/sim_0001/uart_core_tb.out",
+  "simStatus": "test_passed",
+  "stdoutTail": "VCD info: dumpfile uart_core_tb.vcd opened for output.\nT2 TX: 33 frames decoded off the line, 31 back-to-back spacings checked\nT3 RX: 38 zero-gap frames received while TX ran a 32-frame burst\nT4 RX: 32 frames at -3% and 32 at +3% bit period, zero gap\nSWEEP bit-period error vs. 16 zero-gap random frames:\nSWEEP -8%: 0/16 frames correct\nSWEEP -7%: 0/16 frames correct\nSWEEP -6%: 0/16 frames correct\nSWEEP -5%: 0/16 frames correct\nSWEEP -4%: 16/16 frames correct\nSWEEP -3%: 16/16 frames correct\nSWEEP -2%: 16/16 frames correct\nSWEEP -1%: 16/16 frames correct\nSWEEP 0%: 16/16 frames correct\nSWEEP 1%: 16/16 frames correct\nSWEEP 2%: 16/16 frames correct\nSWEEP 3%: 16/16 frames correct\nSWEEP 4%: 16/16 frames correct\nSWEEP 5%: 16/16 frames correct\nSWEEP 6%: 1/16 frames correct\nSWEEP 7%: 0/16 frames correct\nSWEEP 8%: 1/16 frames correct\nSUMMARY: tx_frames=67 rx_frames=377 frame_err=59 overrun=1 errors=0\nTEST PASSED\n<workspace>/uart_core_tb.v:367: $finish called at 685195000 (1ps)",
+  "stderrTail": "",
+  "logTruncated": false,
+  "logFile": "sim_runs/sim_0001/sim.log"
+}
