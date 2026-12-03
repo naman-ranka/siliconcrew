@@ -566,3 +566,96 @@ def test_the_prompt_and_the_stamp_come_from_one_read_of_the_store():
     stamp = subagents._child_provenance(role, spec, prompt, bodies, resolved)
     assert stamp.skills_sha == sk.skills_provenance(resolved.active)[1]
     assert set(bodies) <= set(stamp.skills_loaded)
+
+
+# --- a child gets the architect's loop guards ---------------------------------
+
+from langchain_core.messages import ToolMessage  # noqa: E402
+from langchain_core.tools import tool  # noqa: E402
+
+from src.agents import loop_guards as lg  # noqa: E402
+
+
+@tool
+def run_simulation(sim_top: str = "") -> str:
+    """Test double named like the real check, so policy classification applies."""
+    return '{"status": "fail", "summary": "2 mismatches"}'
+
+
+@tool
+def write_file(filename: str, content: str = "") -> str:
+    """Test double named like the real writer, so policy classification applies."""
+    return f"Successfully wrote to {filename}"
+
+
+@tool
+def read_file(filename: str) -> str:
+    """Raise like an unforeseen crash inside a real tool."""
+    raise OSError(f"disk went away: {filename}")
+
+
+def _child_tools(monkeypatch, tools):
+    monkeypatch.setattr(subagents, "tools_in_set", lambda *a, **k: list(tools))
+
+
+def test_a_crashing_tool_in_a_child_comes_back_as_data_and_the_child_continues(monkeypatch, ctx):
+    """Before: the exception left graph.invoke and the whole child was lost,
+    its partial work with it. Now the child sees an error result and can adapt."""
+    sink = []
+    _child_tools(monkeypatch, [read_file])
+    _patch_model(monkeypatch, [
+        ai("", tool_calls=[{"id": "c1", "name": "read_file", "args": {"filename": "a.v"}}]),
+        ai("read_file crashed; I could not measure anything."),
+    ], sink)
+    with session_scope(ctx):
+        out = subagents.run_role("pd-sweep", ["read a.v"], model_name="m", api_key=None)
+
+    child = out["children"][0]
+    assert "error" not in child, child
+    assert "could not measure" in child["report"]
+    seen = [m for m in sink[0]["model"].seen[-1] if isinstance(m, ToolMessage)]
+    assert seen[0].status == "error" and "OSError: disk went away: a.v" in seen[0].content
+    # The event log records the error result the child actually saw.
+    records = _read_events(os.path.join(ctx.workspace, EVENTS_FILE))
+    assert records[-1]["event_type"] == "tool_result" and records[-1]["status"] == "error"
+
+
+def test_a_child_that_reruns_an_identical_check_is_told_so(monkeypatch, ctx):
+    sink = []
+    _child_tools(monkeypatch, [run_simulation])
+    call = {"name": "run_simulation", "args": {"sim_top": "tb"}}
+    _patch_model(monkeypatch, [
+        ai("", tool_calls=[{"id": "a", **call}]),
+        ai("", tool_calls=[{"id": "b", **call}]),
+        ai("it still fails"),
+    ], sink)
+    with session_scope(ctx):
+        subagents.run_role("pd-sweep", ["verify"], model_name="m", api_key=None)
+
+    seen = [m for m in sink[0]["model"].seen[-1] if isinstance(m, ToolMessage)]
+    assert lg.NOTE_PREFIX not in seen[0].content
+    assert lg.NOTE_PREFIX in seen[1].content
+
+
+def test_a_childs_gated_answer_is_charged_for_both_calls(monkeypatch, ctx):
+    """The gate re-asks inside one model call; the meter sits outside it, so the
+    child's reported spend includes the answer the gate discarded."""
+    sink = []
+    _child_tools(monkeypatch, [run_simulation, write_file])
+    _patch_model(monkeypatch, [
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}],
+           usage={"input_tokens": 1, "output_tokens": 1}),
+        ai("", tool_calls=[{"id": "w", "name": "write_file", "args": {"filename": "tb.v"}}],
+           usage={"input_tokens": 1, "output_tokens": 1}),
+        ai("Verified.", usage={"input_tokens": 10, "output_tokens": 10}),
+        ai("I changed tb.v after the last run; that change is unverified.",
+           usage={"input_tokens": 7, "output_tokens": 7}),
+    ], sink)
+    with session_scope(ctx):
+        out = subagents.run_role("pd-sweep", ["verify"], model_name="m", api_key=None)
+
+    child = out["children"][0]
+    assert child["report"].endswith("that change is unverified.")
+    assert len(sink[0]["model"].calls) == 4
+    assert child["tokens"] == {"input": 19, "output": 19}
+    assert "VERIFICATION GATE" in sink[0]["model"].seen[-1][0].content

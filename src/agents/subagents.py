@@ -445,6 +445,11 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
     tally exists.
     """
     from src.agents.architect import ReasoningStripMiddleware
+    from src.agents.loop_guards import (
+        LoopGuardMiddleware,
+        ToolCrashRecoveryMiddleware,
+        VerificationGateMiddleware,
+    )
     from src.llm import create_llm
     from src.platform_engines.provenance import agent_provenance_scope
     from src.platform_engines.settings import get_settings
@@ -463,15 +468,26 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
             # it must be taken before the child can write a file.
             blindfold = Blindfold(ctx.workspace) if spec.get("blind") else None
             prompt = child_prompt(role, spec, task, bodies, blindfold=blindfold)
+            # The same loop guards as the architect (architect_middleware), in
+            # an order that keeps this function's own invariants:
+            # - the loop guard and the gate sit INSIDE the meter, so the usage
+            #   the gate sums onto its answer (both model calls) is what the
+            #   meter counts;
+            # - crash recovery is INNERMOST on tool calls, inside the activity
+            #   hook and the blindfold: a crash reaches the event log as the
+            #   error result the child saw, and a refusal never reaches a tool.
             middleware = [
                 ReasoningStripMiddleware(),
                 meter,
+                LoopGuardMiddleware(),
+                VerificationGateMiddleware(),
                 SubagentActivityMiddleware(role, index, ctx),
             ]
             if blindfold is not None:
                 # INSIDE the activity hook: a refused call still lands in the
                 # event log, as an error, with the reason the child was given.
                 middleware.append(BlindfoldMiddleware(blindfold))
+            middleware.append(ToolCrashRecoveryMiddleware())
             # Bound around the invocation, released in the contextmanager's
             # finally: this runs on a POOLED thread, and a stamp left behind is
             # read by whatever job that worker is handed next.
