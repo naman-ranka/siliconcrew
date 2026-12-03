@@ -9,6 +9,16 @@ if ROOT not in sys.path:
 
 
 @pytest.fixture(autouse=True)
+def _native_sandbox_off_by_default(monkeypatch):
+    """The suite must not depend on whether the host has bubblewrap: tests that
+    fake ``subprocess.Popen`` would otherwise see the sandbox probe. Tests of
+    the sandbox itself (tests/test_native_sandbox.py) turn it back on."""
+    if "NATIVE_SANDBOX" not in os.environ:
+        monkeypatch.setenv("NATIVE_SANDBOX", "off")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _clear_synthesis_memory_state():
     """Synthesis bookkeeping is keyed by workspace::run_id and the temp
     workspaces tests create repeat both parts across tests (tmp_path reuse,

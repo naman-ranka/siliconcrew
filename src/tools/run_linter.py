@@ -327,7 +327,8 @@ def _verilator_command() -> Optional[Dict[str, Any]]:
         return None
     root = os.path.join(os.path.dirname(os.path.dirname(bin_path)), "share", "verilator")
     if os.environ.get("VERILATOR_ROOT"):
-        return {"exe": bin_path, "env": {}}
+        # Passed explicitly: the lint child gets a scrubbed env, not os.environ.
+        return {"exe": bin_path, "env": {"VERILATOR_ROOT": os.environ["VERILATOR_ROOT"]}}
     if os.path.isdir(root):
         return {"exe": bin_path, "env": {"VERILATOR_ROOT": root}}
     # A verilator_bin with no install tree beside it can't find its own
@@ -357,10 +358,17 @@ def resolve_engine(engine: str = "auto") -> Dict[str, Any]:
 
 
 def _run(cmd: List[str], cwd: str, timeout: int, env_extra: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    from src.platform_engines.sandbox import untrusted_env, wrap_argv
+
     proc = None
-    env = {**os.environ, **env_extra} if env_extra else None
+    # Never the backend env, and confined like the simulator: lint reads
+    # user-chosen `include paths (see src/platform_engines/sandbox.py). The
+    # verilator dependency dir (--Mdir, a temp dir outside the workspace) is the
+    # one extra path the child must be able to write.
+    env = untrusted_env(cwd, env_extra)
+    rw_binds = tuple(cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "--Mdir")
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        proc = subprocess.Popen(wrap_argv(cmd, cwd, rw_binds=rw_binds), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, stdin=subprocess.DEVNULL)
         stdout, stderr = proc.communicate(timeout=timeout)
         return {"returncode": proc.returncode, "stdout": stdout, "stderr": stderr, "command": " ".join(cmd)}
