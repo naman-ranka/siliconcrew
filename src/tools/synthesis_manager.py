@@ -417,6 +417,70 @@ def _workspace_from_run_dir(run_dir: str) -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(run_dir)))
 _ORFS_OVERRIDE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
+# ORFS reads many make variables as FILE PATHS or PROGRAMS, and several as Tcl
+# hook scripts it `source`s (PRE_*_TCL, POST_*_TCL, FOOTPRINT_TCL, PDN_TCL...).
+# An override like {"SDC_FILE": "/workspace/inputs/x.v"} — x.v being a
+# "Verilog" file whose content is Tcl — runs arbitrary Tcl, and so `exec`, in
+# the ORFS job, whose service account can read/write every tenant's workspace
+# bucket. Overrides are tuning KNOBS (numbers, corners, flags); none of these
+# keys is one, so they are refused, and values are limited to knob syntax.
+_ORFS_OVERRIDE_DENIED_SUFFIX_RE = re.compile(
+    r"_(TCL|FILE|FILES|DIR|DIRS|PATH|HOME|EXE|CMD|BIN|SCRIPT|SCRIPTS|LEF|LEFS|LIB|LIBS|"
+    r"GDS|GDSII|OAS|SDC|V|CONFIG|MK|PY|JSON|DEF|ODB|SPEF)$"
+)
+_ORFS_OVERRIDE_DENIED_KEYS = frozenset({
+    "SHELL", "MAKE", "MAKEFLAGS", "MAKEFILES", "MAKEOVERRIDES", "MFLAGS", "PATH", "DESIGN_CONFIG",
+    "DESIGN_NAME", "DESIGN_NICKNAME", "PLATFORM", "VERILOG_FILES", "SDC_FILE", "FLOW_HOME",
+    "WORK_HOME", "SCRIPTS_DIR", "UTILS_DIR", "PLATFORM_DIR", "RESULTS_DIR", "LOG_DIR",
+    "REPORTS_DIR", "OBJECTS_DIR", "YOSYS_EXE", "OPENROAD_EXE", "KLAYOUT_CMD", "OPENSTA_EXE",
+    "PYTHON_EXE", "TIME_CMD", "SYNTH_SCRIPT", "SYNTH_HIERARCHICAL_SCRIPT",
+    "TCLLIBPATH", "TCL_LIBRARY", "TERM",
+})
+_ORFS_OVERRIDE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:=+\- ]*$")
+
+
+# Tokens interpolated into config.mk (make) and yosys -p scripts. A top module
+# like "top\nexport PRE_GLOBAL_ROUTE_TCL = ..." or "top; exec -- sh ..." would
+# inject a make variable / yosys command, so each is held to its plain shape.
+_SAFE_TOP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_SAFE_PLATFORM_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9._/+\-]+$")
+
+
+def _check_flow_tokens(top_module: Any, platform: Any = None, files: Optional[List[str]] = None) -> None:
+    """Raise ValueError unless every token is safe to put in config.mk / a yosys script."""
+    if not isinstance(top_module, str) or not _SAFE_TOP_RE.match(top_module):
+        raise ValueError(f"Invalid top module name {top_module!r}: use a Verilog identifier.")
+    if platform is not None and (not isinstance(platform, str) or not _SAFE_PLATFORM_RE.match(platform)):
+        raise ValueError(f"Invalid platform {platform!r}: use an ORFS platform name such as sky130hd or asap7.")
+    for f in files or ():
+        name = str(f).replace("\\", "/")
+        if not _SAFE_FILE_RE.match(name):
+            raise ValueError(
+                f"Unsupported characters in file name {f!r}: synthesis inputs may use letters, digits "
+                "and . _ / + - only (no spaces, quotes or ';')."
+            )
+
+
+def _check_orfs_override(key: str, value: Any) -> None:
+    """Raise ValueError unless ``key=value`` is a plain ORFS tuning knob."""
+    if not _ORFS_OVERRIDE_KEY_RE.match(key):
+        raise ValueError(f"Invalid ORFS override key '{key}'. Keys must match ^[A-Z][A-Z0-9_]*$.")
+    if (key in _ORFS_OVERRIDE_DENIED_KEYS or _ORFS_OVERRIDE_DENIED_SUFFIX_RE.search(key)
+            or key.startswith(("LD_", "PYTHON", "GIT_"))):
+        raise ValueError(
+            f"ORFS override '{key}' is not allowed: it names a file, program, directory or Tcl hook, "
+            "not a tuning knob. Overrides are for knobs like CORE_UTILIZATION, PLACE_DENSITY, "
+            "CTS_BUF_DISTANCE, GLOBAL_ROUTE_ARGS, CORNER."
+        )
+    if value is None or isinstance(value, (dict, list)):
+        raise ValueError(f"Invalid ORFS override value for '{key}'. Use a scalar string/number/bool.")
+    if not _ORFS_OVERRIDE_VALUE_RE.match(str(value)):
+        raise ValueError(
+            f"Invalid ORFS override value for '{key}': {str(value)!r}. Values may contain letters, "
+            "digits, spaces and . , : = + - _ only (no paths, quotes, brackets, '$' or backticks)."
+        )
+
 # Prevent aggressive status polling loops from burning recursion/context.
 POLL_MIN_INTERVAL_SEC = 1.0
 POLL_BACKOFF_START_SEC = 30
@@ -1304,6 +1368,12 @@ def _find_netlist(run_dir: str, top_module: str) -> Optional[str]:
 def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, timeout_sec: int = 300) -> Dict[str, str]:
     if not shutil.which("yosys"):
         return {"status": "skip", "note": "yosys not available"}
+    try:
+        # Every token below is spliced into a `yosys -p` script, where ';'
+        # starts a new command (and yosys has `exec`).
+        _check_flow_tokens(top_module, None, list(golden_files) + [gate_file])
+    except ValueError as exc:
+        return {"status": "fail", "note": f"equivalence check not run: {exc}"}
 
     script = [
         "read_verilog " + " ".join(golden_files),
@@ -1349,6 +1419,7 @@ def _run_orfs(
     reports_dir = _ensure_dir(os.path.join(run_dir, "orfs_reports"))
 
     rel_files = [f"/workspace/inputs/{os.path.basename(x)}" for x in input_files]
+    _check_flow_tokens(top_module, platform, rel_files)
     config_mk = os.path.join(run_dir, "config.mk")
     config = (
         f"export DESIGN_NAME = {top_module}\n"
@@ -1393,6 +1464,9 @@ def _write_orfs_config(
     orfs_overrides: Optional[Dict[str, Any]] = None,
 ) -> str:
     rel_files = [f"/workspace/inputs/{os.path.basename(x)}" for x in input_files]
+    # Sink check: top_module/platform also come from a parent run's
+    # run_meta.json on retry, which sits in the user-writable workspace.
+    _check_flow_tokens(top_module, platform, rel_files)
     config_mk = os.path.join(run_dir, "config.mk")
     lines = [
         f"export DESIGN_NAME = {top_module}",
@@ -1407,6 +1481,9 @@ def _write_orfs_config(
         f"export NUM_CORES = {_pinned_num_cores()}",
     ]
     for key, value in (orfs_overrides or {}).items():
+        # Re-checked at the sink: overrides also arrive from a parent run's
+        # run_meta.json (retry), which lives in the user-writable workspace.
+        _check_orfs_override(str(key), value)
         lines.append(f"export {key} = {value}")
     # Append LEC disable LAST on hosted so the crash workaround can't be
     # re-enabled by an override (see _lec_check_export). Self-host: no-op.
@@ -1497,17 +1574,7 @@ def _parse_orfs_overrides(orfs_overrides_json: Optional[str]) -> Dict[str, Any]:
     normalized: Dict[str, Any] = {}
     for raw_key, value in parsed.items():
         key = str(raw_key)
-        if not _ORFS_OVERRIDE_KEY_RE.match(key):
-            raise ValueError(
-                f"Invalid ORFS override key '{key}'. Keys must match ^[A-Z][A-Z0-9_]*$."
-            )
-        if value is None or isinstance(value, (dict, list)):
-            raise ValueError(f"Invalid ORFS override value for '{key}'. Use a scalar string/number/bool.")
-        text = str(value)
-        if any(ch in text for ch in ["\n", "\r", "\x00", "$", "`"]):
-            raise ValueError(
-                f"Invalid ORFS override value for '{key}'. Newlines, NUL, '$', and backticks are not allowed."
-            )
+        _check_orfs_override(key, value)
         normalized[key] = value
     return normalized
 
@@ -2544,6 +2611,10 @@ def start_synthesis_job(
             "message": f"Unsupported max_stage '{max_stage}'.",
             "supported_stages": PD_STAGE_SEQUENCE,
         }
+    try:
+        _check_flow_tokens(top_module, platform)
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc)}
 
     # Quota gate (hosted): reject before doing any work if the user is over a cap
     # (concurrency / runs-per-day / monthly-compute). No-op in self-host.
