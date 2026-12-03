@@ -244,6 +244,73 @@ def save_yaml_file(spec: DesignSpec, filepath: str) -> str:
     return filepath
 
 
+_PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_EXPR_TOKEN_RE = re.compile(
+    r"\s*("
+    r"\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+"   # sized/based literal: 8'hFF, 'b1
+    r"|\d[\d_]*\.\d+(?:[eE][+-]?\d+)?|\d[\d_]*[eE][+-]?\d+"  # real
+    r"|\d[\d_]*"                              # decimal
+    r'|"[^"\\]*"'                             # string literal
+    r"|\$?[A-Za-z_][A-Za-z0-9_$]*"           # identifier / $clog2
+    r"|<<<|>>>|<<|>>|<=|>=|===|!==|==|!=|&&|\|\||\*\*"
+    r"|[-+*/%()<>!&|^~?:,{}\[\]]"
+    r")"
+)
+
+
+def _is_constant_expression(text: str) -> bool:
+    """A Verilog constant expression, lexically: literals, identifiers (other
+    parameters), $functions, operators and brackets, with an operator between
+    any two operands. Prose like "baud rate in Hz" tokenizes as four adjacent
+    identifiers and is rejected; "WIDTH*2", "$clog2(DEPTH)", "8'hFF" and
+    "\"FAST\"" pass. Not a full parser: a malformed expression that slips
+    through still fails at compile, where it always did."""
+    pos, prev_operand, tokens = 0, False, 0
+    text = text.strip()
+    while pos < len(text):
+        m = _EXPR_TOKEN_RE.match(text, pos)
+        if not m or m.end() == pos:
+            return False
+        tok = m.group(1)
+        pos = m.end()
+        tokens += 1
+        operand = tok[0].isalnum() or tok[0] in "_$\"'"
+        if operand and prev_operand:
+            return False
+        if tok == "(" and prev_operand:
+            prev_operand = False  # function call: $clog2(  / f(
+            continue
+        prev_operand = operand or tok in (")", "]", "}")
+    return tokens > 0
+
+
+def parameter_errors(parameters: Any) -> List[str]:
+    """Why each parameter can't be pasted into a module header, if it can't."""
+    if not parameters:
+        return []
+    if not isinstance(parameters, dict):
+        return [f"parameters must be a mapping of name to value, got {type(parameters).__name__}"]
+    errors: List[str] = []
+    for name, value in parameters.items():
+        if not isinstance(name, str) or not _PARAM_NAME_RE.match(name):
+            errors.append(f"Parameter name {name!r} is not a Verilog identifier")
+            continue
+        if isinstance(value, bool):
+            errors.append(f"Parameter {name} = {value!r}: use 1 or 0, not a boolean")
+        elif isinstance(value, (int, float)):
+            continue
+        elif isinstance(value, str) and _is_constant_expression(value):
+            continue
+        else:
+            errors.append(
+                f"Parameter {name} = {value!r} is not a Verilog constant (a number, "
+                "a literal like 8'hFF, a quoted string, or an expression such as "
+                "WIDTH*2). It becomes the parameter's default in the module "
+                "signature; put explanations in behavioral_description."
+            )
+    return errors
+
+
 def validate_spec(spec: DesignSpec) -> Dict[str, Any]:
     """
     Validate a design specification.
@@ -287,6 +354,8 @@ def validate_spec(spec: DesignSpec) -> Dict[str, Any]:
         if not has_clock:
             warnings.append("No clock port detected (expected 'clk' or 'clock')")
     
+    errors.extend(parameter_errors(spec.parameters))
+
     # Clock period validation
     if spec.clock_period_ns <= 0:
         errors.append("Clock period must be positive")
