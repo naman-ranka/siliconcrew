@@ -234,8 +234,10 @@ def _populate_sky130_pinned(cache_dir: str) -> Dict[str, List[str]]:
         extract_root = os.path.join(tmp, "extract")
         os.makedirs(extract_root, exist_ok=True)
         try:
+            from src.utils.safe_tar import safe_extractall
+
             with tarfile.open(tar_path, "r:gz") as tf:
-                tf.extractall(extract_root)
+                safe_extractall(tf, extract_root)
         except Exception:
             return {"added": [], "failed": ["tarball_extract_failed"], "attempted_urls": attempted}
 
