@@ -355,3 +355,145 @@ class ToolCrashRecoveryMiddleware(AgentMiddleware):
             return await handler(request)
         except Exception as exc:  # noqa: BLE001 - that is the whole job
             return self._recover(request, exc)
+
+
+# --- the verification gate ---------------------------------------------------
+#
+# The honesty rule the architect prompt cares most about is "never state a
+# verdict you did not read from a tool". The commonest way to break it is not a
+# lie, it is an ordering: the agent runs a passing simulation, makes one more
+# edit, and ends the turn on "fixed and verified". The calibration report in
+# bench-orchestrator calls this a stale green. It is cheap to catch at the one
+# moment it happens — the model returning a final answer while a source file
+# written after the last check is still unchecked — and expensive everywhere
+# after, because the user reads the final answer and moves on.
+#
+# The gate asks once. It re-calls the model inside the same wrap (no graph
+# step) with a short note added to the system prompt, and returns whatever
+# comes back: a check to run, or an answer that says the change is unverified.
+# Either is honest. It never asks twice in a segment (the answer it returns is
+# marked in its metadata, which the checkpoint keeps), and the discarded first
+# answer's token usage is added to the returned one, so the turn's accounting
+# and the hosted spend limiter see both calls.
+
+#: Files whose change makes an earlier verdict stale. Docs and notes do not.
+SOURCE_SUFFIXES = (".v", ".sv", ".vh", ".svh", ".py", ".sby", ".x", ".mem", ".hex")
+
+#: Marker on a gated answer, in ``response_metadata``.
+GATE_MARK = "siliconcrew_verification_gate"
+
+
+def _written_path(args: Any) -> Optional[str]:
+    if not isinstance(args, dict):
+        return None
+    name = args.get("filename") or args.get("spec_filename")
+    return str(name) if name else None
+
+
+def unverified_writes(messages: List[Any]) -> List[str]:
+    """Source files written, in this segment, after the last verification run.
+
+    Empty when nothing was checked in the segment at all: a turn that only
+    edits (the user asked for a refactor, or for the file and nothing more) is
+    not claiming a verdict, and the gate has nothing to hold it to.
+    """
+    checks, changers = _classes()
+    start = _segment_start(messages)
+    calls: Dict[str, Tuple[str, Any]] = {}
+    checked = False
+    pending: List[str] = []
+    for msg in messages[start:]:
+        if isinstance(msg, AIMessage):
+            if (getattr(msg, "response_metadata", None) or {}).get(GATE_MARK):
+                return []  # already asked in this segment; never twice
+            for call in getattr(msg, "tool_calls", None) or []:
+                if call.get("id"):
+                    calls[call["id"]] = (call.get("name") or "", call.get("args"))
+            continue
+        if not isinstance(msg, ToolMessage) or is_tool_error(msg):
+            continue
+        name, args = calls.get(msg.tool_call_id, (getattr(msg, "name", "") or "", None))
+        if name in checks:
+            checked, pending = True, []
+        elif name in changers and checked:
+            path = _written_path(args)
+            if path and path.lower().endswith(SOURCE_SUFFIXES) and path not in pending:
+                pending.append(path)
+    return pending if checked else []
+
+
+def _final_message(response) -> Optional[AIMessage]:
+    if isinstance(response, AIMessage):
+        return response
+    for msg in reversed(getattr(response, "result", None) or []):
+        if isinstance(msg, AIMessage):
+            return msg
+    return None
+
+
+def gate_note(paths: List[str]) -> str:
+    return (
+        "VERIFICATION GATE: you are about to end your turn, but "
+        f"{', '.join(paths)} changed after your last verification run, so no check "
+        "has seen the current version. Either run the relevant check now, or end "
+        "the turn saying plainly that this latest change is unverified. Do not "
+        "describe it as verified or passing."
+    )
+
+
+def _with_note(request, note: str):
+    from langchain_core.messages import SystemMessage
+
+    current = request.system_message
+    if current is None:
+        return request.override(system_message=SystemMessage(content=note))
+    content = current.content
+    if isinstance(content, str):
+        new_content: Any = content + "\n\n" + note
+    else:
+        new_content = list(content) + [{"type": "text", "text": note}]
+    return request.override(system_message=current.model_copy(update={"content": new_content}))
+
+
+def _merge(first: Optional[AIMessage], response):
+    """Mark the gated answer and charge it with BOTH calls' usage."""
+    from langchain_core.messages.ai import add_usage
+
+    final = _final_message(response)
+    if final is None:
+        return response
+    meta = dict(getattr(final, "response_metadata", None) or {})
+    meta[GATE_MARK] = True
+    update: Dict[str, Any] = {"response_metadata": meta}
+    first_usage = getattr(first, "usage_metadata", None) if first is not None else None
+    if first_usage:
+        update["usage_metadata"] = add_usage(first_usage, getattr(final, "usage_metadata", None))
+    marked = final.model_copy(update=update)
+    if isinstance(response, AIMessage):
+        return marked
+    response.result = [marked if m is final else m for m in response.result]
+    return response
+
+
+class VerificationGateMiddleware(AgentMiddleware):
+    """Ask once before a turn ends on an unchecked change. See above."""
+
+    def _needs_gate(self, request, response) -> Optional[List[str]]:
+        final = _final_message(response)
+        if final is None or getattr(final, "tool_calls", None):
+            return None
+        return unverified_writes(request.messages) or None
+
+    def wrap_model_call(self, request, handler):
+        response = handler(request)
+        paths = self._needs_gate(request, response)
+        if not paths:
+            return response
+        return _merge(_final_message(response), handler(_with_note(request, gate_note(paths))))
+
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        paths = self._needs_gate(request, response)
+        if not paths:
+            return response
+        return _merge(_final_message(response), await handler(_with_note(request, gate_note(paths))))

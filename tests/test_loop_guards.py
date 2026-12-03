@@ -250,3 +250,106 @@ def test_langgraph_control_flow_is_never_swallowed():
 
     with pytest.raises(GraphInterrupt):
         lg.ToolCrashRecoveryMiddleware().wrap_tool_call(_Req(), handler)
+
+
+# --- the verification gate ------------------------------------------------------
+
+def test_a_source_write_after_the_last_check_is_unverified():
+    msgs = [
+        HumanMessage("fix it"),
+        _call("s", "run_simulation", {}), _result("s", "run_simulation", SIM_PASS),
+        _call("w", "edit_file", {"filename": "rtl/d.v"}), _result("w", "edit_file", "ok"),
+        _call("n", "write_file", {"filename": "NOTES.md", "content": "x"}), _result("n", "write_file", "ok"),
+    ]
+    assert lg.unverified_writes(msgs) == ["rtl/d.v"]
+
+
+@pytest.mark.parametrize("tail", [
+    # checked after the write
+    [_call("w", "write_file", {"filename": "d.v"}), _result("w", "write_file", "ok"),
+     _call("s2", "run_simulation", {}), _result("s2", "run_simulation", SIM_FAIL)],
+    # the write failed
+    [_call("w", "edit_file", {"filename": "d.v"}), _result("w", "edit_file", "Error: no match")],
+    # only docs changed
+    [_call("w", "write_file", {"filename": "README.md"}), _result("w", "write_file", "ok")],
+])
+def test_nothing_unverified(tail):
+    msgs = [HumanMessage("go"), _call("s", "run_simulation", {}),
+            _result("s", "run_simulation", SIM_PASS), *tail]
+    assert lg.unverified_writes(msgs) == []
+
+
+def test_a_turn_that_never_checked_is_not_held_to_a_verdict():
+    msgs = [HumanMessage("just write the file"),
+            _call("w", "write_file", {"filename": "d.v"}), _result("w", "write_file", "ok")]
+    assert lg.unverified_writes(msgs) == []
+
+
+@tool
+def write_file(filename: str, content: str = "") -> str:
+    """Test double named like the real writer, so policy classification applies."""
+    return f"Successfully wrote to {filename}"
+
+
+def _final(text, tokens):
+    return ai(text, usage={"input_tokens": tokens, "output_tokens": tokens})
+
+
+def test_the_gate_asks_once_and_charges_both_calls():
+    graph, model = build_real_graph_with_model([
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}]),
+        ai("", tool_calls=[{"id": "w", "name": "write_file", "args": {"filename": "d.v", "content": "x"}}]),
+        _final("Fixed and verified.", 10),
+        _final("I changed d.v after the last run; that change is unverified.", 7),
+    ], tools=[run_simulation, write_file])
+    out = graph.invoke({"messages": [("user", "fix it")]}, {"configurable": {"thread_id": "t-gate"}})
+    final = out["messages"][-1]
+    assert final.content.endswith("that change is unverified.")
+    assert final.response_metadata.get(lg.GATE_MARK) is True
+    assert final.usage_metadata["input_tokens"] == 17
+    assert final.usage_metadata["output_tokens"] == 17
+    assert len(model.calls) == 4
+    gated_system = model.seen[-1][0]
+    assert "VERIFICATION GATE" in gated_system.content and "d.v" in gated_system.content
+    # The discarded answer never reaches the checkpoint.
+    assert not any(getattr(m, "content", "") == "Fixed and verified." for m in out["messages"])
+
+
+def test_the_gate_never_asks_twice_in_a_segment():
+    graph, model = build_real_graph_with_model([
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}]),
+        ai("", tool_calls=[{"id": "w1", "name": "write_file", "args": {"filename": "d.v"}}]),
+        ai("Done."),
+        # gated answer: another edit instead of a check...
+        ai("", tool_calls=[{"id": "w2", "name": "write_file", "args": {"filename": "d.v"}}]),
+        # ...and the next final answer is accepted as-is.
+        ai("Done, unverified."),
+        ai("never reached"),
+    ], tools=[run_simulation, write_file])
+    out = graph.invoke({"messages": [("user", "go")]}, {"configurable": {"thread_id": "t-gate2"}})
+    assert out["messages"][-1].content == "Done, unverified."
+    assert len(model.calls) == 5
+
+
+def test_no_gate_when_the_last_word_is_a_check():
+    graph, model = build_real_graph_with_model([
+        ai("", tool_calls=[{"id": "w", "name": "write_file", "args": {"filename": "d.v"}}]),
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}]),
+        ai("It fails; here is why."),
+    ], tools=[run_simulation, write_file])
+    out = graph.invoke({"messages": [("user", "go")]}, {"configurable": {"thread_id": "t-gate3"}})
+    assert out["messages"][-1].content == "It fails; here is why."
+    assert len(model.calls) == 3
+    assert lg.GATE_MARK not in out["messages"][-1].response_metadata
+
+
+def test_the_gate_works_on_the_async_path():
+    graph, model = build_real_graph_with_model([
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}]),
+        ai("", tool_calls=[{"id": "w", "name": "write_file", "args": {"filename": "d.v"}}]),
+        ai("verified"),
+        ai("unverified"),
+    ], tools=[run_simulation, write_file])
+    out = asyncio.run(graph.ainvoke({"messages": [("user", "go")]},
+                                    {"configurable": {"thread_id": "t-gate4"}}))
+    assert out["messages"][-1].content == "unverified"

@@ -243,7 +243,11 @@ def architect_middleware():
        on this point: with approximate counting it holds no model at all, and
        with model counting it would borrow the REQUEST's model, never its own.
     """
-    from src.agents.loop_guards import LoopGuardMiddleware, ToolCrashRecoveryMiddleware
+    from src.agents.loop_guards import (
+        LoopGuardMiddleware,
+        ToolCrashRecoveryMiddleware,
+        VerificationGateMiddleware,
+    )
 
     return [
         ReasoningStripMiddleware(),
@@ -251,6 +255,11 @@ def architect_middleware():
         # before compaction blanks old ones, and compaction then counts the
         # notes it added. Both are wrap-style and stateless (rule 1 below).
         LoopGuardMiddleware(),
+        # Asks the model once, inside the same model call, before it ends a
+        # turn on a source change no check has seen. Usage of both calls is
+        # charged to the returned message (rule 2 below: no middleware spends
+        # outside the turn's accounting).
+        VerificationGateMiddleware(),
         # Tool-side only: an exception escaping a tool becomes an error result
         # instead of ending the turn. See src/agents/loop_guards.py.
         ToolCrashRecoveryMiddleware(),
