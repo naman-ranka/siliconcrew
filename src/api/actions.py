@@ -602,7 +602,10 @@ def build_actions_router(
             _err("invalid_path", f"Refusing to write outside the workspace: {target_dir}", status=400)
         os.makedirs(dest_dir, exist_ok=True)
 
-        saved: List[str] = []
+        # Check every destination before writing any: a refusal part-way
+        # through used to leave the earlier files on disk with no Activity
+        # event, since the event is logged only after the loop.
+        planned = []
         for upload in files:
             name = os.path.basename(upload.filename or "")
             if not name:
@@ -610,6 +613,10 @@ def build_actions_router(
             dest = os.path.join(dest_dir, name)
             if not is_within(workspace, dest):
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
+            planned.append((upload, dest))
+
+        saved: List[str] = []
+        for upload, dest in planned:
             content = await upload.read()
             with open(dest, "wb") as f:
                 f.write(content)

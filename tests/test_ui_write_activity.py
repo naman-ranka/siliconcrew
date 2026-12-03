@@ -112,3 +112,19 @@ def test_refused_editor_save_records_nothing(client):
     r = c.put(f"/api/workspace/{SID}/code/..%2F..%2Fescape.v", json={"content": DUT})
     assert r.status_code in (400, 404)
     assert _activity(c) == []
+
+
+def test_upload_refused_part_way_writes_nothing(client, tmp_path):
+    """Review follow-up: the second file's destination is a symlink out of the
+    workspace. The refusal used to come after the first file was already on
+    disk, with no Activity event for it."""
+    c, ws = client
+    outside = tmp_path / "outside.v"
+    outside.write_text("// not yours\n")
+    os.symlink(str(outside), os.path.join(ws, "evil.v"))
+    files = [("files", ("counter.v", DUT, "text/plain")), ("files", ("evil.v", TB, "text/plain"))]
+    r = c.post(f"/api/workspace/{SID}/files", files=files)
+    assert r.status_code == 400
+    assert not os.path.exists(os.path.join(ws, "counter.v"))
+    assert outside.read_text() == "// not yours\n"
+    assert _activity(c) == []
