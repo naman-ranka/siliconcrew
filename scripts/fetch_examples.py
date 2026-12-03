@@ -118,6 +118,15 @@ def _safe_extract(tar: tarfile.TarFile, dest: str) -> None:
         target = os.path.realpath(os.path.join(dest, m.name))
         if not (target == dest_real or target.startswith(dest_real + os.sep)):
             raise ValueError(f"Refusing path-traversal tar member: {m.name}")
+    # The name check above misses a symlink pivot (``lnk -> /``, then
+    # ``lnk/x``); the stdlib "data" filter (PEP 706) checks each link as it is
+    # created. Self-contained on purpose: this script runs without src/.
+    if hasattr(tarfile, "data_filter"):
+        tar.extractall(dest, members=members, filter="data")
+        return
+    for m in members:
+        if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
+            raise ValueError(f"Refusing non-regular tar member: {m.name}")
     tar.extractall(dest, members=members)
 
 

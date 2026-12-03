@@ -1,6 +1,12 @@
 import os
+import re
 import subprocess
 from .run_docker import run_docker_command
+
+# Both values are spliced into `bash -c "yosys -p '...'"`: a quote or ';' would
+# run extra shell or yosys commands, so each is held to its plain shape.
+_SAFE_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # no $: bash -c would expand it
+_SAFE_PATH = re.compile(r"^[A-Za-z0-9._/+-]+$")
 
 def generate_schematic(verilog_file, top_module, cwd=None):
     """
@@ -29,6 +35,11 @@ def generate_schematic(verilog_file, top_module, cwd=None):
     else:
         container_input = f"/workspace/{os.path.basename(verilog_file)}"
         
+    if not _SAFE_MODULE.match(top_module or ""):
+        return {"success": False, "error": f"Invalid top module name: {top_module!r}"}
+    if not _SAFE_PATH.match(container_input):
+        return {"success": False, "error": f"Unsupported characters in file name: {verilog_file!r}"}
+
     json_filename = f"{top_module}_schematic.json"
     svg_filename = f"{top_module}_schematic.svg"
     
@@ -58,7 +69,10 @@ def generate_schematic(verilog_file, top_module, cwd=None):
         # Run local command (shell=True for Windows npx resolution sometimes needed, but list is safer)
         # On Windows, npx might be a batch file, so shell=True might be needed or full path.
         # Let's try shell=True for npx on Windows.
-        subprocess.run(cmd, cwd=cwd, check=True, shell=True, capture_output=True, stdin=subprocess.DEVNULL)
+        # shell=True with an argv list only matters on Windows (npx is a .cmd);
+        # on POSIX it would run "npx" alone, so keep it Windows-only.
+        subprocess.run(cmd, cwd=cwd, check=True, shell=(os.name == "nt"), capture_output=True,
+                       stdin=subprocess.DEVNULL)
         
         if os.path.exists(local_svg_path):
             return {"success": True, "svg_path": local_svg_path}
