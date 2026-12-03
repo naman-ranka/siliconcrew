@@ -43,6 +43,7 @@ def normalize(row: dict) -> dict:
             "categories": _categories(row.get("categories")),
             "context": (row.get("input") or {}).get("context") or {},
             "patch": (row.get("output") or {}).get("context") or {},
+            "patch_format": "full",                      # output.context holds whole files
             "harness": harness,
         }
     return {
@@ -50,6 +51,7 @@ def normalize(row: dict) -> dict:
         "categories": _categories(row.get("categories")),
         "context": row.get("context") or {},
         "patch": row.get("patch") or {},
+        "patch_format": "diff",                          # agentic `patch` values are unified diffs
         "harness": row.get("harness") or {},
     }
 
@@ -61,6 +63,15 @@ def load(path: Path) -> list[dict]:
             if line.strip():
                 rows.append(normalize(json.loads(line)))
     return rows
+
+
+def reference_solution(row: dict) -> dict[str, str]:
+    """The dataset's reference solution as whole files, built the way the official runner builds it
+    in golden mode (agentic: apply each diff to the context file, or to '' for a new file)."""
+    if row.get("patch_format") == "full":
+        return {k: v for k, v in row["patch"].items() if v is not None}
+    from ._upstream_diff import diff_apply
+    return {k: diff_apply(row["context"].get(k, "") or "", v) for k, v in row["patch"].items() if v}
 
 
 def has_solutions(rows: list[dict]) -> bool:

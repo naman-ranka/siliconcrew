@@ -128,7 +128,7 @@ def cmd_calibrate(args) -> int:
     patcher = _compat_patcher()
 
     def one(row):
-        golden = {k: v for k, v in row["patch"].items()}
+        golden = ds.reference_solution(row)
         res = {}
         for mode, sol in (("golden", golden), ("empty", {})):
             r = grader.grade(row, sol, prof["image"], work / mode, log_dir=out / "problems" / grader.short_id(row["id"]) / mode,

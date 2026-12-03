@@ -28,11 +28,12 @@ COMPOSE = """services:
 ENV = "SIM = icarus\nTOPLEVEL = dut\nVERILOG_SOURCES = /code/rtl/dut.sv\nPYTHONPATH = /src\n"
 
 
-def agentic_row(golden="module dut; // GOOD\nendmodule\n", pid="cvdp_agentic_dut_0001", cats=("cid003", "easy")):
+def agentic_row(golden="module dut; // GOOD", pid="cvdp_agentic_dut_0001", cats=("cid003", "easy")):
+    # Agentic `patch` values are unified diffs against the context file (here: replace line 1).
     return {
-        "id": pid, "categories": list(cats),
+        "id": pid, "categories": list(cats), "patch_format": "diff",
         "context": {"docs/spec.md": "spec", "rtl/dut.sv": "module dut; // BASELINE\nendmodule\n"},
-        "patch": {"rtl/dut.sv": golden},
+        "patch": {"rtl/dut.sv": f"--- a/rtl/dut.sv\n+++ b/rtl/dut.sv\n@@ -1,2 +1,2 @@\n-module dut; // BASELINE\n+{golden}\n endmodule"},
         "harness": {"docker-compose.yml": COMPOSE, "src/.env": ENV, "src/test_runner.py": "# runner\n"},
     }
 
@@ -142,6 +143,15 @@ def test_dataset_normalizes_nonagentic_rows():
     assert dataset.difficulty(row) == "easy" and dataset.cid(row) == "cid003"
 
 
+def test_reference_solution_applies_agentic_diffs_like_upstream():
+    row = agentic_row()
+    assert dataset.reference_solution(row) == {"rtl/dut.sv": "module dut; // GOOD\nendmodule\n"}
+    new_file = dict(row, context={}, patch={"rtl/new.sv": "@@ -0,0 +1,2 @@\n+module n;\n+endmodule"})
+    assert dataset.reference_solution(new_file) == {"rtl/new.sv": "module n;\nendmodule\n"}
+    full = dict(row, patch_format="full", patch={"rtl/dut.sv": "WHOLE"})
+    assert dataset.reference_solution(full) == {"rtl/dut.sv": "WHOLE"}
+
+
 def test_dataset_select_by_short_id():
     rows = [agentic_row(pid="cvdp_agentic_a_0001"), agentic_row(pid="cvdp_agentic_b_0002")]
     assert [r["id"] for r in dataset.select(rows, ["b_0002"])] == ["cvdp_agentic_b_0002"]
@@ -206,7 +216,7 @@ def test_baseline_import_matches_published_60_of_92(tmp_path):
 def test_calibrate_end_to_end_with_fake_container(tmp_path, monkeypatch):
     ds_path = tmp_path / "d.jsonl"
     rows = [agentic_row(pid="cvdp_agentic_ok_0001"),
-            agentic_row(pid="cvdp_agentic_broken_0001", golden="module dut; // BROKEN\nendmodule\n")]
+            agentic_row(pid="cvdp_agentic_broken_0001", golden="module dut; // BROKEN")]
     ds_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     run = fake_container(None)
     real = grader.grade
@@ -249,3 +259,27 @@ def test_grade_end_to_end_over_orchestrator_style_runs(tmp_path, monkeypatch):
     assert doc["summary"]["counted_pass"] == 1 and doc["summary"]["total"] == 3 and doc["summary"]["leak_excluded"] == 1
     rs = json.loads((runs / "cvdp-a_0001__auto__claude-x__20260101-000000__r01" / "run_summary.json").read_text())
     assert rs["status"] == "passed"
+
+
+# ---------------------------------------------------------------- real container (opt-in)
+FIXTURES = REPO / "tests" / "fixtures" / "cvdp"
+
+
+def _image_present(image):
+    try:
+        return subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=30).returncode == 0
+    except Exception:
+        return False
+
+
+@pytest.mark.requires_services
+@pytest.mark.requires_eda
+@pytest.mark.parametrize("fixture", sorted(p.name for p in FIXTURES.glob("*.jsonl")))
+def test_calibration_on_real_cvdp_examples(fixture, tmp_path):
+    """Reference solutions PASS and context-only trees FAIL in the pinned image (build: make cvdp-image)."""
+    image = json.loads((PIPE / "bench" / "bench.lock.json").read_text())["profiles"]["cvdp-sim-v1"]["image"]
+    if not _image_present(image):
+        pytest.skip(f"{image} not built")
+    rc = cli.main(["calibrate", "--dataset", str(FIXTURES / fixture), "--out", str(tmp_path), "--jobs", "1"])
+    doc = json.loads((tmp_path / "results.json").read_text())
+    assert rc == 0, [(p["problem"], p["calibration"], p["detail"]) for p in doc["problems"]]
