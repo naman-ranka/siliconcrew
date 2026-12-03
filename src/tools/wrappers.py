@@ -522,6 +522,7 @@ def run_simulation(
     platform: str = None,
     sim_profile: Literal["auto", "pinned", "compat"] = "auto",
     pass_marker: str = "",
+    timeout_sec: int = 0,
 ) -> str:
     """
     Compiles and runs an iverilog simulation in its own sim_runs/sim_NNNN/
@@ -564,6 +565,12 @@ def run_simulation(
             for asap7 and pinned elsewhere.
         pass_marker: stdout substring that means PASS. Empty uses the manifest's
             passMarker, then "TEST PASSED".
+        timeout_sec: Seconds the compile and the run may each take. 0 uses the
+            default: 60 for rtl, 110 for post_synth (gate-level runs are much
+            slower). Raise it only for a testbench you know is long, such as a
+            gate-level regression; a hung one times out at any limit. Capped at
+            the server maximum (900 by default), and the run record's
+            `timeoutSec` says what was used.
     """
     workspace = get_workspace_path()
     m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
@@ -607,6 +614,7 @@ def run_simulation(
         platform_override=platform,
         sim_profile=sim_profile,
         pass_marker=pass_marker,
+        timeout=timeout_sec or None,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, files, extra_notes=notes), indent=2
