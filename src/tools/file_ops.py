@@ -73,7 +73,25 @@ def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
 _PROTECTED_DIRS = frozenset({
     "synth_runs", "sim_runs", "orfs_reports", "orfs_logs", "results",
 })
+_PROTECTED_PREFIXES = ("orfs_",)
 _PROTECTED_FILES = frozenset({"manifest.json"})
+
+
+def _refuse_protected(rel: str) -> None:
+    parts = rel.split("/")
+    if rel in _PROTECTED_FILES:
+        raise ValueError(
+            f"Refusing to delete {rel}: edit roles and tops with update_manifest instead."
+        )
+    # Any depth, on purpose: a run tree copied or nested under another folder
+    # is still a run record, and a false refusal costs one manual delete.
+    if any(p in _PROTECTED_DIRS or p.startswith(_PROTECTED_PREFIXES) for p in parts[:-1]):
+        raise ValueError(
+            f"Refusing to delete {rel}: files under run directories are the record of "
+            "a past run, not design files."
+        )
+    if any(p.startswith(".") for p in parts[:-1]):
+        raise ValueError(f"Refusing to delete {rel}: it is inside a hidden directory.")
 
 
 def delete_file(workspace: str, path: str) -> Dict[str, Any]:
@@ -104,18 +122,15 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
         raise ValueError(f"Refusing to delete outside the workspace: {path}")
 
     rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
-    parts = rel.split("/")
-    if rel in _PROTECTED_FILES:
-        raise ValueError(
-            f"Refusing to delete {rel}: edit roles and tops with update_manifest instead."
-        )
-    if any(p in _PROTECTED_DIRS for p in parts[:-1]):
-        raise ValueError(
-            f"Refusing to delete {rel}: files under run directories are the record of "
-            "a past run, not design files."
-        )
-    if any(p.startswith(".") for p in parts[:-1]):
-        raise ValueError(f"Refusing to delete {rel}: it is inside a hidden directory.")
+    _refuse_protected(rel)
+    # The same refusals on the RESOLVED location: a symlinked directory inside
+    # the workspace ("runs -> sim_runs", "root -> .") must not turn a
+    # protected file into an unprotected-looking path.
+    real_rel = os.path.relpath(
+        os.path.join(parent_real, os.path.basename(abspath)), os.path.realpath(workspace)
+    ).replace(os.sep, "/")
+    if real_rel != rel:
+        _refuse_protected(real_rel)
 
     if not os.path.lexists(abspath):
         raise ValueError(f"File {rel} does not exist.")
@@ -133,7 +148,10 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
         except Exception:
             role = None
 
-    size = os.lstat(abspath).st_size
-    os.unlink(abspath)
+    try:
+        size = os.lstat(abspath).st_size
+        os.unlink(abspath)
+    except OSError as exc:
+        raise ValueError(f"Could not delete {rel}: {exc.strerror or exc}") from exc
     reconcile_roles(workspace, rel)
     return {"path": rel, "bytes": size, "role": role}

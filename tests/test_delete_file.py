@@ -62,8 +62,8 @@ def test_deleting_the_testbench_warns_about_a_dangling_simtop(workspace):
     assert res["role"] == "tb"
     # The manifest keeps a top once it is set; the delete is where that is
     # known to have gone stale, so the reply says so.
-    if res["simTop"] == "dut_tb":
-        assert any("simTop 'dut_tb'" in w for w in res["manifestWarnings"])
+    assert res["simTop"] == "dut_tb"
+    assert any("simTop 'dut_tb'" in w for w in res["manifestWarnings"])
 
 
 @pytest.mark.parametrize("target, why", [
@@ -104,6 +104,43 @@ def test_symlinked_directory_cannot_reach_outside(workspace, tmp_path):
     res = _delete("link/victim.v")
     assert res["success"] is False
     assert victim.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+@pytest.mark.parametrize("link_to, through, protected", [
+    ("sim_runs", "runs/sim_0001/sim.log", "sim_runs/sim_0001/sim.log"),
+    (".", "root/manifest.json", "manifest.json"),
+    (".git", "g/config", ".git/config"),
+])
+def test_a_symlinked_alias_does_not_unprotect_a_file(workspace, link_to, through, protected):
+    (workspace / "sim_runs" / "sim_0001").mkdir(parents=True)
+    (workspace / "sim_runs" / "sim_0001" / "sim.log").write_text("TEST PASSED\n")
+    (workspace / ".git").mkdir()
+    (workspace / ".git" / "config").write_text("[core]\n")
+    mf.read_manifest(str(workspace))
+    os.symlink(workspace / link_to, workspace / through.split("/")[0])
+    res = _delete(through)
+    assert res["success"] is False, res
+    assert (workspace / protected).exists()
+
+
+def test_orfs_directories_are_run_records_too(workspace):
+    (workspace / "orfs_objects").mkdir()
+    (workspace / "orfs_objects" / "x.v").write_text("module x; endmodule\n")
+    assert _delete("orfs_objects/x.v")["success"] is False
+    assert (workspace / "orfs_objects" / "x.v").exists()
+
+
+def test_an_os_refusal_is_a_clean_error(workspace, monkeypatch):
+    (workspace / "a.v").write_text("module a; endmodule\n")
+
+    def refuse(path):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(file_ops.os, "unlink", refuse)
+    res = _delete("a.v")
+    assert res["success"] is False
+    assert "Could not delete a.v: Permission denied" in res["message"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
