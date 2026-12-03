@@ -4,6 +4,11 @@ import { fileURLToPath } from 'url';
 const nextConfig = {
   reactStrictMode: true,
   output: 'standalone',
+  // The app renders no next/image, so the /_next/image optimizer is pure
+  // attack surface: Next 14.x has unpatched advisories in it (unauthenticated
+  // RCE via crafted SVG/AVIF, DoS, disk-cache growth) that are only fixed in
+  // 15.5+. Unoptimized images turn the endpoint off.
+  images: { unoptimized: true },
   // Allow an isolated build dir (e.g. for a spare dev server on another port)
   // so it never collides with the primary dev server's `.next`.
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
