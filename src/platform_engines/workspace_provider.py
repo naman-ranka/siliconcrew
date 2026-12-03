@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import shutil
 import stat as stat_module
@@ -35,6 +36,8 @@ import time
 import uuid
 from contextlib import suppress
 from typing import Callable, List, Optional, Protocol, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -502,10 +505,18 @@ class CloudWorkspaceProvider:
             target = self._guard_member(dest, rel)
             if os.path.isdir(target) and not os.path.islink(target):
                 continue  # the other side made it a directory; theirs wins
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            if os.path.lexists(target):
-                os.remove(target)
-            shutil.copy2(os.path.join(scratch, rel), target)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.lexists(target):
+                    os.remove(target)
+                shutil.copy2(os.path.join(scratch, rel), target)
+            except OSError as exc:
+                # e.g. the other side turned a parent directory into a file.
+                # Never let carrying our edits fail the hydration itself: that
+                # would leave the session unable to open at all.
+                logger.warning("workspace %s: not carrying unsynced %s over the remote tree: %s",
+                               session_id, rel, exc)
+                continue
             carried += 1
         for rel in deleted:
             their = theirs.get(rel)
@@ -527,8 +538,38 @@ class CloudWorkspaceProvider:
                 del files[rel]
         symlinks = dict(theirs.get("symlinks", {}))
         symlinks.update(ours.get("symlinks", {}))
-        dirs = sorted(set(theirs.get("dirs", [])) | set(ours.get("dirs", [])))
-        return {**ours, "files": files, "symlinks": symlinks, "dirs": dirs}
+        dirs = set(theirs.get("dirs", [])) | set(ours.get("dirs", []))
+        ours_leaves = set(changed) | set(ours.get("symlinks", {}))
+        cls._reconcile_paths(files, symlinks, dirs, ours_leaves)
+        return {**ours, "files": files, "symlinks": symlinks, "dirs": sorted(dirs)}
+
+    @staticmethod
+    def _reconcile_paths(files: dict, symlinks: dict, dirs: set, ours_leaves: set) -> None:
+        """Make the merged tree materializable: one side may have turned a
+        directory into a file (or the reverse) while the other wrote under it.
+        Each side is consistent on its own, so every clash pairs one of our
+        paths with one of theirs; ours wins, as it does for a same-file clash
+        (it is what this instance's caller was told succeeded)."""
+        def ancestors(rel: str):
+            parts = rel.split("/")
+            return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+        leaves = set(files) | set(symlinks)
+        for rel in sorted(leaves):
+            if rel not in files and rel not in symlinks:
+                continue  # dropped earlier in this pass
+            for anc in ancestors(rel):
+                if anc in files or anc in symlinks:
+                    # A leaf sits where the other path needs a directory.
+                    loser = rel if anc in ours_leaves else anc
+                    files.pop(loser, None)
+                    symlinks.pop(loser, None)
+                    if loser == rel:
+                        break
+        leaves = set(files) | set(symlinks)
+        for d in list(dirs):
+            if d in leaves or any(a in leaves for a in ancestors(d)):
+                dirs.discard(d)
 
     @staticmethod
     def _index_after_hydration(manifest: dict) -> dict:
@@ -787,6 +828,16 @@ class CloudWorkspaceProvider:
                     raw = json.dumps(committed, sort_keys=True, separators=(",", ":")).encode("utf-8")
                     manifest_hash = hashlib.sha256(raw).hexdigest()
                     merged_over_remote = True
+                    if manifest_hash == fetched[0]:
+                        # Nothing of ours to add (e.g. the sync right after a
+                        # merge, before the next hydration): the remote tree
+                        # already is the merge. No blob or manifest write.
+                        self._write_index(session_id, {
+                            "scan_ns": scan_ns,
+                            "entries": entries,
+                            "remote_hashes": sorted({e["h"] for e in committed["files"].values()}),
+                        })
+                        return
 
             def push(content_hash: str, snap: str) -> None:
                 self._store.put_file(self._blob_key(session_id, content_hash), snap)

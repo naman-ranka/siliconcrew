@@ -124,3 +124,58 @@ def test_single_writer_path_unchanged(tmp_path):
     a.sync("s")
     ws_c = _fresh(store, tmp_path)
     assert os.listdir(ws_c) == []
+
+
+# --- review follow-ups ---------------------------------------------------------
+
+def test_dir_replaced_by_a_file_merges_to_a_tree_that_opens(tmp_path):
+    """A stale writer turns directory ``design/`` into a file while the other
+    side commits an unrelated change. The merge used to keep both the remote
+    directory and the new file at one path; a fresh instance then failed to
+    materialize it (IsADirectoryError) and the session could not open."""
+    store, a, b, ws_a, ws_b = _pair(tmp_path)
+    _write(ws_a, "design/top.v", "module top; endmodule\n")
+    a.sync("s")
+    ws_b = b.workspace_for("s")
+    _write(ws_a, "other.v", "module other; endmodule\n")
+    a.sync("s")                                    # remote moves on
+
+    import shutil as _sh
+    _sh.rmtree(os.path.join(ws_b, "design"))
+    _write(ws_b, "design", "now a file\n")         # B: dir -> file
+    b.sync("s")                                    # merge over A's commit
+
+    ws_c = _fresh(store, tmp_path)                 # pre-fix: IsADirectoryError
+    assert _read(ws_c, "design") == "now a file\n"
+    assert os.path.exists(os.path.join(ws_c, "other.v"))
+
+
+def test_their_file_where_we_wrote_a_directory_does_not_break_hydration(tmp_path):
+    """The other side turns ``a`` into a file while this instance has an
+    unsynced ``a/b.v``: carrying it over used to raise inside workspace_for on
+    every call, so the session could never open again."""
+    store, a, b, ws_a, ws_b = _pair(tmp_path)
+    _write(ws_b, "a/b.v", "module b; endmodule\n")  # B: unsynced, under a/
+    _write(ws_a, "a", "a file now\n")
+    a.sync("s")
+    ws_b = b.workspace_for("s")                    # pre-fix: NotADirectoryError
+    assert _read(ws_b, "a") == "a file now\n"
+
+
+def test_sync_after_a_merge_writes_nothing_new(tmp_path):
+    """After a merge the marker stays stale until the next hydration, so every
+    later sync used to re-merge and re-PUT an identical manifest."""
+    store, a, b, ws_a, ws_b = _pair(tmp_path)
+    _write(ws_a, "design.v", "module design; endmodule\n")
+    a.sync("s")
+    _write(ws_b, "tb.v", "module tb; endmodule\n")
+    b.sync("s")                                    # merge commit
+
+    puts = []
+    real_put = store.put_file
+    store.put_file = lambda key, path: (puts.append(key), real_put(key, path))[1]
+    b.sync("s")                                    # nothing new on B
+    assert puts == []
+    ws_c = _fresh(store, tmp_path)
+    assert os.path.exists(os.path.join(ws_c, "design.v"))
+    assert os.path.exists(os.path.join(ws_c, "tb.v"))
