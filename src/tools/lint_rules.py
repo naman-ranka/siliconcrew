@@ -202,6 +202,28 @@ def _parse_modules(rel: str, text: str) -> List[_Module]:
 
 def _variable_arrays(mod: _Module) -> Dict[str, None]:
     """Names declared in ``mod``'s body as VARIABLE unpacked arrays."""
+    return _declared(mod, _VAR_TYPES, arrays_only=True)
+
+
+_NET_DECL_RE = re.compile(r"\b(?:" + "|".join(_NET_TYPES) + r")\b([^;]*);")
+
+
+def _net_names(mod: _Module) -> set:
+    """Every name declared as a net anywhere in ``mod``'s body, including
+    inside generate blocks (whose statements don't start with the net word,
+    so the statement splitter's head-word test misses them)."""
+    body = mod.text[mod.body_start:mod.body_end]
+    out = set()
+    for m in _NET_DECL_RE.finditer(body):
+        for piece, _poff in _split_top(m.group(1)):
+            decl = _declarator(piece)
+            if decl and decl[0] not in _KEYWORDS:
+                out.add(decl[0])
+    return out
+
+
+def _declared(mod: _Module, types, arrays_only: bool) -> Dict[str, None]:
+    """Names declared in ``mod``'s body with a head word in ``types``."""
     out: Dict[str, None] = {}
     body = mod.text[mod.body_start:mod.body_end]
     for stmt, _off in _statements(body):
@@ -213,11 +235,11 @@ def _variable_arrays(mod: _Module) -> Dict[str, None]:
         if head == "var":
             head, _, rest = rest.partition(" ")
             head = head or "logic"
-        if head not in _VAR_TYPES:
+        if head not in types:
             continue
         for piece, _poff in _split_top(rest):
             decl = _declarator(piece)
-            if decl and decl[1] and decl[0] not in _KEYWORDS:
+            if decl and (decl[1] or not arrays_only) and decl[0] not in _KEYWORDS:
                 out[decl[0]] = None
     return out
 
@@ -258,9 +280,15 @@ def unpacked_output_to_variable(files: Dict[str, str]) -> List[Dict[str, Any]]:
     modules: List[_Module] = []
     for rel, src in files.items():
         modules.extend(_parse_modules(rel, _strip_comments(src)))
+    # A module defined more than once (`ifdef alternates, two files) is
+    # ambiguous lexically: the active one may have no unpacked output. A wrong
+    # "declare it a wire" is worse than a missed warning, so skip it.
+    defined: Dict[str, int] = {}
+    for m in modules:
+        defined[m.name] = defined.get(m.name, 0) + 1
     children = {
         m.name: m for m in modules
-        if any(p.direction == "output" and p.unpacked for p in m.ports)
+        if defined[m.name] == 1 and any(p.direction == "output" and p.unpacked for p in m.ports)
     }
     if not children:
         return []
@@ -268,6 +296,11 @@ def unpacked_output_to_variable(files: Dict[str, str]) -> List[Dict[str, Any]]:
     diags: List[Dict[str, Any]] = []
     for parent in modules:
         variables = _variable_arrays(parent)
+        # A name also declared as a net somewhere in the module (a generate
+        # block shadowing it, say) can't be bound to one declaration without
+        # tracking scopes; leave it alone rather than blame the wrong one.
+        nets = _net_names(parent)
+        variables = {n: None for n in variables if n not in nets}
         if not variables:
             continue
         for child, conn_text, conn_off in _instances(parent, children):

@@ -118,3 +118,35 @@ def test_the_hazard_is_real_in_this_icarus(tmp_path):
     subprocess.run(["iverilog", "-g2012", "-o", "t", "t.sv"], cwd=tmp_path, check=True)
     out = subprocess.run(["vvp", "t"], cwd=tmp_path, capture_output=True, text=True).stdout
     assert "logic=xx wire=03" in out
+
+
+# --- review follow-ups: no warning that points at the wrong declaration -------
+
+def test_a_generate_block_wire_shadowing_the_name_is_not_flagged():
+    tb = """
+module tb;
+  logic [7:0] arr [0:3];
+  generate begin : g
+    wire [7:0] arr [0:3];
+    dut u(.clk(1'b0), .arr(arr));
+  end endgenerate
+endmodule
+"""
+    assert unpacked_output_to_variable({"dut.sv": DUT, "tb.sv": tb}) == []
+
+
+def test_ifdef_alternate_definitions_are_not_trusted():
+    child = """
+`ifdef PRODUCER
+module child(output logic [7:0] arr [0:3]); endmodule
+`else
+module child(input logic [7:0] arr [0:3]); endmodule
+`endif
+"""
+    tb = """
+module tb;
+  logic [7:0] a [0:3];
+  child c(.arr(a));
+endmodule
+"""
+    assert unpacked_output_to_variable({"child.sv": child, "tb.sv": tb}) == []
