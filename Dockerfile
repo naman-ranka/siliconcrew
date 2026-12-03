@@ -1,10 +1,14 @@
 FROM python:3.12-slim
 
-# Install EDA tools, Docker CLI, and Node.js
+# Install EDA tools, Docker CLI, and Node.js.
+# bubblewrap: the native tool sandbox (src/platform_engines/sandbox.py). Every
+# native simulator/formal/lint child runs user-controlled input; on hosted it is
+# REQUIRED (NATIVE_SANDBOX defaults to "bwrap" there) and tools refuse without it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     iverilog \
     verilator \
     yosys \
+    bubblewrap \
     ca-certificates \
     curl \
     git \

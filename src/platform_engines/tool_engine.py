@@ -111,17 +111,23 @@ class NativeToolEngine:
 
     def run(self, *, image, command, cwd, env=None, timeout, workdir="/workspace", name_prefix="sc_tool", base_env=None):
         os.makedirs(cwd, exist_ok=True)
-        # base_env, when supplied, REPLACES os.environ as the base — a caller that
-        # runs untrusted user code (e.g. cocotb runs the agent's Python) passes a
-        # scrubbed base so backend secrets (API keys, DB URLs) never leak into the
-        # child. Default None preserves today's behavior (inherit os.environ) for
-        # xls/sby, whose commands are tool invocations, not user scripts.
-        base = os.environ if base_env is None else base_env
+        # Every native command runs user-controlled input (a cocotb test is
+        # Python, a .sby can embed Python, XLS/yosys read user files), so the
+        # base env is ALWAYS a scrubbed one: never the backend's os.environ,
+        # which holds API keys and DB URLs. A caller may supply its own
+        # scrubbed base (cocotb does). See src/platform_engines/sandbox.py.
+        from src.platform_engines.sandbox import SandboxUnavailable, untrusted_env, wrap_argv
+
+        base = untrusted_env(cwd) if base_env is None else base_env
         full_env = {**base, **(env or {})}
+        try:
+            argv = wrap_argv(["bash", "-c", command], cwd)
+        except SandboxUnavailable as exc:
+            return _result(False, "", f"Error: {exc}", command)
         proc = None
         try:
             proc = subprocess.Popen(
-                ["bash", "-c", command],
+                argv,
                 cwd=cwd,
                 env=full_env,
                 stdin=subprocess.DEVNULL,

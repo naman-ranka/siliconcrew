@@ -1442,8 +1442,23 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
         "equiv_status -assert",
     ]
     cmd = ["yosys", "-q", "-p", "; ".join(script)]
+    from src.platform_engines.sandbox import SandboxUnavailable, untrusted_env, wrap_argv
+
+    # yosys parses user RTL (`include can name any path) and its errors come
+    # back in the note: run it confined to the run dir, with a scrubbed env.
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, stdin=subprocess.DEVNULL)
+        run_dir = os.path.commonpath([os.path.abspath(p) for p in list(golden_files) + [gate_file]])
+    except ValueError:
+        run_dir = os.path.dirname(os.path.abspath(gate_file))
+    if not os.path.isdir(run_dir):
+        run_dir = os.path.dirname(run_dir)
+    try:
+        argv = wrap_argv(cmd, run_dir)
+    except SandboxUnavailable as exc:
+        return {"status": "skip", "note": f"equivalence check not run: {exc}"}
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_sec,
+                              stdin=subprocess.DEVNULL, env=untrusted_env(run_dir))
     except subprocess.TimeoutExpired:
         return {"status": "fail", "note": "equivalence timed out"}
     except Exception as exc:
