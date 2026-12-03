@@ -1,0 +1,61 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-8.3.2, pluggy-1.6.0 -- /venv/bin/python3
+cachedir: /rundir/harness/.cache
+rootdir: /src
+collecting ... collected 1 item
+
+../../src/test_runner.py::test_runner 
+-------------------------------- live log call ---------------------------------
+INFO     Icarus:runner.py:632 Running command iverilog -o /code/rundir/sim_build/sim.vvp -s lfsr_8bit -g2012 -f /code/rundir/sim_build/cmds.f /code/rtl/lfsr_8bit.sv in directory /code/rundir/sim_build
+INFO     Icarus:runner.py:632 Running command vvp -M /venv/lib/python3.12/site-packages/cocotb/libs -m libcocotbvpi_icarus /code/rundir/sim_build/sim.vvp -fst in directory /code/rundir/sim_build
+     -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:93   in _embed_init_python              Using Python 3.12.4 interpreter at /venv/bin/python3
+     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:79   in gpi_print_registered_impl       VPI registered
+     0.00ns INFO     cocotb                             Running on Icarus Verilog version 13.0 (stable)
+     0.00ns INFO     cocotb                             Seeding Python random module with 1796274862
+     0.00ns INFO     cocotb                             Initialized cocotb v2.0.1 from /venv/lib/python3.12/site-packages/cocotb
+     0.00ns WARNING  py.warnings                        /src/test_lfsr.py:4: DeprecationWarning: Join has been moved to `cocotb.task`.
+                                                          from cocotb.triggers import FallingEdge, RisingEdge, ClockCycles, Timer, Join
+     0.00ns INFO     cocotb                             Running tests
+     0.00ns INFO     cocotb.regression                  running test_lfsr.test_non_zero_1 (1/3)
+seed_1  236
+    30.00ns WARNING  py.warnings                        /src/test_lfsr.py:28: DeprecationWarning: `str(handle)` casts have been deprecated. Use `str(handle.value)` instead.
+                                                          print(dut.lfsr_out)
+11101100
+lfsr_out  118
+second_value  118
+11101100
+Max.length sequence
+PRBS next sequence has been checked
+  2580.00ns INFO     cocotb.regression                  test_lfsr.test_non_zero_1 passed
+  2580.00ns INFO     cocotb.regression                  running test_lfsr.test_non_zero_2 (2/3)
+seed_2  46
+00101110
+lfsr_out  23
+second_value  23
+00101110
+Max.length sequence
+PRBS next sequence has been checked
+  5161.00ns INFO     cocotb.regression                  test_lfsr.test_non_zero_2 passed
+  5161.00ns INFO     cocotb.regression                  running test_lfsr.test_non_zero_3 (3/3)
+seed_3  252
+11111100
+lfsr_out  126
+second_value  126
+11111100
+Max.length sequence
+PRBS next sequence has been checked
+  7742.00ns INFO     cocotb.regression                  test_lfsr.test_non_zero_3 passed
+  7742.00ns INFO     cocotb.regression                  **************************************************************************************
+                                                        ** TEST                          STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
+                                                        **************************************************************************************
+                                                        ** test_lfsr.test_non_zero_1      PASS        2580.00           0.01     275666.90  **
+                                                        ** test_lfsr.test_non_zero_2      PASS        2580.00           0.01     311261.13  **
+                                                        ** test_lfsr.test_non_zero_3      PASS        2580.00           0.01     294361.14  **
+                                                        **************************************************************************************
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0               7742.00           0.03     279237.95  **
+                                                        **************************************************************************************
+INFO     Icarus:runner.py:602 Results file: /code/rundir/sim_build/test_runner.result.xml
+PASSED
+
+------------------ generated xml file: /code/rundir/junit.xml ------------------
+============================== 1 passed in 0.26s ===============================
