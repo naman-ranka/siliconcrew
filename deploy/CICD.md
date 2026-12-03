@@ -63,8 +63,18 @@ gcloud iam workload-identity-pools providers create-oidc github-provider \
   --project "$PROJECT_ID" --location global --workload-identity-pool github-pool \
   --display-name "GitHub OIDC" \
   --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
-  --attribute-condition="assertion.repository=='${REPO}'" \
+  --attribute-condition="assertion.repository=='${REPO}' && assertion.ref=='refs/heads/main' && (assertion.workflow_ref.startsWith('${REPO}/.github/workflows/deploy-app.yml@') || assertion.workflow_ref.startsWith('${REPO}/.github/workflows/terraform.yml@'))" \
   --issuer-uri="https://token.actions.githubusercontent.com"
+
+# SECURITY: the condition pins WHICH workflows on WHICH ref may mint a token for
+# the deployer SA (roles/editor + storage/secretmanager/cloudsql admin). A
+# repository-only condition lets ANY workflow in the repo, on any branch, do it
+# (e.g. a `workflow_run` job, which runs in this repo's context even when the
+# triggering CI run came from a fork PR). Existing setups — tighten in place:
+#   gcloud iam workload-identity-pools providers update-oidc github-provider \
+#     --project "$PROJECT_ID" --location global --workload-identity-pool github-pool \
+#     --attribute-condition="<the condition above>"
+# Run terraform.yml / deploy-app.yml from main (workflow_dispatch on main) after this.
 
 # Bind: only THIS repo may impersonate the deployer SA
 gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" --project "$PROJECT_ID" \
