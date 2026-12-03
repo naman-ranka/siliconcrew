@@ -115,3 +115,19 @@ def test_traversal_is_denied_before_existence_is_revealed(cold, tmp_path):
         uri = f"rtl://session/{quote(sid, safe='')}/file/{quote(name, safe='')}"
         with pytest.raises(ValueError, match="Access denied"):
             asyncio.run(server.read_resource(uri))
+
+
+def test_a_store_outage_reads_as_unavailable_without_store_internals(cold):
+    """Review follow-up: the provider's raw exception (bucket names, object
+    keys) used to reach the MCP client verbatim."""
+    server, provider, sid = cold
+
+    def down(session_id):
+        raise RuntimeError("workspace blob missing for 's': gs://secret-bucket/blobs/abc")
+
+    provider.workspace_for = down
+    uri = f"rtl://session/{quote(sid, safe='')}/file/{quote('design.v', safe='')}"
+    with pytest.raises(ValueError) as err:
+        asyncio.run(server.read_resource(uri))
+    assert "unavailable" in str(err.value)
+    assert "secret-bucket" not in str(err.value)

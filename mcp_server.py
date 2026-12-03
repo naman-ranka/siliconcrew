@@ -351,7 +351,14 @@ class RTLDesignMCPServer:
         materialize = getattr(provider, "workspace_for", None)
         if not callable(materialize):
             return self.workspace_path(session_id)
-        return materialize(session_id)
+        try:
+            return materialize(session_id)
+        except Exception as exc:
+            # Honest, but without the store's internals (bucket names, keys).
+            print(f"Warning: resource hydration failed for {session_id}: {exc!r}", file=sys.stderr)
+            raise ValueError(
+                f"Workspace for session '{session_id}' is unavailable right now; retry shortly."
+            ) from exc
 
     def _resource_sessions(self) -> list[str]:
         """Sessions this MCP identity may see through the RESOURCE surface —
