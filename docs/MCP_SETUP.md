@@ -232,10 +232,11 @@ needs before any session exists.
 - `write_spec` - Create the YAML spec (ALWAYS first!), or adopt one the user supplied with `yaml_path`
 - `read_spec` - Load existing spec
 
-### File Management (4 tools)
+### File Management (5 tools)
 - `write_file` - Create files
 - `read_file` - Read files
 - `edit_file` - Exact-text replacement or a unified diff
+- `delete_file` - Delete one file (refuses directories, run records and manifest.json)
 - `list_files_tool` - List workspace
 
 ### Design Manifest (2 tools)
