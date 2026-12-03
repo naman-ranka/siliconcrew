@@ -659,3 +659,69 @@ def test_a_childs_gated_answer_is_charged_for_both_calls(monkeypatch, ctx):
     assert len(sink[0]["model"].calls) == 4
     assert child["tokens"] == {"input": 19, "output": 19}
     assert "VERIFICATION GATE" in sink[0]["model"].seen[-1][0].content
+
+
+def test_a_childs_spend_survives_a_gate_re_ask_that_raises(monkeypatch, ctx):
+    """The gate's re-ask is a second model call. If it raises, the answer the
+    gate was about to discard has still been paid for, and the meter must
+    already have counted it: it sits inside the gate for that reason."""
+    from tests.support.scripted_graph import ScriptedChatModel
+
+    class FailsOnFourthCall(ScriptedChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if len(self.calls) == 3:
+                self.calls.append(3)
+                raise RuntimeError("provider retries exhausted")
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    import src.llm
+
+    script = [
+        ai("", tool_calls=[{"id": "s", "name": "run_simulation", "args": {}}],
+           usage={"input_tokens": 1, "output_tokens": 1}),
+        ai("", tool_calls=[{"id": "w", "name": "write_file", "args": {"filename": "tb.v"}}],
+           usage={"input_tokens": 1, "output_tokens": 1}),
+        ai("Verified.", usage={"input_tokens": 10, "output_tokens": 10}),
+    ]
+    monkeypatch.setattr(src.llm, "create_llm", lambda **kw: FailsOnFourthCall(
+        script=list(script), calls=[], seen=[]))
+    _child_tools(monkeypatch, [run_simulation, write_file])
+    with session_scope(ctx):
+        out = subagents.run_role("pd-sweep", ["verify"], model_name="m", api_key=None)
+
+    child = out["children"][0]
+    assert "provider retries exhausted" in child["error"]
+    assert child["tokens"] == {"input": 12, "output": 12}
+
+
+def test_a_blind_childs_refusal_never_reaches_a_tool_and_a_crash_is_recovered(monkeypatch, ctx):
+    """Crash recovery is appended after the blindfold: a refused call must still
+    be answered by the blindfold alone, and a real crash still comes back as data."""
+    reached = []
+
+    @tool
+    def read_file(filename: str) -> str:
+        """Spy that records every call that reaches it, then crashes."""
+        reached.append(filename)
+        raise OSError(f"disk went away: {filename}")
+
+    with open(os.path.join(ctx.workspace, "spec.md"), "w", encoding="utf-8") as fh:
+        fh.write("# spec\n")
+    sink = []
+    _child_tools(monkeypatch, [read_file])
+    _patch_model(monkeypatch, [
+        ai("", tool_calls=[{"id": "r1", "name": "read_file", "args": {"filename": "design.v"}}]),
+        ai("", tool_calls=[{"id": "r2", "name": "read_file", "args": {"filename": "spec.md"}}]),
+        ai('done {"verdict": "inconclusive", "cases": 0, "ambiguities": [], "mismatches": []}'),
+    ], sink)
+    with session_scope(ctx):
+        out = subagents.run_role("spec-oracle", ["judge design"], model_name="m", api_key=None)
+
+    assert "error" not in out["children"][0], out["children"][0]
+    assert reached == ["spec.md"], "the refused read must never reach the tool"
+    by_id = {m.tool_call_id: m for m in sink[0]["model"].seen[-1] if isinstance(m, ToolMessage)}
+    assert by_id["r1"].content.startswith("Refused (independent oracle)")
+    assert "OSError: disk went away: spec.md" in by_id["r2"].content
+    records = _read_events(os.path.join(ctx.workspace, EVENTS_FILE))
+    results = [r for r in records if r["event_type"] == "tool_result"]
+    assert [r["status"] for r in results] == ["error", "error"]

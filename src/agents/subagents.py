@@ -470,17 +470,19 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
             prompt = child_prompt(role, spec, task, bodies, blindfold=blindfold)
             # The same loop guards as the architect (architect_middleware), in
             # an order that keeps this function's own invariants:
-            # - the loop guard and the gate sit INSIDE the meter, so the usage
-            #   the gate sums onto its answer (both model calls) is what the
-            #   meter counts;
+            # - the meter sits INSIDE the gate, so it counts each model call
+            #   as it returns. The gate's re-ask is a second call through the
+            #   meter, and an answer the gate discards is already counted even
+            #   when the re-ask raises (the success path reads the same total
+            #   from the merged message);
             # - crash recovery is INNERMOST on tool calls, inside the activity
             #   hook and the blindfold: a crash reaches the event log as the
             #   error result the child saw, and a refusal never reaches a tool.
             middleware = [
                 ReasoningStripMiddleware(),
-                meter,
                 LoopGuardMiddleware(),
                 VerificationGateMiddleware(),
+                meter,
                 SubagentActivityMiddleware(role, index, ctx),
             ]
             if blindfold is not None:
