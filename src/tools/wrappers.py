@@ -27,6 +27,7 @@ from src.tools.file_patch import apply_unified_patch
 # sites in this file resolve the workspace via get_workspace_path().
 from src.utils.workspace import get_workspace_path, resolve_in_workspace
 from src.utils.session_context import current_session_id
+from src.utils.session_manager import ActiveSessionNotSaved
 
 # ONE file-value resolution contract for every tool that takes a file name:
 # ws-relative path, basename, or basename-without-extension all resolve the
@@ -522,6 +523,7 @@ def run_simulation(
     platform: str = None,
     sim_profile: Literal["auto", "pinned", "compat"] = "auto",
     pass_marker: str = "",
+    timeout_sec: int = 0,
 ) -> str:
     """
     Compiles and runs an iverilog simulation in its own sim_runs/sim_NNNN/
@@ -564,6 +566,13 @@ def run_simulation(
             for asap7 and pinned elsewhere.
         pass_marker: stdout substring that means PASS. Empty uses the manifest's
             passMarker, then "TEST PASSED".
+        timeout_sec: Seconds the compile and the run may EACH take. 0 (or
+            negative) uses the default: 60 for rtl, 110 for post_synth
+            (gate-level runs are much slower). Raise it only for a testbench you
+            know is long, such as a gate-level regression; a hung one times out
+            at any limit. Capped at the server maximum (900 by default); the run
+            record's `timeoutSec` says what was used. A long budget can outlast
+            your client's own tool-call limit.
     """
     workspace = get_workspace_path()
     m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
@@ -607,6 +616,7 @@ def run_simulation(
         platform_override=platform,
         sim_profile=sim_profile,
         pass_marker=pass_marker,
+        timeout=timeout_sec or None,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, files, extra_notes=notes), indent=2
@@ -1572,10 +1582,17 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
     # "Error", and the API-side substring heuristic would classify a passing
     # run as an error from its own tail. A structured status keeps the verdict
     # out of the tail's hands (same contract as run_simulation).
+    # Fail safe: claim the reference container only when the run says it used it.
+    if coverage:
+        where = "run under Verilator for coverage"
+    elif r.get("engine") == "docker":
+        where = "verified in the reference container"
+    else:
+        where = "run on this server's native toolchain, not the grader's container"
     if status == "PASS":
         payload = {
             "status": "test_passed",
-            "summary": f"Cocotb Test PASSED ✅  ({r['passed']} testcase(s)) — verified in the reference container.",
+            "summary": f"Cocotb Test PASSED ✅  ({r['passed']} testcase(s)) — {where}.",
             "passed": r["passed"],
             "failed": 0,
             "output_tail": tail[-4000:],
@@ -1602,9 +1619,6 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         }
     if coverage:
         payload["coverage"] = r.get("coverage") or {"measured": False}
-        if status == "PASS":
-            payload["summary"] = payload["summary"].replace(
-                "verified in the reference container", "run under Verilator for coverage")
     return json.dumps(payload, indent=2)
 
 @tool(parse_docstring=True)
@@ -1885,9 +1899,15 @@ def create_session_tool(session_name: str, model_name: Optional[str] = "claude-v
             project_id=project_id or None,
             user_id=host.scoped_user_id(),
         )
-        host.current_session = session_id
         workspace = host.workspace_path(session_id)
         project_line = f"\nProject: {project_id}" if project_id else ""
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return (
+                f"⚠️ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
+                f"but it is NOT active: {exc}. Call set_active_session('{session_id}') to retry."
+            )
         return (
             f"✅ Created session '{session_id}'\nWorkspace: {workspace}{project_line}\n"
             "This session is now active."
@@ -1943,7 +1963,10 @@ def set_active_session(session_id: str) -> str:
         return f"❌ Session '{session_id}' not found."
     workspace = host.workspace_path(session_id)
 
-    host.current_session = session_id
+    try:
+        host.current_session = session_id
+    except ActiveSessionNotSaved as exc:
+        return f"❌ Did not switch sessions: {exc}. The previous session is still active; retry."
     return (
         f"✅ Switched to session '{session_id}'\nWorkspace: {workspace}\n"
         "All tools will now use this workspace."
@@ -2012,7 +2035,10 @@ def inject_architect_prompt(session_id: Optional[str] = "") -> str:
         if not host.session_manager.owns_session(session_id, host.scoped_user_id()):
             return f"❌ Session '{session_id}' not found."
         workspace = host.workspace_path(session_id)
-        host.current_session = session_id
+        try:
+            host.current_session = session_id
+        except ActiveSessionNotSaved as exc:
+            return f"❌ Could not activate session '{session_id}': {exc}. Retry."
     else:
         # No session named: fall back to the active one ONLY if this caller owns
         # it. Reading the process-global pointer here is how tenant B learned

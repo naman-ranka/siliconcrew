@@ -31,9 +31,21 @@ concurrency:
 jobs:
   deploy:
     # Auto path: only when CI passed on main. Manual path: workflow_dispatch
-    # deploys the ref it was dispatched on (the guard used to reference only
-    # workflow_run, so the advertised manual trigger could never actually run).
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # deploys main only. The WIF provider condition in deploy/CICD.md pins
+    # assertion.ref to refs/heads/main, so a dispatch from any other branch
+    # would fail at GCP auth anyway; refuse it here so it fails fast and clearly.
+    #
+    # SECURITY: `workflow_run` + `branches: [main]` matches the *head branch
+    # name* of the CI run, and CI also runs on `pull_request` — so a fork PR
+    # from a branch named "main" whose CI passes would trigger this job, check
+    # out the fork's head_sha and deploy it with the project's WIF credentials.
+    # Deploy only commits that were PUSHED to this repository's main.
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     env:
       PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}

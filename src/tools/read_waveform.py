@@ -54,11 +54,13 @@ def _parse_vcd_header(lines: Iterable[str]) -> tuple[list[tuple[str, str]], int]
     return var_paths, header_end
 
 
-# Bound on the post-run X scan (sc dev#76). A VCD past this is skipped with an
-# explicit "skipped (size)" — an honest refusal, never a partial scan
-# pretending to be a full one. 64 MiB keeps the line-split cost in the tens of
-# milliseconds-to-seconds range on the sim path that every run pays.
-X_SCAN_MAX_BYTES = 64 * 1024 * 1024
+# Bound on the post-run X scan (sc dev#76): how many bytes of a VCD one run
+# pays to scan (~26 MB/s streamed, so ~10 s at the cap). A larger VCD — every
+# gate-level sim of a real design — used to be skipped whole, so exactly the
+# sims most likely to show X got no X check. Now its first X_SCAN_MAX_BYTES are
+# scanned and the result says so: X found there is a real finding
+# (status "scanned", partial); none found is NOT "clean" (status "partial").
+X_SCAN_MAX_BYTES = 256 * 1024 * 1024
 # The sample of affected signal paths carried on the run record stays small —
 # it is a pointer for waveform_tool, not a dump.
 X_SCAN_MAX_SIGNAL_SAMPLE = 10
@@ -84,15 +86,20 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     Returns one of:
       * ``{"status": "scanned", "xDetected": bool, "xEventCount": int,
           "xSignalCount": int, "xSignals": [dotted paths, bounded sample]}``
-      * ``{"status": "skipped (size)", "sizeBytes": int, "maxBytes": int}``
+        — plus ``"partial": True, "scannedBytes", "sizeBytes",
+        "scannedUntilTime"`` when the VCD exceeded ``max_bytes`` and X was
+        found in the part scanned (a real finding, but the counts are a floor);
+      * ``{"status": "partial", "xDetected": None, "scannedBytes", "sizeBytes",
+          "maxBytes", "scannedUntilTime"}`` — over the budget and no X in the
+        part scanned, which is NOT evidence the rest is clean;
       * ``{"status": "skipped (unreadable)"}``
     """
     try:
         size = os.path.getsize(vcd_file)
     except OSError:
         return {"status": "skipped (unreadable)"}
-    if size > max_bytes:
-        return {"status": "skipped (size)", "sizeBytes": size, "maxBytes": max_bytes}
+    scanned_bytes = 0
+    truncated = False
 
     current_time = 0
     event_count = 0
@@ -113,6 +120,10 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
                 path_by_code.setdefault(code, path)  # first (outermost) path per code
 
             for raw in f:
+                scanned_bytes += len(raw)
+                if scanned_bytes > max_bytes:
+                    truncated = True
+                    break
                 line = raw.strip()
                 if not line:
                     continue
@@ -152,7 +163,16 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     except Exception:
         return {"status": "skipped (unreadable)"}
 
-    return {
+    if truncated and event_count == 0:
+        return {
+            "status": "partial",
+            "xDetected": None,
+            "scannedBytes": min(scanned_bytes, max_bytes),
+            "sizeBytes": size,
+            "maxBytes": max_bytes,
+            "scannedUntilTime": current_time,
+        }
+    result: Dict[str, Any] = {
         "status": "scanned",
         "xDetected": event_count > 0,
         "xEventCount": event_count,
@@ -161,6 +181,14 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
             path_by_code.get(c, c) for c in seen_codes[:X_SCAN_MAX_SIGNAL_SAMPLE]
         ],
     }
+    if truncated:
+        result.update({
+            "partial": True,
+            "scannedBytes": min(scanned_bytes, max_bytes),
+            "sizeBytes": size,
+            "scannedUntilTime": current_time,
+        })
+    return result
 
 
 def read_waveform(vcd_file: str, signals: list[str], start_time: int = 0,

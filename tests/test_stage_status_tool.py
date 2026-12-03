@@ -19,8 +19,11 @@ def _fixture_workspace() -> str:
     return os.path.join(os.path.dirname(__file__), "fixtures", "stage_status_workspace")
 
 
-def _runtime_workspace() -> str:
-    return os.path.join(os.path.dirname(__file__), "fixtures", "manager_runtime_workspace")
+def _runtime_workspace(tmp_path) -> str:
+    # A scratch workspace, not a tracked fixture: the job below rewrites it.
+    ws = str(tmp_path / "ws")
+    os.makedirs(ws)
+    return ws
 
 
 def _reset_runtime_workspace(workspace: str) -> None:
@@ -158,8 +161,8 @@ def test_bounded_run_reports_skipped_stages_beyond_max_stage(tmp_path):
     assert skipped == {"cts", "grt", "route", "finish"}
 
 
-def test_stage_fields_from_runtime_job(monkeypatch):
-    workspace = _runtime_workspace()
+def test_stage_fields_from_runtime_job(monkeypatch, tmp_path):
+    workspace = _runtime_workspace(tmp_path)
     _reset_runtime_workspace(workspace)
     design = os.path.join(workspace, "counter_stage_status.v")
     _write_file(

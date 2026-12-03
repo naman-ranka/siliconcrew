@@ -26,14 +26,9 @@ on:
         description: "Frontend base URL"
         default: "https://siliconcrew-frontend-psp2dkllmq-uc.a.run.app"
         type: string
-      email:
-        description: "Sign-in email (fallback when STAGING_E2E_EMAIL secret is unset)"
-        default: ""
-        type: string
-      password:
-        description: "Sign-in password (fallback when STAGING_E2E_PASSWORD secret is unset)"
-        default: ""
-        type: string
+      # No credential inputs: workflow_dispatch inputs are recorded in the run
+      # (visible to anyone who can read Actions on this public repo). Use the
+      # STAGING_E2E_EMAIL / STAGING_E2E_PASSWORD repository secrets.
 
 permissions:
   contents: read
@@ -68,23 +63,24 @@ jobs:
       - name: Run staging e2e
         env:
           STAGING_BASE_URL: ${{ inputs.base_url || 'https://siliconcrew-frontend-psp2dkllmq-uc.a.run.app' }}
-          # Credentials come from repo secrets (preferred) or dispatch inputs.
-          # The spec self-skips when neither is provided, so the push-trigger
-          # runs stay green pre-secrets instead of failing on empty creds.
-          STAGING_EMAIL: ${{ secrets.STAGING_E2E_EMAIL || inputs.email }}
-          STAGING_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD || inputs.password }}
+          # Credentials come from repo secrets only. The spec self-skips when
+          # they are unset, so the push-trigger runs stay green pre-secrets.
+          STAGING_EMAIL: ${{ secrets.STAGING_E2E_EMAIL }}
+          STAGING_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
         run: |
           echo "::add-mask::$STAGING_EMAIL"
           echo "::add-mask::$STAGING_PASSWORD"
           npx playwright test --config e2e-staging/playwright.staging.config.ts
 
-      - name: Upload artifacts (screenshots, traces)
+      # Screenshots only. Playwright traces/videos (frontend/test-results/)
+      # record the sign-in form fill and every request's bearer token, and
+      # artifacts on a public repo are downloadable by any GitHub user.
+      - name: Upload artifacts (screenshots)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: staging-e2e-artifacts
           path: |
             frontend/e2e-staging/artifacts/
-            frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7

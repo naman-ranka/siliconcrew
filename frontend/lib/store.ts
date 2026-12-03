@@ -1931,6 +1931,9 @@ export const useStore = create<AppState>((set, get) => ({
     }));
     await get().loadCodeFiles();
     set({ selectedCodeFile: filename });
+    // The save is an Activity event now (server-side, #87); with no run
+    // active nothing else polls the feed, so pull it in here.
+    void get().loadActivity();
   },
 
   loadWaveforms: async () => {
@@ -2163,6 +2166,9 @@ export const useStore = create<AppState>((set, get) => ({
     // basenamed server-side, so exactly ONE directory changes: the upload
     // target ("" = root).
     get().invalidateDirs([dir]);
+    // The upload is an Activity event too (#87): refresh the feed, which is
+    // only polled while a run is active.
+    void get().loadActivity();
     await get().refreshWorkspace();
     return { uploaded: res.uploaded, notShown };
   },
