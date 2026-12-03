@@ -8,8 +8,9 @@
 #   * Tool sources come from the build context (`src/`, filled by `fetch_sources.sh` at pinned tags and
 #     verified commit SHAs) instead of `git clone` inside the build, so the build works behind an
 #     egress proxy and every input is checked against `sources.lock`.
-#   * Python deps install with `pip --require-hashes` instead of `uv` (same lockfile, minus the one
-#     git-pinned package, which is installed from its vendored checkout at the same commit).
+#   * Python deps install offline with `pip --require-hashes` from wheels fetched on the host, instead
+#     of `uv` (same lockfile, minus the one git-pinned package, which is built from its checkout at the
+#     pinned commit).
 #
 # Build:   cvdp-pipeline/bench/sim-image/build.sh          (tags cvdp-sim:siliconcrew-v1)
 FROM ubuntu:24.04@sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2
@@ -43,11 +44,14 @@ RUN cd /tmp/verilator && autoconf && \
 
 RUN python3 -m venv /venv
 ENV PATH=/venv/bin:$PATH
+# Wheels are pre-downloaded by fetch_sources.sh into src/wheels; installs are offline and every
+# lockfile entry is still checked against its sha256.
 COPY requirements.lock.txt /tmp/requirements.lock.txt
-COPY src/cocotbext-pcie /tmp/cocotbext-pcie
-RUN pip install --no-cache-dir --require-hashes --no-deps -r /tmp/requirements.lock.txt && \
-    pip install --no-cache-dir --no-deps /tmp/cocotbext-pcie && \
-    rm -rf /tmp/cocotbext-pcie /tmp/requirements.lock.txt && \
+COPY src/wheels /tmp/wheels
+RUN pip install --no-cache-dir --no-index --find-links /tmp/wheels --require-hashes --no-deps \
+        -r /tmp/requirements.lock.txt && \
+    pip install --no-cache-dir --no-index --no-deps /tmp/wheels/cocotbext_pcie-*.whl && \
+    rm -rf /tmp/wheels /tmp/requirements.lock.txt && \
     pip check
 
 RUN mkdir -p /code /rundir/harness

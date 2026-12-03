@@ -20,3 +20,11 @@ grep -v '^\s*#' sources.lock | while read -r name dest url ref commit; do
   fi
   echo "[fetch_sources] $name @ $ref = $commit OK"
 done
+
+# Python wheels for the image (Ubuntu 24.04 = CPython 3.12), hash-checked against the lockfile.
+python3 -m pip download -q --require-hashes --no-deps -r requirements.lock.txt -d src/wheels \
+  --python-version 3.12 --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 --platform any \
+  --only-binary=:all:
+rm -f src/wheels/cocotbext_pcie-*.whl
+SETUPTOOLS_USE_DISTUTILS=local python3 -m pip wheel -q --no-deps --use-pep517 src/cocotbext-pcie -w src/wheels
+echo "[fetch_sources] wheels: $(ls src/wheels | wc -l) files in src/wheels"
