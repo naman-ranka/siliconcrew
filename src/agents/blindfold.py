@@ -40,8 +40,16 @@ of it that describe intent rather than implementation.** Concretely:
   repair.
 * RUN the design freely. Simulating, linting and formally checking the DUT is
   black-box use: the child sees what the design DOES, which is the point.
-  What it may not run is the parent's own testbench, cocotb module or ``.sby``
-  file, because the parent's checks carry the parent's reading.
+  A compile list may name only the design sources (manifest roles ``rtl`` and
+  ``include``, stored or inferred), files the child wrote, and files created
+  after it started. The parent's testbenches (registered or recognised by the
+  manifest's own heuristics), cocotb modules and ``.sby`` files are refused,
+  because the parent's checks carry the parent's reading.
+* Every file argument is judged where the TOOL will resolve it — absolute
+  in-workspace paths, bare basenames found in subdirectories, extension-less
+  names and dotted cocotb import names — not as the raw string.
+* A workspace too large to snapshot completely refuses to start the child
+  (fail closed): an incomplete "before" set would make unseen files look new.
 
 What this is NOT
 ----------------
@@ -51,6 +59,12 @@ tools. A determined model could learn implementation detail from a waveform of
 an internal net, or from a lint warning that quotes a line. The blindfold closes
 the cheap, accidental routes — the ones a model takes when it is stuck — which
 is what decides whether the second reading is independent in practice.
+
+Two leaks it knowingly leaves: a pre-existing module the manifest classifies
+as RTL can be compiled even if the parent wrote it as a helper, and a spec
+document the PARENT wrote (``write_spec`` from a prose request) is readable,
+because in that flow it is the only spec there is. The skill tells the parent
+to name the spec file the oracle should judge against.
 
 Wrap-style on purpose (``wrap_tool_call``): it costs no graph step, so it does
 not shrink the child's budget (``test_the_event_log_hook_costs_no_graph_step``
@@ -84,6 +98,12 @@ _READ_ARGS = {
     "read_file": ("filename",),
     "waveform_tool": ("vcd_file",),
 }
+
+#: Extensions each read tool completes, mirroring the tool's own resolver.
+_READ_EXTS = {"waveform_tool": (".vcd",)}
+
+#: Extensions the compile tools complete (src.tools.manifest.RTL_EXTS).
+_HDL_EXTS = (".v", ".sv", ".vh", ".svh")
 
 #: Which argument names a file the child wants to WRITE.
 _WRITE_ARGS = {
@@ -124,37 +144,58 @@ def _is_document(rel: str) -> bool:
     return os.path.splitext(base)[1].lower() in DOC_EXTS and not _in_run_dir(rel)
 
 
+class BlindfoldUnavailable(RuntimeError):
+    """The blindfold cannot be built honestly, so the blind child must not run.
+
+    The rule is "what existed before the child started"; a snapshot that missed
+    part of the workspace would treat every unseen pre-existing file as new,
+    and therefore readable and overwritable. Refusing to start is the only
+    safe answer (fail closed)."""
+
+
 def snapshot(workspace: str, limit: int = SNAPSHOT_LIMIT) -> Set[str]:
-    """Every file path in ``workspace`` right now, workspace-relative."""
+    """Every file path in ``workspace`` right now, workspace-relative.
+
+    Raises :class:`BlindfoldUnavailable` when the workspace has more files than
+    ``limit`` rather than returning a partial set.
+    """
     seen: Set[str] = set()
     if not workspace or not os.path.isdir(workspace):
         return seen
     for root, dirs, files in os.walk(workspace):
-        dirs.sort()
-        for name in sorted(files):
-            rel = _norm(os.path.relpath(os.path.join(root, name), workspace))
-            seen.add(rel)
+        for name in files:
             if len(seen) >= limit:
-                return seen
+                raise BlindfoldUnavailable(
+                    f"the workspace has more than {limit} files, so the oracle cannot "
+                    "tell the design's files from its own; clean up old run "
+                    "directories or raise blindfold.SNAPSHOT_LIMIT"
+                )
+            seen.add(_norm(os.path.relpath(os.path.join(root, name), workspace)))
     return seen
 
 
-def _manifest_testbenches(workspace: str) -> Set[str]:
-    """Paths the manifest marks as testbenches: the parent's checks."""
+def _manifest_roles(workspace: str) -> Dict[str, str]:
+    """``{path: role}`` as the manifest sees the workspace — stored roles where
+    the manifest has them, inferred ones (``_looks_like_tb``) where it does not,
+    so an unregistered testbench is still recognised as one."""
+    roles: Dict[str, str] = {}
+    try:
+        from src.tools.manifest import read_manifest
+
+        for f in read_manifest(workspace).files:
+            roles[_norm(f.path)] = f.role
+    except Exception:  # noqa: BLE001 - no manifest means no design sources known
+        pass
     try:
         with open(os.path.join(workspace, "manifest.json"), encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
-        return set()
-    out: Set[str] = set()
-    for entry in data.get("files") or []:
-        if isinstance(entry, dict) and entry.get("role") == "tb":
-            out.add(_norm(entry.get("path") or entry.get("name") or ""))
-    for entry in data.get("testbenches") or []:
-        if isinstance(entry, dict) and entry.get("file"):
-            out.add(_norm(entry["file"]))
-    out.discard("")
-    return out
+        for entry in data.get("testbenches") or []:
+            if isinstance(entry, dict) and entry.get("file"):
+                roles[_norm(entry["file"])] = "tb"
+    except (OSError, ValueError, AttributeError):
+        pass
+    roles.pop("", None)
+    return roles
 
 
 def _as_list(value: Any) -> list:
@@ -184,8 +225,38 @@ class Blindfold:
     def __init__(self, workspace: str, before: Optional[Iterable[str]] = None):
         self.workspace = workspace
         self.before: Set[str] = set(before) if before is not None else snapshot(workspace)
-        self.parent_testbenches: Set[str] = _manifest_testbenches(workspace) & self.before
+        roles = _manifest_roles(workspace)
+        self.parent_testbenches: Set[str] = {p for p, r in roles.items() if r == "tb"} & self.before
+        #: Pre-existing files the child may COMPILE: the design under test.
+        #: Everything else that pre-existed (an unregistered testbench, a
+        #: helper module carrying the parent's expectations) may not.
+        self.design_sources: Set[str] = (
+            {p for p, r in roles.items() if r in ("rtl", "include")} & self.before
+        ) - self.parent_testbenches
         self.written: Set[str] = set()
+
+    def _resolve(self, value: str, exts: tuple = ()) -> str:
+        """The workspace-relative path the TOOL will use for ``value``.
+
+        The tools resolve liberally: an absolute in-workspace path, a bare
+        basename found in a subdirectory, an extension-less name. Judging the
+        raw string would let any of those spellings reach a file the rule
+        refuses, so the blindfold resolves exactly as the tools do and judges
+        the result. A value the resolver cannot place is judged as written —
+        the tool will refuse it too.
+        """
+        if not self.workspace:
+            return _norm(value)
+        try:
+            from src.tools.file_resolver import resolve_workspace_file
+
+            return _norm(resolve_workspace_file(self.workspace, str(value), exts=exts))
+        except Exception:  # noqa: BLE001 - unresolvable: the tool fails as well
+            return _norm(value)
+
+    def may_compile(self, rel: str) -> bool:
+        rel = _norm(rel)
+        return rel in self.written or rel not in self.before or rel in self.design_sources
 
     # -- what the prompt may tell the child ---------------------------------
 
@@ -219,7 +290,8 @@ class Blindfold:
             )
         for key in _READ_ARGS.get(tool, ()):
             target = args.get(key)
-            if target and not self.may_read(str(target)):
+            if target and not (self.may_read(str(target))
+                               and self.may_read(self._resolve(str(target), _READ_EXTS.get(tool, ())))):
                 return (
                     f"'{target}' is part of the design under test (it existed before "
                     "you started and is not a spec document). You are the independent "
@@ -239,9 +311,16 @@ class Blindfold:
             target = args.get(key)
             if not target:
                 continue
-            rel = _norm(str(target))
-            # cocotb modules are named without the .py; accept either spelling.
-            candidates = {rel, rel + ".py"} if tool == "cocotb_tool" else {rel}
+            if tool == "cocotb_tool":
+                # A cocotb module is an import name: 'verif.test_dut' is the
+                # file verif/test_dut.py.
+                raw = str(target)
+                if raw.endswith(".py"):
+                    raw = raw[:-3]
+                as_path = raw.replace(".", "/")
+                candidates = {_norm(as_path + ".py"), self._resolve(as_path, (".py",))}
+            else:
+                candidates = {_norm(str(target)), self._resolve(str(target), (".sby",))}
             if not candidates & self.written and candidates & self.before:
                 return (
                     f"'{target}' is the design session's own check, written from the "
@@ -249,24 +328,37 @@ class Blindfold:
                     "it wrote itself."
                 )
         if tool in ("run_simulation", "linter_tool", "cocotb_tool"):
-            files = {_norm(f) for f in _as_list(args.get("verilog_files"))}
-            if tool == "run_simulation" and not files:
+            raw = _as_list(args.get("verilog_files"))
+            if tool == "run_simulation" and not raw:
                 return (
                     "run_simulation without verilog_files compiles the manifest's "
                     "testbench, which is the design session's own check. Pass "
                     "verilog_files explicitly: the design sources plus the testbench "
                     "you wrote."
                 )
-            borrowed = sorted(files & self.parent_testbenches)
+            files = {self._resolve(f, _HDL_EXTS) for f in raw} | {_norm(f) for f in raw}
+            borrowed = sorted(f for f in files if not self.may_compile(f))
             if borrowed:
                 return (
-                    f"{', '.join(borrowed)} is the design session's own testbench. "
-                    "Compile the design sources with a testbench you wrote yourself."
+                    f"{', '.join(borrowed)} is not part of the design under test: it is "
+                    "the design session's own testbench or helper, written from the same "
+                    "reading of the spec as the RTL. Compile the design sources "
+                    f"({', '.join(sorted(self.design_sources)) or 'see get_manifest'}) "
+                    "with a testbench you wrote yourself."
                 )
         return None
 
-    def record(self, tool: str, args: Dict[str, Any]) -> None:
-        """Note a write that actually ran, so the child can read it back."""
+    def record(self, tool: str, args: Dict[str, Any], result: Any = None) -> None:
+        """Note a write that actually succeeded, so the child can read it back.
+
+        ``write_file`` reports failure as an ``Error: ...`` string rather than
+        by raising, so the result is checked: ``written`` means files the
+        child really wrote."""
+        content = getattr(result, "content", result)
+        if getattr(result, "status", None) == "error" or (
+            isinstance(content, str) and content.lstrip().startswith("Error")
+        ):
+            return
         for key in _WRITE_ARGS.get(tool, ()):
             target = args.get(key)
             if target:
@@ -306,7 +398,7 @@ class BlindfoldMiddleware(AgentMiddleware):
         if refused is not None:
             return refused
         result = handler(request)
-        self.blindfold.record(name, args)
+        self.blindfold.record(name, args, result)
         return result
 
     async def awrap_tool_call(self, request, handler):
@@ -314,5 +406,5 @@ class BlindfoldMiddleware(AgentMiddleware):
         if refused is not None:
             return refused
         result = await handler(request)
-        self.blindfold.record(name, args)
+        self.blindfold.record(name, args, result)
         return result

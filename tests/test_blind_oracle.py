@@ -275,3 +275,78 @@ def test_malformed_role_keys_fail_loudly(tmp_path, extra, message):
     with pytest.raises(tc.ToolSetError) as exc:
         tc.subagent_roles(path=str(path))
     assert message in str(exc.value)
+
+
+# --- every spelling the tools accept is judged as the tools resolve it ----------
+
+@pytest.fixture
+def nested(workspace):
+    """The parent's checks in subdirectories, where the tools find them by
+    basename, absolute path or import name."""
+    verif = os.path.join(workspace, "verif")
+    os.makedirs(verif)
+    for name, text in (("dut_tb.v", "module dut_tb; endmodule\n"),
+                       ("test_dut.py", "# parent's cocotb\n"),
+                       ("dut.sby", "[options]\n")):
+        with open(os.path.join(verif, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return workspace
+
+
+def test_a_basename_that_resolves_into_a_subdirectory_is_judged_by_where_it_lands(nested):
+    blind = bf.Blindfold(nested)
+    assert blind.refusal("run_simulation", {"verilog_files": ["alu.v", "dut_tb.v"]})
+    assert blind.refusal("sby_tool", {"sby_file": "dut.sby"})
+    assert blind.refusal("sby_tool", {"sby_file": "dut"})
+
+
+def test_an_absolute_path_inside_the_workspace_is_judged_too(nested):
+    blind = bf.Blindfold(nested)
+    absolute = os.path.join(nested, "verif", "dut_tb.v")
+    assert blind.refusal("linter_tool", {"verilog_files": ["alu.v", absolute]})
+
+
+def test_a_dotted_cocotb_module_is_the_file_it_imports(nested):
+    blind = bf.Blindfold(nested)
+    for spelling in ("verif.test_dut", "verif/test_dut", "verif.test_dut.py"):
+        assert blind.refusal("cocotb_tool", {"python_module": spelling, "top_module": "alu",
+                                             "verilog_files": ["alu.v"]}), spelling
+
+
+def test_an_unregistered_testbench_cannot_be_compiled(nested):
+    """Not in the manifest's stored file list, but the manifest recognises it
+    as a testbench, and only design sources (and the child's own files) may be
+    compiled."""
+    blind = bf.Blindfold(nested)
+    assert "verif/dut_tb.v" not in blind.design_sources
+    assert "verif/dut_tb.v" in blind.parent_testbenches
+    assert blind.refusal("run_simulation", {"verilog_files": ["alu.v", "verif/dut_tb.v"]})
+    assert blind.refusal("run_simulation", {"verilog_files": ["alu.v"]}) is None
+
+
+def test_a_failed_write_is_not_recorded_as_the_childs_file(workspace):
+    from langchain_core.messages import ToolMessage
+
+    blind = bf.Blindfold(workspace)
+    blind.record("write_file", {"filename": "x.v"}, ToolMessage(
+        content="Error: Access denied", tool_call_id="c", name="write_file"))
+    assert "x.v" not in blind.written
+    blind.record("write_file", {"filename": "y.v"}, ToolMessage(
+        content="Successfully wrote to y.v", tool_call_id="c", name="write_file"))
+    assert "y.v" in blind.written
+
+
+def test_a_workspace_too_big_to_snapshot_fails_closed(workspace):
+    with pytest.raises(bf.BlindfoldUnavailable):
+        bf.snapshot(workspace, limit=3)
+
+
+def test_a_child_that_cannot_be_blindfolded_never_runs(monkeypatch, ctx):
+    sink = []
+    _patch_model(monkeypatch, [ai("done")], sink)
+    monkeypatch.setattr(bf, "SNAPSHOT_LIMIT", 3)
+    monkeypatch.setattr(bf.snapshot, "__defaults__", (3,))
+    with session_scope(ctx):
+        out = subagents.run_role("spec-oracle", ["judge"], model_name="m", api_key=None)
+    assert "more than 3 files" in out["children"][0]["error"]
+    assert sink == []  # no model was ever built, so nothing was spent
