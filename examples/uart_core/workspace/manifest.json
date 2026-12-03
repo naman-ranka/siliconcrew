@@ -1,0 +1,44 @@
+{
+  "sessionId": "",
+  "files": [
+    {
+      "name": "constraints.sdc",
+      "role": "sdc",
+      "path": "constraints.sdc"
+    },
+    {
+      "name": "uart_core.v",
+      "role": "rtl",
+      "path": "uart_core.v"
+    },
+    {
+      "name": "uart_core_tb.v",
+      "role": "tb",
+      "path": "uart_core_tb.v"
+    },
+    {
+      "name": "uart_core_tb_gate.v",
+      "role": "tb",
+      "path": "uart_core_tb_gate.v"
+    },
+    {
+      "name": "uart_rx.v",
+      "role": "rtl",
+      "path": "uart_rx.v"
+    },
+    {
+      "name": "uart_tx.v",
+      "role": "rtl",
+      "path": "uart_tx.v"
+    }
+  ],
+  "synthTop": "uart_core",
+  "simTop": "uart_core_tb",
+  "clockPeriodNs": 10.0,
+  "platform": "sky130hd",
+  "ignore": [],
+  "passMarker": "TEST PASSED",
+  "testbenches": [],
+  "warnings": [],
+  "topsInferredFingerprint": "fdce97549e36480a158a97f0b816ed53a7e8d28513a08fbf019c6fafbe79bb5d"
+}

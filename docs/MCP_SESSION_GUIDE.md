@@ -377,7 +377,8 @@ I'll design this counter in session 'my_counter'. Let me start with the specific
 ✅ Created: counter_4bit_tb.v
 
 [Calls: linter_tool]
-✅ Syntax OK
+✅ Lint clean. (engine: verilator)
+   (without verilator: "Syntax OK — syntax/elaboration check only, no lint rules ran.")
 
 [Calls: run_simulation]
 ✅ TEST PASSED

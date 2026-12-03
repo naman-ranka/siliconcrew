@@ -1,0 +1,23 @@
+{
+  "problem": "fixed_arbiter_0001",
+  "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+  "verdict": "ERROR",
+  "passed": 0,
+  "failed": 0,
+  "errors": 1,
+  "skipped": 0,
+  "tests": [
+    {
+      "name": "test_runner",
+      "outcome": "error",
+      "time_s": 0.0,
+      "message": "collection failure"
+    }
+  ],
+  "exit_code": 2,
+  "duration_s": 0.43,
+  "patched": false,
+  "missing_solution_files": [],
+  "summary": "1 error in 0.10s",
+  "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_floating_osvb_tag/problems/fixed_arbiter_0001/empty"
+}

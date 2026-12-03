@@ -1,0 +1,80 @@
+uart_core:
+  description: Full-duplex UART transceiver (8N1), 115200 baud at 100 MHz (CLKS_PER_BIT
+    = 868, any value >= 4 at elaboration), 2-FF RX synchronizer, mid-bit sampling,
+    framing-error and overrun flags, valid/ready byte interface on both sides.
+  tech_node: SkyWater 130HD
+  clock_period: 10.0ns
+  ports:
+  - name: clk
+    direction: input
+    type: logic
+    description: System clock, rising edge
+  - name: rst_n
+    direction: input
+    type: logic
+    description: Active-low synchronous reset
+  - name: tx_data
+    direction: input
+    type: logic
+    width: 8
+    description: Byte to transmit
+  - name: tx_valid
+    direction: input
+    type: logic
+    description: tx_data is valid; accepted on the cycle tx_valid && tx_ready
+  - name: tx_ready
+    direction: output
+    type: logic
+    description: Transmitter can accept a byte (idle, or in the last cycle of the
+      stop bit so frames go back-to-back)
+  - name: tx
+    direction: output
+    type: logic
+    description: Serial out; idles high
+  - name: rx
+    direction: input
+    type: logic
+    description: Serial in, asynchronous; idles high
+  - name: rx_data
+    direction: output
+    type: logic
+    width: 8
+    description: Last received byte
+  - name: rx_valid
+    direction: output
+    type: logic
+    description: High while rx_data holds an unread byte; cleared on rx_valid && rx_ready
+  - name: rx_ready
+    direction: input
+    type: logic
+    description: Consumer accepts rx_data
+  - name: frame_err
+    direction: output
+    type: logic
+    description: 'One-cycle pulse: a frame ended with stop bit sampled low (byte is
+      discarded)'
+  - name: overrun
+    direction: output
+    type: logic
+    description: 'One-cycle pulse: a new byte arrived while rx_valid was still high
+      (new byte overwrites)'
+  parameters:
+    CLKS_PER_BIT: 868
+  module_signature: "module uart_core #(\n    parameter CLKS_PER_BIT = 868\n) (\n\
+    \    input logic clk,\n    input logic rst_n,\n    input logic [7:0] tx_data,\n\
+    \    input logic tx_valid,\n    output logic tx_ready,\n    output logic tx,\n\
+    \    input logic rx,\n    output logic [7:0] rx_data,\n    output logic rx_valid,\n\
+    \    input logic rx_ready,\n    output logic frame_err,\n    output logic overrun\n\
+    );"
+  behavioral_description: 'TX: on accept, send start bit (0), 8 data bits LSB first,
+    1 stop bit (1), each CLKS_PER_BIT clocks. tx_ready rises in the final clock of
+    the stop bit so a held tx_valid produces zero-gap back-to-back frames. RX: rx
+    passes a 2-flop synchronizer. A falling edge in IDLE starts a frame; the start
+    bit is re-checked at its midpoint (CLKS_PER_BIT/2) and a glitch shorter than that
+    returns to IDLE. Each data bit and the stop bit are sampled at their midpoints.
+    A valid stop bit loads rx_data and sets rx_valid; a low stop bit pulses frame_err
+    and drops the byte. The receiver returns to IDLE at the stop-bit midpoint so it
+    can catch a start bit that immediately follows, tolerating at least +/-3% baud
+    mismatch. Reset is synchronous, active low, and may be asserted mid-frame: tx
+    returns high and both FSMs return to IDLE within one clock.'
+  created_at: '2026-12-03T05:08:44.085464'
