@@ -38,6 +38,22 @@ export function toolLabel(tool: string): string {
   return TOOL_LABELS[tool] ?? tool;
 }
 
+/**
+ * The pill's headline: tool label plus the run it refers to. An event's runId
+ * is whatever run its arguments named, which is not always a run the tool
+ * produced: a post-synth (gate-level) sim names the SYNTH run whose netlist it
+ * simulates, and "Sim synth_0003" reads as a mislabel. So a sim event that
+ * points at a synth run says which netlist it ran on instead.
+ */
+export function pillHeadline(tool: string, runId?: string | null): string {
+  const label = toolLabel(tool);
+  if (!runId) return label;
+  if (tool === "run_simulation" && runId.startsWith("synth_")) {
+    return `${label} (${runId} netlist)`;
+  }
+  return `${label} ${runId}`;
+}
+
 export function LivePill() {
   const events = useStore(selectActivity);
   const currentSession = useStore((s) => s.currentSession);
@@ -103,7 +119,7 @@ export function LivePill() {
     );
 
   const text = [
-    `${toolLabel(latest.tool)} ${latest.runId ?? ""}`.trim(),
+    pillHeadline(latest.tool, latest.runId),
     latest.status === "ok" ? "done" : latest.status,
     relativeTime(latest.ts),
   ]
