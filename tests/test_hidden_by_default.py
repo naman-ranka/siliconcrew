@@ -97,8 +97,8 @@ def test_the_agent_surface_is_the_flow_tools_plus_the_skill_pair():
     here, out loud. The skill pair was that decision: the store lives outside
     every workspace, so `read_file` cannot reach it."""
     assert _names(architect_tools) == FLOW_TOOLS | SKILL_TOOLS
-    assert len(FLOW_TOOLS) == 22
-    assert len(architect_tools) == 24
+    assert len(FLOW_TOOLS) == 23
+    assert len(architect_tools) == 25
 
 
 def test_a_default_mcp_connection_gets_the_same_set_plus_the_bootstrap():
