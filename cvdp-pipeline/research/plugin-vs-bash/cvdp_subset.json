@@ -328,5 +328,24 @@
    "july_turns": 83,
    "why": "Medium bug-fix that passed; FIFO debug."
   }
- ]
+ ],
+ "arm_c_half": [
+  "cellular_automata_0002",
+  "DES_0001",
+  "axis_to_uart_0004",
+  "ttc_lite_0001",
+  "dma_xfer_engine_0001",
+  "sync_serial_communication_0001",
+  "programmable_fsm_dynamic_state_encoding_0001",
+  "traffic_light_controller_0001",
+  "binary_search_tree_algorithms_0001",
+  "event_scheduler_0004",
+  "async_fifo_compute_ram_application_0006",
+  "phase_rotation_0010",
+  "64b66b_codec_0001",
+  "arithmetic_progression_generator_0001",
+  "monte_carlo_0006"
+ ],
+ "arm_c_rule": "every other problem after sorting by (cid, difficulty, july_verdict, problem), starting with the first; fixed before any run",
+ "selection_bias_note": "Stratified on July runs, which used the Silicon Crew tools. The 60% July pass rate is plugin-conditioned, and the five excluded floor problems were plugin fails. This can favour the plugin arm; report it as a limitation."
 }

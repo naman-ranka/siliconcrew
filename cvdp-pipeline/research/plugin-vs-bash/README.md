@@ -3,8 +3,10 @@
 Status: design only. Nothing here has been run. Task lists: [`cvdp_subset.json`](cvdp_subset.json)
 (set A, 30 CVDP problems) and [`layout_tasks.yaml`](layout_tasks.yaml) (set B, 10 layout tasks).
 
-> This folder is under `cvdp-pipeline/research/` on purpose: `leak_detector.py` already flags any agent
-> transcript that reads it, and the subset file holds July verdicts.
+> This folder is under `cvdp-pipeline/research/` because the subset file holds July verdicts.
+> `leak_detector.py` only flags a read when a shell read verb (`cat`, `open(`...) sits near the path, so
+> a Read/Grep tool call or `head`/`sed` on these files would pass as CLEAN today. The real guard is the
+> work-dir isolation in "What has to be built first"; extending the detector is item 5 there.
 
 ## The question
 
@@ -42,7 +44,7 @@ published comparison, which is exactly why set A is worth running.
 |---|---|---|---|
 | A, bash | Claude Code built-ins only (Bash, Read, Edit...), MCP disabled | task prompt only | all |
 | B, plugin | A + Silicon Crew plugin (PR #113 export) | task prompt + the plugin's own skills | all |
-| C, skills only | A, MCP disabled | task prompt + the plugin's skills text pasted as CLAUDE.md | 15-problem half of set A |
+| C, skills only | A, MCP disabled | task prompt + the plugin's skills text pasted as CLAUDE.md | the 15 problems in `arm_c_half` |
 
 Held fixed across arms: model, effort, max turns, timeout, container image, task prompt, seed count.
 Interleave arms per problem and seed (A B B A ...) so API-side drift spreads evenly.
@@ -65,6 +67,12 @@ swizzler_0005), hdbn_codec_0001 (a no-RTL pathology), runs with broken logs, and
 problems both arms will pass. Floors and ceilings add cost and no signal.
 
 Pilot (10 of the 30, listed in the file): 4 cid004, 3 cid005, 2 cid003, 1 cid016; 6 July passes.
+Arm C's 15 (`arm_c_half`, fixed by a rule in the file): cid 6/4/3/2, easy/medium/hard 3/8/4, 9 July passes.
+
+**Selection bias.** The July runs used the Silicon Crew tools, so the subset was stratified on plugin
+results: the 60% pass rate is plugin-conditioned and the five excluded floor problems were plugin
+fails. That can tilt the set toward the plugin. Report it as a limitation; if the plugin wins narrowly,
+re-run both arms on the five excluded problems as a check.
 
 **Set B, 10 layout tasks** in three tiers (details in `layout_tasks.yaml`):
 
@@ -81,6 +89,11 @@ matters if the result goes in a write-up.
 Budget per layout run (CLOSER-Bench's "medium"): at most 8 full PnR runs, 25 synthesis/STA runs,
 2 h wall clock (4 h for tier 3).
 
+**The grader owns the clock.** Tiers 2 and 3 grade with the grader's own SDC: it injects the target
+`create_clock` period and rejects any delivered SDC that changes the period, clock uncertainty, or adds
+false/multicycle paths on the datapath (tier 2's asyn_fifo may declare the two clocks asynchronous, and
+the grader checks that this is the only exception). Otherwise an agent passes by relaxing the clock.
+
 ## Metrics
 
 Recorded per run from the stream-json log and the grader:
@@ -96,19 +109,28 @@ Recorded per run from the stream-json log and the grader:
 ## Analysis and decision rule (fix these before the first run)
 
 - Unit of analysis is the problem: average each arm's pass rate over seeds, take B minus A per problem,
-  test with a paired Wilcoxon signed-rank test and a bootstrap 95% CI over problems. `bench.py compare`
+  test with a paired Wilcoxon signed-rank test (ties split with `zero_method="zsplit"`, not dropped,
+  since many problems will tie at 3 seeds) and a bootstrap 95% CI over problems. `bench.py compare`
   gives the per-seed McNemar view as a cross-check.
-- **Plugin wins clearly** if the pass-rate gain is at least 10 points and its CI excludes 0, or the
-  pass rate is within 5 points and cost or time is at least 25% lower with a CI excluding 0.
-- **Plugin loses** if the CI is entirely below 0.
+- Cost and time are compared per problem as the mean over **all** runs of that problem, failures
+  included, plus cost per pass as a secondary number. Same paired test and bootstrap CI.
+- What the design can resolve: at 30 x 3 the smallest effect detected reliably is about 20 points
+  (Power). A true 10-point effect will usually read as "no clear difference". That is a property of
+  the budget, so the rule says so instead of pretending otherwise.
+- **Plugin wins clearly** if the pass-rate CI excludes 0 with a point estimate of at least +10, or the
+  pass-rate CI includes 0 with a point estimate above -5 while mean cost or time is at least 25% lower
+  with its CI excluding 0.
+- **Plugin loses** if the pass-rate CI is entirely below 0.
+- **Extend** if the point estimate is between +5 and +15 and the CI includes 0: add two seeds to the
+  same 30 problems (30 x 5) and apply the same rule once more. No further extensions.
 - Anything else is "no clear difference". Then break the results down by category and by tool
   family to see where the plugin helps (expected: formal, multi-clock, PnR) and where it does not.
 - Arm C answers "tools or text?": if C is close to B, the value is in the instructions.
 
 ## Power
 
-Simulated (Wilcoxon, alpha 0.05, problems with a wide spread of difficulty), probability of detecting
-a true pass-rate difference:
+From `power_sim.py` (Wilcoxon with ties split, alpha 0.05, problem difficulty logit-normal around 55%
+with sd 1.5, 2,000 simulations per cell), probability of detecting a true pass-rate difference:
 
 | Problems x seeds | +10 pts | +15 pts | +20 pts |
 |---|---|---|---|
@@ -165,6 +187,9 @@ run (`CVDP_CLAUDE_MAX_BUDGET_USD=25`) so a thrashing run cannot eat the budget.
 3. Set B grading scripts: one per tier, each taking the agent's out/ dir and printing a JSON verdict.
    Tier 1 reuses TicTacBench's harness as-is.
 4. Calibrate the tier 2 clock targets by running each RTLLM reference through the grading flow once.
+5. Make `leak_detector.py` flag tool-call reads (Read/Grep `file_path`, `head`, `sed`, `grep -r`) of
+   `cvdp-pipeline/research/`, with a test using a Read-tool log line.
+6. Confirm the 30 IDs exist in the local v1.0.2 file (`bench.py doctor`).
 
 ## Sources
 
