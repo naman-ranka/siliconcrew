@@ -12,7 +12,23 @@
     "type": "tool_call"
   },
   {
-    "error": "boom: kaboom",
-    "type": "error"
+    "content": "Error: exploding_tool crashed before it could return a result (RuntimeError: boom: kaboom). This is a failure of the TOOL, not a verdict about the design: nothing it was asked to check has been checked. Do not report it as a pass or a fail. Check the arguments and the files they name, then retry once or take another route; if it crashes again, tell the user.",
+    "status": "error",
+    "type": "tool_result"
+  },
+  {
+    "content": "the tool crashed; here is what I will do instead",
+    "type": "text_delta"
+  },
+  {
+    "content": "the tool crashed; here is what I will do instead",
+    "type": "text"
+  },
+  {
+    "tokens": {
+      "input": 0,
+      "output": 0
+    },
+    "type": "done"
   }
 ]
