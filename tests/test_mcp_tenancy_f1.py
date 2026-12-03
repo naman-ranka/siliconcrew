@@ -94,16 +94,30 @@ def test_delete_session_cross_tenant_blocked(hosted_server):
 
 
 def test_flipped_active_session_rejected_before_dispatch(hosted_server):
-    """Simulate root cause 3: a concurrent tenant flipped current_session to
-    bob's session while alice is the caller. The pre-dispatch gate must refuse
-    to touch bob's workspace instead of dispatching a read/write there."""
+    """Root cause 3: one tenant's set_active_session used to flip the single
+    process-global pointer for everyone. The pointer is now per caller (#69),
+    so bob selecting his session no longer changes alice's, and alice's next
+    call is refused for having no session instead of being dispatched into
+    bob's workspace."""
     server, alice_sid, bob_sid, set_actor = hosted_server
-    server.current_session = bob_sid  # flipped underneath the caller
+    set_actor("bob")
+    server.current_session = bob_sid  # bob's selection, concurrently
     set_actor("alice")
+    assert server.current_session is None
 
     out = _text(asyncio.run(server.call_tool("read_file", {"file_path": "anything.v"})))
-    # Pre-fix: read_file dispatches against bob's workspace. Post-fix: rejected.
-    assert "active session for this user" in out.lower()
+    assert "no active session" in out.lower()
+
+
+def test_poisoned_pointer_is_still_refused_before_dispatch(hosted_server):
+    """Defense in depth stays: even if alice's own pointer somehow named bob's
+    session, it reads as none (not owned), so nothing is dispatched there."""
+    server, alice_sid, bob_sid, set_actor = hosted_server
+    set_actor("alice")
+    server.session_manager._store.set_active_session("alice", bob_sid, None)
+    assert server.current_session is None
+    out = _text(asyncio.run(server.call_tool("read_file", {"file_path": "anything.v"})))
+    assert "no active session" in out.lower()
 
 
 def test_self_host_unscoped_unchanged(tmp_path, monkeypatch):
