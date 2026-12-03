@@ -85,7 +85,7 @@ FLOW_TOOLS = {
     "linter_tool", "run_simulation", "waveform_tool",
     "cocotb_tool", "sby_tool",
     "start_synthesis", "retry_pd", "get_synthesis_status",
-    "get_synthesis_metrics", "read_stage_report", "compare_pd_runs",
+    "get_synthesis_metrics", "read_stage_report", "compare_pd_runs", "run_sta",
     "search_logs_tool", "generate_report_tool",
 }
 SKILL_TOOLS = {"list_skills", "read_skill"}
