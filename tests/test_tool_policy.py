@@ -205,6 +205,7 @@ EXPECTED_TOOL_ACTIONS = {
     "get_synthesis_metrics": "synthesize",
     "read_stage_report": "synthesize",
     "compare_pd_runs": "synthesize",
+    "run_sta": "synthesize",
     "search_logs_tool": "synthesize",
     "schematic_tool": "synthesize",
     # everything else protected -> SAVE

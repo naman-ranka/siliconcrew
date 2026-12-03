@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import time
 from typing import Any, Literal, Optional
 from langchain_core.tools import tool
@@ -998,6 +999,71 @@ def compare_pd_runs(child_run_id: str, parent_run_id: str = None) -> str:
         child_run_id=child_run_id,
         parent_run_id=parent_run_id,
     )
+    return json.dumps(result, indent=2)
+
+
+_RUN_ID_SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+@tool(parse_docstring=True)
+@policy(category="synthesis", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True)
+def run_sta(
+    run_id: str = None,
+    stage: Literal["auto", "synth", "floorplan", "place", "cts", "grt", "route", "finish"] = "auto",
+    clock_period_ns: float = None,
+    max_paths: int = 5,
+) -> str:
+    """
+    Static timing analysis (OpenSTA) on a FINISHED synthesis run, in seconds,
+    without re-running place and route. Use it to ask "would this run close at
+    a tighter clock?" (clock_period_ns), to see the actual worst paths, or to
+    time an earlier stage (e.g. after cts) when the flow stopped there.
+    Loads the stage result exactly as ORFS does (its liberty corner, SDC,
+    derates and parasitics: extracted SPEF at finish, estimated after
+    placement, none at synth) and returns JSON: wns_setup_ns / tns_setup_ns
+    (signed, NOT clamped to 0 like report_wns), wns_hold_ns / tns_hold_ns,
+    min_period_ns per clock, clocks (with analyzed_period_ns for a what-if),
+    parasitics, warnings, and paths_report (the top setup paths plus the
+    worst hold path, in OpenSTA's own format). A record is kept under
+    <run>/sta/sta_NNNN/. A what-if period changes only the clocks: it does
+    not re-optimize the netlist, so a run that fails at the new period may
+    still close if re-synthesized at it.
+
+    Args:
+        run_id: Synthesis run to time. Omit for the most recent run.
+        stage: Which result to time. 'auto' takes the latest stage the run
+            produced (finish for a complete run).
+        clock_period_ns: Optional what-if clock period in ns. Every clock is
+            re-created at this period before timing. Omit to time the run's
+            own constraints.
+        max_paths: Number of worst setup paths to report (1-20).
+    """
+    from src.tools.run_sta import run_sta as _run_sta
+    from src.tools.synthesis_manager import get_run_dir, _read_run_meta
+
+    workspace = get_workspace_path()
+    if run_id and not _RUN_ID_SAFE.match(run_id):
+        return json.dumps({"status": "error", "message": f"Invalid run_id '{run_id}'."}, indent=2)
+    run_dir = get_run_dir(workspace, run_id)
+    if not run_dir:
+        return json.dumps({"status": "error", "message": (
+            f"Run '{run_id}' not found." if run_id else "No synthesis run yet. Run start_synthesis first."
+        )}, indent=2)
+    meta = _read_run_meta(run_dir)
+    if str(meta.get("status", "")).lower() in ("queued", "running"):
+        return json.dumps({"status": "error", "message": (
+            f"Run '{meta.get('run_id', run_id)}' is still {meta.get('status')}. "
+            "Wait for it (get_synthesis_status) and time it when it has finished."
+        )}, indent=2)
+    platform = meta.get("platform") or manifest_mod.read_manifest(
+        workspace, session_id=current_session_id()).platform
+    result = _run_sta(
+        run_dir, platform=platform, stage=stage,
+        clock_period_ns=clock_period_ns, paths=max_paths,
+    )
+    result["run_id"] = meta.get("run_id") or os.path.basename(run_dir)
+    result["platform"] = platform
     return json.dumps(result, indent=2)
 
 
@@ -2129,6 +2195,7 @@ ALL_TOOLS = [
     get_synthesis_metrics,
     read_stage_report,
     compare_pd_runs,
+    run_sta,
     search_logs_tool,
     schematic_tool,
     build_interactive_sim,

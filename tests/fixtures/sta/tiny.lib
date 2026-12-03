@@ -1,0 +1,91 @@
+/* A deliberately tiny liberty for the run_sta tests: three cells, scalar
+   delays, 1 ns time unit. Not a real PDK; numbers are round so the expected
+   slack can be worked out by hand. */
+library (tiny) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  capacitive_load_unit (1, pf);
+  pulling_resistance_unit : "1kohm";
+  leakage_power_unit : "1nW";
+  nom_voltage : 1.0;
+  nom_temperature : 25.0;
+  nom_process : 1.0;
+  default_max_transition : 1.0;
+  input_threshold_pct_rise : 50;
+  input_threshold_pct_fall : 50;
+  output_threshold_pct_rise : 50;
+  output_threshold_pct_fall : 50;
+  slew_lower_threshold_pct_rise : 20;
+  slew_lower_threshold_pct_fall : 20;
+  slew_upper_threshold_pct_rise : 80;
+  slew_upper_threshold_pct_fall : 80;
+
+  cell (INV) {
+    area : 1;
+    pin (A) { direction : input; capacitance : 0.001; }
+    pin (Y) {
+      direction : output; function : "!A";
+      timing () {
+        related_pin : "A"; timing_sense : negative_unate;
+        cell_rise (scalar) { values ("1.0"); }
+        cell_fall (scalar) { values ("1.0"); }
+        rise_transition (scalar) { values ("0.1"); }
+        fall_transition (scalar) { values ("0.1"); }
+      }
+    }
+  }
+
+  cell (NAND2) {
+    area : 2;
+    pin (A) { direction : input; capacitance : 0.001; }
+    pin (B) { direction : input; capacitance : 0.001; }
+    pin (Y) {
+      direction : output; function : "!(A&B)";
+      timing () {
+        related_pin : "A"; timing_sense : negative_unate;
+        cell_rise (scalar) { values ("1.0"); }
+        cell_fall (scalar) { values ("1.0"); }
+        rise_transition (scalar) { values ("0.1"); }
+        fall_transition (scalar) { values ("0.1"); }
+      }
+      timing () {
+        related_pin : "B"; timing_sense : negative_unate;
+        cell_rise (scalar) { values ("1.0"); }
+        cell_fall (scalar) { values ("1.0"); }
+        rise_transition (scalar) { values ("0.1"); }
+        fall_transition (scalar) { values ("0.1"); }
+      }
+    }
+  }
+
+  cell (DFF) {
+    area : 4;
+    ff (IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin (CK) { direction : input; capacitance : 0.001; clock : true; }
+    pin (D) {
+      direction : input; capacitance : 0.001;
+      timing () {
+        related_pin : "CK"; timing_type : setup_rising;
+        rise_constraint (scalar) { values ("0.5"); }
+        fall_constraint (scalar) { values ("0.5"); }
+      }
+      timing () {
+        related_pin : "CK"; timing_type : hold_rising;
+        rise_constraint (scalar) { values ("0.1"); }
+        fall_constraint (scalar) { values ("0.1"); }
+      }
+    }
+    pin (Q) {
+      direction : output; function : "IQ";
+      timing () {
+        related_pin : "CK"; timing_type : rising_edge;
+        cell_rise (scalar) { values ("1.0"); }
+        cell_fall (scalar) { values ("1.0"); }
+        rise_transition (scalar) { values ("0.1"); }
+        fall_transition (scalar) { values ("0.1"); }
+      }
+    }
+  }
+}

@@ -255,6 +255,7 @@ needs before any session exists.
 - `get_synthesis_metrics` - extract PPA metrics
 - `read_stage_report` - one physical-design stage: the parse, or the artifact
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
+- `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
 - `search_logs_tool` - Search synthesis logs
 
 ### Reporting (1 tool)
