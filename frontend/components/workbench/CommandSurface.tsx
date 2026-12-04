@@ -710,8 +710,13 @@ export function CommandSurface() {
   }, [open, setOpen]);
 
   // W6: opening focuses the rail filter (type-to-filter, mirroring ⌘K).
+  // The Surface stays mounted across closes, so the last query survives;
+  // select it so the first keystroke of a new search REPLACES it instead of
+  // appending ("Update ManifestSynthesize" → "No matching commands").
   React.useEffect(() => {
-    if (open) filterRef.current?.focus();
+    if (!open) return;
+    filterRef.current?.focus();
+    filterRef.current?.select();
   }, [open]);
 
   // W4/A18: the Surface's auth-intent replay host. After the sign-in round
