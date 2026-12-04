@@ -204,6 +204,7 @@ def run_docker_command(command, image="openroad/orfs:latest", cwd="/OpenROAD-flo
 
         return {
             "success": proc.returncode == 0,
+            "returncode": proc.returncode,
             "stdout": stdout,
             "stderr": stderr,
             "command": " ".join(docker_cmd),

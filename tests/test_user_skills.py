@@ -33,7 +33,8 @@ def _text(name, description="Does a thing when a thing is needed.", body="MINE")
 
 
 def _builtins():
-    return sk.discover_skills(sk.SKILLS_ROOT)
+    # The shipped layer: skills/ plus enabled plugins' skills (builtin_skills).
+    return sorted(sk.builtin_skills().values(), key=lambda s: s.name)
 
 
 def _a_builtin():

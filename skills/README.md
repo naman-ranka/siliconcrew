@@ -45,8 +45,9 @@ would otherwise load these files directly, bypassing SiliconCrew's own rules
 about which skills are active and its record of which ones a run used. The magic
 layout belongs in the copy, not in the store.
 
-`self-verification-standard`, `sim-failure-debug` and `xls-dslx-frontend` are
-useful to anyone writing RTL with any agent. `pd-diagnosis` and `pareto-sweep`
+`self-verification-standard` and `sim-failure-debug` are
+useful to anyone writing RTL with any agent. (`xls-dslx-frontend` moved into
+the `xls` plugin, `plugins/xls/skills/`: it is offered only where XLS is.) `pd-diagnosis` and `pareto-sweep`
 name SiliconCrew tools and are of little use without them.
 
 ## Your own skills sit on top of this pack

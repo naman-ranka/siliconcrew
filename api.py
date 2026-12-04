@@ -1089,6 +1089,32 @@ def _skill_entry_payload(entry) -> Dict[str, Any]:
     }
 
 
+@app.get("/api/plugins")
+async def list_plugins(identity: Identity = Depends(get_identity)):
+    """The plugins this server runs: what each contributes and whether it is on.
+
+    Read-only and the same for every caller — plugins are installed and enabled
+    by the server operator (``python -m src.plugins``), not per user. Paths and
+    load errors stay server-side: a caller learns that a plugin is unavailable,
+    not where the operator keeps it.
+    """
+    from src.plugins import get_registry
+
+    reg = get_registry()
+    return {"plugins": [{
+        "name": p.name,
+        "version": p.manifest.version,
+        "description": p.manifest.description,
+        "source": p.source,
+        "enabled": p.enabled and not p.error,
+        "status": "error" if p.error else ("on" if p.enabled else "off"),
+        "upstream": p.manifest.upstream,
+        "tools": [t.name for t in p.tools],
+        "has_skills": p.manifest.skills_dir is not None,
+        "mcp_servers": [s.name for s in p.manifest.mcp_servers],
+    } for p in reg.plugins]}
+
+
 @app.get("/api/skills")
 async def list_skills_layered(identity: Identity = Depends(get_identity)):
     """Every skill in force for the caller, and which layer answered for it."""
@@ -1114,7 +1140,7 @@ async def read_skill_layered(name: str, identity: Identity = Depends(get_identit
     entry = skills_mod.resolve_skills(uid).get(name)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"No skill named '{name}'.")
-    shipped = skills_mod.skills_by_name(skills_mod.SKILLS_ROOT).get(name)
+    shipped = skills_mod.builtin_skills().get(name)
     payload = _skill_entry_payload(entry)
     payload["text"] = entry.skill.raw if entry.skill is not None else None
     payload["builtin_text"] = shipped.raw if shipped is not None else None
