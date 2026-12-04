@@ -18,12 +18,14 @@ https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
 
 One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
 
-### Use the IDE
-
+<details>
+<summary><b>Prefer to drive it yourself?</b> Watch the browser IDE run (53 s)</summary>
 
 https://github.com/user-attachments/assets/7f3845ed-24bc-499c-adcb-83b52bc51b54
 
-The same tools, driven by hand in the browser IDE: lint, simulate, synthesize to a routed sky130 layout, and gate-level sim, all on one event log.
+The same tools, driven by hand: lint, simulate, synthesize to a routed sky130 layout, and gate-level sim, all on one event log.
+
+</details>
 
 ---
 
