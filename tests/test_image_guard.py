@@ -12,7 +12,9 @@ import subprocess
 import pytest
 
 import src.platform_engines.tool_engine as te
-import src.tools.run_sby as rs
+from src.plugins import plugin_module
+
+rs = plugin_module("sby", "engine")   # the sby plugin's engine (was src/tools/run_sby.py)
 
 
 def _fake_inspect(returncode, stderr="", exc=None):
@@ -66,7 +68,7 @@ def test_unbuilt_formal_image_says_how_to_build_it(monkeypatch, tmp_path):
     out = rs.run_sby(sby, cwd=ws)
     assert engine.ran == []
     assert out["status"] == "ERROR"
-    assert "Dockerfile.sby" in out["stderr"] and "docker build -t siliconcrew-sby:latest" in out["stderr"]
+    assert "plugins/sby/Dockerfile" in out["stderr"] and "docker build -t siliconcrew-sby:latest" in out["stderr"]
 
 
 def test_a_stopped_daemon_is_left_to_the_engine(monkeypatch, tmp_path):

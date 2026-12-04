@@ -4,10 +4,9 @@ import shutil
 
 import pytest
 
-# Ensure src is in path
-sys.path.append(os.path.join(os.getcwd(), "src"))
+from src.plugins import plugin_module
 
-from tools.run_sby import run_sby
+run_sby = plugin_module("sby", "engine").run_sby   # the sby plugin's engine
 
 # Runs the real `sby` binary end-to-end. Deselected from the fast PR job (marker);
 # also skips cleanly on a bare run when SymbiYosys isn't installed. Runs for real

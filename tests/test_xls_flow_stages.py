@@ -13,8 +13,10 @@ import json
 
 import pytest
 
-from src.tools import run_xls
-from src.tools import wrappers
+from src.plugins import plugin_module
+
+run_xls = plugin_module("xls", "engine")    # was src/tools/run_xls.py
+xls_tools = plugin_module("xls", "tools")  # run_xls_flow, was in wrappers.py
 
 
 @pytest.fixture
@@ -58,12 +60,12 @@ def stages(tmp_path, monkeypatch):
     monkeypatch.setattr(run_xls, "benchmark_xls", bench)
     monkeypatch.setattr(run_xls, "codegen_xls", codegen)
     monkeypatch.setattr(run_xls, "_lint_generated_verilog", lint)
-    monkeypatch.setattr(wrappers, "get_workspace_path", lambda: str(tmp_path))
+    monkeypatch.setattr(xls_tools, "get_workspace_path", lambda: str(tmp_path))
     return seen
 
 
 def _flow(**kwargs) -> dict:
-    return json.loads(wrappers.run_xls_flow.invoke(kwargs))
+    return json.loads(xls_tools.run_xls_flow.invoke(kwargs))
 
 
 def _ran(seen) -> list[str]:
