@@ -24,6 +24,7 @@ import shutil
 import tempfile
 
 from src.platform_engines.tool_engine import get_tool_engine, local_image_exists
+from src.tools.sva_lower import lower_sva, needs_lowering
 
 DEFAULT_SBY_IMAGE = "siliconcrew-sby:latest"   # openroad/orfs + z3 (build: docker build -t siliconcrew-sby:latest - < Dockerfile.sby)
 DEFAULT_TIMEOUT = 110                           # under codex's ~120s MCP tool-call limit
@@ -201,6 +202,60 @@ def _normalize_sby(text: str, workdir: str, sby_dir: str):
     return "\n".join(out) + "\n", missing, notes
 
 
+def _lower_sva_files(norm: str, workdir: str):
+    """Point every [files] source that carries SVA open Yosys cannot read at a
+    lowered copy (src/tools/sva_lower.py), same basename, in a scratch dir
+    under ``workdir``. The agent's files are never modified.
+
+    Returns (text, scratch_dir_or_None, notes)."""
+    out, notes = [], []
+    scratch = None
+    section = None
+    for raw in norm.splitlines():
+        s = raw.strip()
+        head = re.match(r"^\[(\w+)\]", s)
+        if head:
+            section = head.group(1).lower()
+            out.append(raw)
+            continue
+        if section != "files" or not s or s.startswith("#"):
+            out.append(raw)
+            continue
+        toks = s.split()
+        src = toks[-1]
+        path = os.path.join(workdir, src)
+        if not src.lower().endswith(_HDL_EXT) or not os.path.isfile(path):
+            out.append(raw)
+            continue
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            out.append(raw)
+            continue
+        if not needs_lowering(text):
+            out.append(raw)
+            continue
+        res = lower_sva(text, os.path.basename(src))
+        notes.extend(res.notes)
+        if not res.changed:
+            out.append(raw)
+            continue
+        if scratch is None:
+            scratch = tempfile.mkdtemp(prefix="_sc_sva_", dir=workdir)
+        dest = os.path.join(scratch, os.path.basename(src))
+        with open(dest, "w", encoding="utf-8", newline="\n") as f:
+            f.write(res.text)
+        n = res.text.count("/* sc-sva ")
+        notes.append(
+            f"{src}: {n} SVA statement(s) rewritten for open Yosys "
+            "(clocked concurrent assertions -> immediate assertions in clocked blocks; "
+            "line numbers unchanged)"
+        )
+        toks[-1] = os.path.relpath(dest, workdir).replace("\\", "/")
+        out.append(" ".join(toks))
+    return "\n".join(out) + "\n", scratch, notes
+
+
 def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE) -> dict:
     """Run `sby` on a (normalized) copy of the agent's .sby via the selected ToolEngine.
 
@@ -234,6 +289,13 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
             "(e.g. 'rtl/dut.sv', 'verif/dut_formal.sv')."
         )
 
+    sva_dir = None
+    try:
+        norm, sva_dir, sva_notes = _lower_sva_files(norm, workdir)
+        notes.extend(sva_notes)
+    except Exception as exc:  # lowering is a convenience; never block a run on it
+        notes.append(f"SVA lowering skipped: {exc}")
+
     # Run a normalized copy inside workdir so its (workdir-relative) [files] resolve; never touch
     # the agent's original. sby creates a task dir named after the .sby stem — clean both up.
     fd, norm_path = tempfile.mkstemp(prefix="_sc_sby_", suffix=".sby", dir=workdir)
@@ -251,6 +313,8 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
             os.remove(norm_path)
         except OSError:
             pass
+        if sva_dir:
+            shutil.rmtree(sva_dir, ignore_errors=True)
         return _err(f"Formal image '{image}' is not built on this server. Build it with: "
                     f"docker build -t {image} - < Dockerfile.sby", command)
 
@@ -272,6 +336,8 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         # gets one dir per task: <stem>_<task>. Remove them all, not just <stem>.
         for d in [task_dir, *glob.glob(glob.escape(task_dir) + "_*")]:
             shutil.rmtree(d, ignore_errors=True)
+        if sva_dir:
+            shutil.rmtree(sva_dir, ignore_errors=True)
 
     stdout = res.get("stdout", "") or ""
     stderr = res.get("stderr", "") or ""
@@ -291,6 +357,7 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         "traces": traces,
         "counter_example": cex[0] if cex else None,
         "command": res.get("command", command),
+        "notes": notes,
     }
 
 
