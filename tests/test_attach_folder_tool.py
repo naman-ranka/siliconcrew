@@ -332,3 +332,16 @@ def test_a_folder_swapped_for_a_symlink_is_not_followed(world, tmp_path):
     os.symlink(elsewhere, world["repo"])
     _call(world["server"], "write_file", {"filename": "x.v", "content": "module x; endmodule\n"})
     assert os.listdir(elsewhere) == []
+
+
+def test_a_symlinked_manifest_is_refused_and_its_target_untouched(world, tmp_path):
+    """Codex review on PR 141: a manifest.json symlink to a Silicon Crew
+    manifest OUTSIDE the folder passed recognition and was rewritten through
+    the link."""
+    outside = tmp_path / "outside_manifest.json"
+    content = json.dumps({"sessionId": "other", "files": [{"path": "a.v", "role": "rtl"}]})
+    outside.write_text(content)
+    os.symlink(outside, world["repo"] / "manifest.json")
+    out = _call(world["server"], "attach_folder", {"path": str(world["repo"])})
+    assert "✅" not in out and "manifest.json" in out
+    assert outside.read_text() == content

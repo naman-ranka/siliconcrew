@@ -1864,6 +1864,10 @@ def _foreign_manifest(root: str) -> Optional[str]:
     path = os.path.join(root, "manifest.json")
     if not os.path.lexists(path):
         return None
+    # A symlinked manifest would be read AND rewritten through the link, i.e.
+    # a write outside the attached folder. Never follow one.
+    if os.path.islink(path) or not os.path.isfile(path):
+        return "it is a symlink or not a regular file"
     try:
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
