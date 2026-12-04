@@ -15,6 +15,7 @@ vi.mock("@/lib/api", () => ({
   workspaceApi: {},
   workbenchApi: {
     uploadFiles: vi.fn(),
+    saveCode: vi.fn(),
   },
 }));
 
@@ -159,5 +160,29 @@ describe("uploadFiles", () => {
     useStore.setState({ currentSession: SESSION } as never);
     await useStore.getState().uploadFiles([]);
     expect(workbenchApi.uploadFiles).not.toHaveBeenCalled();
+  });
+});
+
+// #87 follow-up: uploads and editor saves are Activity events server-side, and
+// with no run active nothing polls the feed, so the store has to pull it in.
+describe("user writes refresh the Activity feed", () => {
+  it("an upload reloads activity", async () => {
+    const loadActivity = vi.fn().mockResolvedValue(undefined);
+    useStore.setState({ invalidateDirs: vi.fn(), refreshWorkspace: vi.fn(), loadActivity } as never);
+    vi.mocked(workbenchApi.uploadFiles).mockResolvedValue({
+      ok: true,
+      uploaded: ["alu.v"],
+      manifest: manifest(["alu.v"]),
+    } as never);
+    await useStore.getState().uploadFiles([new File(["x"], "alu.v")]);
+    expect(loadActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("an editor save reloads activity", async () => {
+    const loadActivity = vi.fn().mockResolvedValue(undefined);
+    useStore.setState({ loadCodeFiles: vi.fn().mockResolvedValue(undefined), codeFiles: [], loadActivity } as never);
+    vi.mocked(workbenchApi.saveCode).mockResolvedValue({ ok: true, manifest: manifest(["alu.v"]) } as never);
+    await useStore.getState().saveCodeFile("alu.v", "module alu; endmodule");
+    expect(loadActivity).toHaveBeenCalledTimes(1);
   });
 });

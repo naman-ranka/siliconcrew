@@ -31,6 +31,33 @@ LATEST_FILENAME = "LATEST"
 RUN_META_FILENAME = "run_meta.json"
 SIM_LOG_FILENAME = "sim.log"
 
+# Wall-clock budget, in seconds, for EACH of a run's two steps (compile, then
+# simulate), so one call can take up to twice this. 60 s fits an RTL unit test.
+# A gate-level run of the same testbench is often 10-100x slower (every cell is
+# a UDP), so post_synth defaults higher. A caller that knows its testbench is
+# long can ask for more, up to SIM_TIMEOUT_MAX; a call that long will outlast
+# the tool-call limit of some MCP clients (about 120 s for Codex).
+def _env_seconds(name: str, default: int) -> int:
+    """A positive int from the environment, else the default (never raises at import)."""
+    try:
+        value = int(str(os.environ.get(name, "")).strip())
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+SIM_TIMEOUT_DEFAULT = _env_seconds("SC_SIM_TIMEOUT", 60)
+SIM_TIMEOUT_POST_SYNTH = _env_seconds("SC_SIM_TIMEOUT_POST_SYNTH", 110)
+SIM_TIMEOUT_MAX = _env_seconds("SC_SIM_TIMEOUT_MAX", 900)
+
+
+def resolve_sim_timeout(mode: str, requested: Optional[int] = None) -> int:
+    """Seconds a run may take: the request (capped at SIM_TIMEOUT_MAX), else the mode's default."""
+    if requested is not None and int(requested) > 0:
+        return min(int(requested), SIM_TIMEOUT_MAX)
+    default = SIM_TIMEOUT_POST_SYNTH if mode == "post_synth" else SIM_TIMEOUT_DEFAULT
+    return min(default, SIM_TIMEOUT_MAX)
+
 _ALLOC_LOCK = threading.Lock()
 #: Guards the load-modify-save of ``sim_runs/index.json``, exactly as
 #: ``synthesis_manager._INDEX_LOCK`` guards its own. Simulations became
@@ -326,7 +353,7 @@ def run_sim_isolated(
     # None/"" = resolve from the manifest's passMarker, then the default.
     # An explicit marker still wins (dev#44 precedence chain).
     pass_marker: Optional[str] = None,
-    timeout: int = 60,
+    timeout: Optional[int] = None,
     parent_run_id: Optional[str] = None,
     _runner=run_simulation,
 ) -> Dict[str, Any]:
@@ -407,6 +434,7 @@ def run_sim_isolated(
 
     created_at = _now_iso()
     log_abs = os.path.join(run_dir, SIM_LOG_FILENAME)
+    timeout = resolve_sim_timeout(mode, timeout)
     sim_result = _runner(
         verilog_files=abs_files,
         top_module=top_module,
@@ -451,6 +479,13 @@ def run_sim_isolated(
             "firstFailureLine": sim_result.get("first_failure_line"),
             "timeNs": _extract_time_ns(sim_result.get("first_failure_line")),
         }
+        if failure["type"] == "timeout":
+            failure["hint"] = (
+                f"Stopped at the {timeout} s limit. A hung testbench (no $finish, a "
+                "clock that never toggles) times out at any limit; a long one (many "
+                "vectors, a gate-level run) finishes if you rerun with timeout_sec, "
+                f"up to {SIM_TIMEOUT_MAX}."
+            )
 
     # The x-blind pass (rule R1). `x !== x` is FALSE in Verilog, so a testbench
     # that compares a checked output against an undefined expected value counts
@@ -491,6 +526,8 @@ def run_sim_isolated(
         "passMarkerFound": bool(sim_result.get("pass_marker_found")),
         "passMarker": sim_result.get("pass_marker") or pass_marker or "",
         "failure": failure,
+        # The budget this run had (compile and simulate each), in seconds.
+        "timeoutSec": timeout,
         # Honest echo of what post-synth resolution actually ran (invariant #4):
         # which run, which gate netlist (workspace-relative), which stdcell set.
         # The IDE renders it; the agent (which can't see the tree) reasons on it.
@@ -501,6 +538,8 @@ def run_sim_isolated(
         # stdcell_cache_missing -> a bootstrap action the IDE/agent can invoke).
         "outcome": sim_result.get("outcome") or sim_status_to_outcome(sim_result.get("status")),
         "recovery": sim_result.get("recovery"),
+        "stdcellBootstrapAttempted": sim_result.get("stdcell_bootstrap_attempted"),
+        "stdcellBootstrapResult": sim_result.get("stdcell_bootstrap_result"),
         "compileCommand": sim_result.get("compile_command") or "",
         "simCommand": sim_result.get("sim_command") or "",
         # raw log surfaces for the console (not part of the frozen RunBase, but

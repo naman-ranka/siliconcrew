@@ -4,6 +4,11 @@ Python-centric glue for running the **CVDP** (Chip Verification & Design Problem
 through the generic [`bench-orchestrator`](../bench-orchestrator), with no CVDP datasets or cocotb
 details leaking into the orchestrator itself.
 
+> 🧪 **Measuring a change? Use [`bench.py`](bench/README.md)** — the reproducible regression harness:
+> pinned image + toolchain check, grader calibration, per-problem leak gating and logs, `results.json` +
+> `results.md`, and `compare` against the July 60/92 baseline. The scripts below remain the record of
+> how that baseline was produced.
+
 > ⚠️ **GRADING: use `regrade_docker.py`, NOT `replay_cvdp_harness.py`.** The latter is a Windows-native
 > cocotb shim that produces **untrustworthy verdicts** (verified ~half wrong). The trustworthy validator
 > grades in the official CVDP reference container `ghcr.io/hdl/sim/osvb`. See

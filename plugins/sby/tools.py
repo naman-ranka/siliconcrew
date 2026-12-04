@@ -34,6 +34,11 @@ def sby_tool(sby_file: str) -> str:
       * Put your `assert property (...)` (and any `assume`) in a thin formal harness module that
         instantiates the DUT — or inline in the DUT under `ifdef FORMAL`.
       * Engine: use `smtbmc z3` (z3 is the installed solver). boolector/yices are NOT available.
+      * Open Yosys cannot parse clocked concurrent SVA. The tool rewrites the common subset for
+        you (assert/assume/cover property with @(posedge clk), disable iff, |-> / |=> over
+        fixed ##N sequences, $rose/$fell/$stable/$changed, default clocking, property blocks
+        without ports). Ranged delays ##[m:n], [*n], [->n], throughout, until and
+        s_eventually are NOT supported: the reply names the line; use immediate asserts.
       * `[files]` paths are resolved from the workspace root — list them workspace-relative
         (e.g. `rtl/dut.sv`, `verif/dut_formal.sv`). (The tool also auto-resolves/normalizes these.)
     Minimal example — dut_formal.sby:
@@ -70,6 +75,13 @@ def sby_tool(sby_file: str) -> str:
     result = run_sby(abs_file, cwd=workspace)
     status = result["status"]
     tail = ((result.get("stdout") or "") + "\n" + (result.get("stderr") or "")).strip()[-600:]
+    # The normalizer's notes lead the reply: the 600-char tail cuts them off,
+    # and a note saying WHICH SVA construct open Yosys cannot read is the
+    # most useful line an ERROR can carry.
+    sva_notes = [n for n in (result.get("notes") or []) if "SVA" in n or "Yosys" in n
+                 or "property" in n or "sequence" in n]
+    if sva_notes:
+        tail = "Notes:\n" + "\n".join(f"  - {n}" for n in sva_notes) + "\n" + tail
 
     if status == "PASS":
         return f"SBY Formal PASSED ✅ — property proven.\nOutput:\n{tail}"

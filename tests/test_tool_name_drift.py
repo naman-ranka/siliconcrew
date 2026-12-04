@@ -394,6 +394,7 @@ BENIGN: Dict[str, str] = {
     "rm_rf": "deliberately unknown tool in the /invoke 404 test (test_workbench_v2_api.py)",
     "synthesis_run": "SYSTEM pseudo-tool on run-completion events (attempt_logger), never a registry tool",
     "configure_tool_filter": "docs/TOOL_DESIGN_DECISIONS.md records it as REMOVED — deliberate history",
+    "run_isolated_simulation": "the simulation tool's former name as it appears in RECORDED attempt_events.jsonl (examples/*); bench calibration reads those historical logs",
 }
 
 # Dead references that ALREADY exist on this branch. Not fixed here on purpose

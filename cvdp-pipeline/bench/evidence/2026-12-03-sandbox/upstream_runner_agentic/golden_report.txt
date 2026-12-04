@@ -1,0 +1,9 @@
+=== Overall Problem Statistics ===
++-------------------+---------+
+| Total Problems    | 1       |
++-------------------+---------+
+| Passed Problems   | 1       |
++-------------------+---------+
+| Failed Problems   | 0       |
++-------------------+---------+
+| Problem Pass Rate | 100.00% |
