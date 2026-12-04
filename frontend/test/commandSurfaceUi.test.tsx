@@ -111,6 +111,18 @@ describe("CommandSurface — rail filter + keyboard (W6)", () => {
     expect(screen.getByLabelText("tool call payload")).toBeInTheDocument();
   });
 
+  it("reopening selects the surviving query so typing replaces it, not appends to it", () => {
+    render(<CommandSurface />);
+    fireEvent.change(filter(), { target: { value: "manifest" } });
+    act(() => useWorkbenchUiStore.setState({ commandSurfaceOpen: false }));
+    act(() => useWorkbenchUiStore.setState({ commandSurfaceOpen: true }));
+    const input = filter() as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect(input.value).toBe("manifest");
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("manifest".length);
+  });
+
   it("↑/↓ move the selection through the filtered list (wrapping); Enter snaps to the first match", () => {
     render(<CommandSurface />);
     // Initial selection is synth.
