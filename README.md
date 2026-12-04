@@ -16,7 +16,7 @@
 
 https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
 
-One prompt, one real agent run (Claude Opus 5.5): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled. [Notes](docs/DEMO_VIDEO.md)
+One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
 
 ---
 
