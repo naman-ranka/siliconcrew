@@ -56,7 +56,7 @@ def test_openai_non_gpt5_keeps_temperature(monkeypatch):
     assert getattr(llm, "temperature", None) == 0.2
 
 
-@pytest.mark.parametrize("model_name", ["claude-opus-4-8", "claude-sonnet-5"])
+@pytest.mark.parametrize("model_name", ["claude-opus-4-8", "claude-sonnet-5", "claude-opus-5-5", "claude-sonnet-5-5"])
 def test_anthropic_new_models_skip_temperature(monkeypatch, model_name):
     """Opus 4.7+/Sonnet 5 reject sampling params — sending temperature 400s
     ('`temperature` is deprecated for this model')."""
