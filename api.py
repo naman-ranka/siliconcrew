@@ -498,7 +498,7 @@ async def lifespan(app: FastAPI):
         # serves 2026-07-28 clients (no session, no handshake) and 2025-era
         # clients statelessly, so a client reusing its connection after a
         # Cloud Run revision swap is answered instead of refused (F9c/F15).
-        # See tests/test_mcp_preinit_error_mapping.py.
+        # See tests/test_mcp_stateless_http.py.
         mcp_run_context = mcp_session_manager.run()
         await mcp_run_context.__aenter__()
         app.state.mcp_run_context = mcp_run_context

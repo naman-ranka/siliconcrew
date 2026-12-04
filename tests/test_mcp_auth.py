@@ -256,7 +256,7 @@ def _app(settings: FakeSettings):
 
     The ``/echo`` route stands in for the MCP handler, reading the per-request
     identity off ``request.state`` exactly as ``call_tool`` does via
-    ``request_context.request.state``.
+    the handler ctx's ``request.state``.
     """
 
     async def echo(request):
@@ -341,7 +341,7 @@ def test_scope_state_is_shared_between_request_objects():
     """The middleware stashes identity on ``scope['state']``; the MCP transport
     builds a *fresh* ``Request`` from the same scope. This asserts both Request
     objects see the same state — the exact mechanism that carries per-request
-    identity into ``call_tool`` (request_context.request.state)."""
+    identity into ``call_tool`` (the handler ctx's request.state)."""
     from starlette.requests import Request
 
     scope = {"type": "http", "headers": [], "method": "GET", "path": "/mcp"}

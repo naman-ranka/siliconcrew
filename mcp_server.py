@@ -413,6 +413,19 @@ class RTLDesignMCPServer:
         state = getattr(request, "state", None) if request is not None else None
         return getattr(state, MCP_IDENTITY_STATE_KEY, None) if state is not None else None
 
+    def client_capabilities(self):
+        """The calling client's declared capabilities, or ``None`` outside a call.
+
+        One answer for both protocol eras: a 2025 client declares them once in
+        ``initialize``; a 2026-07-28 client sends them in every request's
+        ``_meta`` (``io.modelcontextprotocol/clientCapabilities``). The SDK
+        folds both into ``ctx.session.client_capabilities``. Gate optional
+        features (MCP Apps, extensions) on this, never on initialize alone.
+        """
+        ctx = _REQUEST_CTX.get()
+        session = getattr(ctx, "session", None) if ctx is not None else None
+        return getattr(session, "client_capabilities", None) if session is not None else None
+
     # --- The session tools' host (see src/tools/wrappers.py's session tools) ---
     # ``session_manager``, ``current_session`` and ``bound_session`` are the
     # attributes above; these three are the rest of that contract. Public
@@ -548,6 +561,8 @@ class RTLDesignMCPServer:
                     raise MCPError(INVALID_PARAMS, f"Unknown tool: {params.name}")
                 try:
                     content = await self.call_tool(params.name, params.arguments)
+                except MCPError:
+                    raise  # a deliberate protocol error keeps its JSON-RPC code
                 except Exception as exc:
                     # v1 turned any handler exception into an isError result;
                     # v2 would turn it into a JSON-RPC error the model never

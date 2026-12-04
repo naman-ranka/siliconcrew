@@ -163,3 +163,30 @@ def test_2026_request_identity_reaches_the_tool(server, monkeypatch):
     text = _payload(response)["result"]["content"][0]["text"]
     assert alice in text
     assert "bob_design" not in text
+
+
+def test_client_capabilities_are_read_in_both_eras(server, monkeypatch):
+    """Optional features gate on what the CALLER declared. A 2025 client
+    declares capabilities in initialize; a 2026 client on every request.
+    ``client_capabilities()`` must see both, through one seam."""
+    from mcp import Client
+
+    seen = []
+    original = server.list_tools
+
+    async def spy():
+        seen.append(server.client_capabilities())
+        return await original()
+
+    monkeypatch.setattr(server, "list_tools", spy)
+
+    async def main(mode):
+        async with Client(server.server, mode=mode) as client:
+            await client.list_tools()
+
+    for mode in ("legacy", "auto"):
+        asyncio.run(main(mode))
+    assert len(seen) == 2
+    assert all(caps is not None for caps in seen), seen
+    # Outside a call there is no caller.
+    assert server.client_capabilities() is None
