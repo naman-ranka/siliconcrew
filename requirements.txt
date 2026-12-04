@@ -19,7 +19,8 @@ psycopg-pool>=3.2.0
 mcp[cli]>=1.0.0,<2
 streamlit>=1.40.1
 gradio>=4.0.0
-fastapi>=0.109.0,<0.165.1  # 0.165.1 calls opentelemetry get_logger() with args no opentelemetry-api release accepts; every request raises TypeError
+fastapi>=0.109.0
+opentelemetry-api<1.46  # 1.46.0 changed _logs.get_logger(); fastapi 0.165.x telemetry calls the old signature and every request raises TypeError
 uvicorn[standard]>=0.27.0
 websockets>=12.0
 watchdog
