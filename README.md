@@ -12,6 +12,14 @@
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
+
+One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
+
+---
+
 ## Overview
 
 SiliconCrew is a research prototype that explores the use of Large Language Models (LLMs) as autonomous agents for digital hardware design. Given a natural language specification, the agent generates synthesizable RTL, writes self-checking testbenches, iterates on verification failures using waveform analysis, and produces physical design outputs through the OpenROAD flow.
