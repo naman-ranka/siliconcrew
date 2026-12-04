@@ -56,6 +56,7 @@ from src.tools.wrappers import (
 )
 from src.utils.session_context import SessionContext, session_scope
 from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
@@ -187,7 +188,7 @@ class RTLDesignMCPServer:
         base_dir = os.path.dirname(os.path.abspath(__file__))
         workspace_dir = os.environ.get("RTL_WORKSPACE") or os.path.join(base_dir, "workspace")
         workspace_dir = os.path.abspath(workspace_dir)
-        _data_dir = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+        _data_dir = data_dir()
         os.makedirs(_data_dir, exist_ok=True)
         db_path = os.path.join(_data_dir, "state.db")
         
@@ -370,6 +371,10 @@ class RTLDesignMCPServer:
             return resolve_workspace_path(
                 session_id, fallback=self.session_manager.get_workspace_path
             )
+        except AttachedFolderMissing:
+            # An attached folder that is gone must be reported, never papered
+            # over with the empty placeholder path (self-host attach, L6).
+            raise
         except Exception:
             return self.session_manager.get_workspace_path(session_id)
 
@@ -854,7 +859,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # vanished on a cold instance or landed on never-synced instance disk
         # (invariants 3 + 9). Cost stated plainly: on a cold hosted session
         # the "started" card appears after hydration, not before.
-        active_workspace = self.workspace_path(active_session)
+        try:
+            active_workspace = self.workspace_path(active_session)
+        except AttachedFolderMissing as exc:
+            return [TextContent(type="text", text=f"❌ {exc}")]
         identity = self._current_identity()
         uid = auth_engine.scoped_user_id(identity)
 

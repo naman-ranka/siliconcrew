@@ -44,6 +44,7 @@ from src.model_catalog import (
 from src.utils.session_manager import SessionManager
 from src.utils.session_context import SessionContext, set_current_session, session_scope
 from src.utils.paths import is_within
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.platform_engines.workspace_provider import get_workspace_provider
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines.identity import Action, AuthError, Identity
@@ -79,7 +80,7 @@ load_dotenv()
 
 BASE_DIR = os.path.dirname(__file__)
 WORKSPACE_DIR = os.environ.get("RTL_WORKSPACE") or os.path.join(BASE_DIR, "workspace")
-_DATA_DIR = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+_DATA_DIR = data_dir()
 os.makedirs(_DATA_DIR, exist_ok=True)
 DB_PATH = os.path.join(_DATA_DIR, "state.db")
 
@@ -560,6 +561,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.exception_handler(AttachedFolderMissing)
+async def _attached_folder_missing(request, exc: AttachedFolderMissing):
+    """An attached session whose folder is gone: a plain 409, never a 500 and
+    never a silent fallback to the empty placeholder (self-host attach, L6)."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 # CORS for the Next.js frontend. The browser now talks to the backend directly
 # (cross-origin), so the deployed frontend origin must be allowed. Local dev is
 # always permitted; extra origins come from CORS_ALLOW_ORIGINS (comma-separated)
@@ -806,7 +814,7 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
             # stat is resolved LAZILY: paid only for a legacy row whose stored
             # source_template is empty, never once per session.
             source_template=_source_template(
-                meta, lambda sid=session_id: session_manager.get_workspace_path(sid)
+                meta, lambda sid=session_id, row=meta: session_manager.workspace_path_for_row(sid, row)
             ),
         ))
 
@@ -1969,7 +1977,12 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
     # artifact read isn't a cold full download — and F6: off the event loop so a
     # cold hydration doesn't block the accept / other connections.
     _ws_provider = get_workspace_provider()
-    workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    try:
+        workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    except AttachedFolderMissing as exc:
+        await websocket.send_json({"type": "error", "error": str(exc), "code": "attached_folder_missing"})
+        await websocket.close()
+        return
 
     # Bind this connection's task to its session/workspace/identity. Each
     # WebSocket runs in its own asyncio task, so this contextvar is task-local

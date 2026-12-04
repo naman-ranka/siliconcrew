@@ -116,7 +116,15 @@ class SessionManager:
         else:
             if not os.path.exists(self.base_dir):
                 return []
-            result = [r for r in rows if os.path.isdir(os.path.join(self.base_dir, r["session_id"]))]
+            # An attached session (self-host) keeps its row even if its empty
+            # base_dir placeholder was removed: its workspace is the attached
+            # folder, so it must never become stuck-invisible (and therefore
+            # undeletable/undetachable) because of a missing placeholder.
+            result = [
+                r for r in rows
+                if r.get("attached_root")
+                or os.path.isdir(os.path.join(self.base_dir, r["session_id"]))
+            ]
         result.sort(key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
         return result
 
@@ -283,6 +291,13 @@ class SessionManager:
         """
         self._store.set_source_template(session_id, value, user_id=user_id)
 
+    def set_attached_root(self, session_id, root, user_id=None):
+        """Record (or clear, with ``None``) the user folder an attached session's
+        workspace IS. Owner-scoped passthrough. The ``base_dir/<session_id>``
+        placeholder stays where it is and stays empty: deleting the session
+        removes only that placeholder, never the attached folder."""
+        self._store.set_attached_root(session_id, root, user_id=user_id)
+
     def update_session_stats(self, session_id, input_t, output_t, cached_t, cost, user_id=None):
         """Updates token stats and bumps updated_at for a session."""
         self._store.update_stats(
@@ -375,7 +390,35 @@ class SessionManager:
             drop()
 
     def get_workspace_path(self, session_id):
+        """The LOGICAL workspace of ``session_id``: ``base_dir/<session_id>``,
+        or, for a self-host attached session, the attached folder.
+
+        Read defensively: an injected store without the column (or a fake
+        without ``get_session``) is a normal session. Hosted never consults it
+        (attach is self-host only). A real store error propagates."""
+        row = None
+        if session_id and not self._hosted():
+            get = getattr(self._store, "get_session", None)
+            if callable(get):
+                row = get(session_id)
+        return self.workspace_path_for_row(session_id, row)
+
+    def workspace_path_for_row(self, session_id, row):
+        """Same answer as :meth:`get_workspace_path` from an already-fetched
+        session row (no query): list endpoints must stay N+1-free."""
+        root = (row or {}).get("attached_root")
+        if root and not self._hosted():
+            return root
         return os.path.join(self.base_dir, session_id)
+
+    @staticmethod
+    def _hosted() -> bool:
+        try:
+            from src.platform_engines.settings import get_settings
+
+            return bool(get_settings().hosted)
+        except Exception:
+            return False
 
     # -------------------------------------------------------------------------
     # Chat thread methods (a chat = a LangGraph thread_id; many per workspace)
