@@ -274,6 +274,10 @@ resource "google_cloud_run_v2_service" "backend" {
     # cold-downloading. Pairs with startup_cpu_boost below; set
     # backend_min_instances=1 to also keep one instance always warm.
     session_affinity = true
+    # Gen2 (full Linux kernel ABI) so the native tool sandbox can create the
+    # user/pid/net namespaces it confines agent-run simulators with
+    # (src/platform_engines/sandbox.py). Hosted tools refuse to run without it.
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     # WebSocket chat rides a long-lived HTTP request; the Cloud Run default
     # (300s) kills it 5 minutes into a synthesis run even with heartbeats.
     # Raise to 1h — the frontend reconnects + reconciles beyond that.
