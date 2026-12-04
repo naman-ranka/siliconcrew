@@ -12,7 +12,9 @@ import shutil
 import pytest
 
 import src.platform_engines.tool_engine as te
-from src.tools.run_sby import run_sby
+from src.plugins import plugin_module
+
+run_sby = plugin_module("sby", "engine").run_sby   # the sby plugin's engine (was src/tools/run_sby.py)
 
 
 class SbyLikeEngine:
@@ -152,7 +154,7 @@ def test_trace_path_outside_the_run_dir_is_not_copied(tmp_path):
 
 
 def test_sby_tool_message_names_tasks_failure_and_waveform():
-    from src.tools.wrappers import _sby_detail
+    _sby_detail = plugin_module("sby", "tools")._sby_detail
 
     result = {"tasks": {"cov": "PASS", "bmc": "FAIL"},
               "traces": [{"task": "bmc", "kind": "counterexample",
