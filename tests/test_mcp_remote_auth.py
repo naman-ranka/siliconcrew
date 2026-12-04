@@ -16,8 +16,24 @@ import pytest
 
 pytest.importorskip("langgraph")
 
-from mcp.server.lowlevel.server import request_ctx  # noqa: E402
 
+import mcp_server as _mcp_module  # noqa: E402
+
+
+class _RequestCtx:
+    """The in-flight request context, as the SDK v2 handlers bind it (v1 kept
+    it in mcp.server.lowlevel.server.request_ctx). Looked up on the module at
+    call time: other tests ``importlib.reload(mcp_server)``, which replaces the
+    ContextVar the server reads."""
+
+    def set(self, value):
+        return _mcp_module._REQUEST_CTX.set(value)
+
+    def reset(self, token):
+        token.var.reset(token)
+
+
+request_ctx = _RequestCtx()
 from mcp_server import RTLDesignMCPServer  # noqa: E402
 from src.platform_engines.auth import LOCAL_IDENTITY  # noqa: E402
 from src.platform_engines.identity import Identity  # noqa: E402

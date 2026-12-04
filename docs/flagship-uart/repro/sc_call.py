@@ -3,17 +3,14 @@
 usage: python sc_call.py TOOL '{"arg": ...}'   |  sc_call.py --list
 """
 import asyncio, json, os, sys, time
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp import Client  # mcp>=2: speaks 2026-07-28, falls back to 2025 servers
 
 URL = os.environ.get("SC_MCP_URL", "http://127.0.0.1:8765/mcp")
 LOG = os.environ.get("SC_TRANSCRIPT", "mcp_tool_calls.jsonl")
 
 
 async def main():
-    async with streamablehttp_client(URL) as (r, w, _):
-        async with ClientSession(r, w) as s:
-            await s.initialize()
+    async with Client(URL) as s:
             if sys.argv[1] == "--list":
                 tools = await s.list_tools()
                 for t in tools.tools:
@@ -29,6 +26,6 @@ async def main():
             with open(LOG, "a") as f:
                 f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                     "tool": name, "args": args, "seconds": round(dt, 2),
-                                    "is_error": bool(res.isError), "result": text}) + "\n")
+                                    "is_error": bool(res.is_error), "result": text}) + "\n")
 
 asyncio.run(main())

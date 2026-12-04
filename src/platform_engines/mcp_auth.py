@@ -15,7 +15,7 @@ the streamable-HTTP transport runs a *single* long-lived ``server.run()`` task,
 so a contextvar set in the request's ASGI task would not propagate to the handler
 task. Instead the middleware stashes the resolved identity on the request
 **scope** (``scope["state"]``); the transport rebuilds its ``Request`` from that
-same scope, so ``server.request_context.request.state`` carries the identity into
+same scope, so the MCP handler's ``ctx.request.state`` carries the identity into
 ``call_tool`` reliably. Token *crypto* still uses a standard library (PyJWT via
 :class:`~src.platform_engines.identity.WorkOSVerifier`) — nothing hand-rolled.
 """
