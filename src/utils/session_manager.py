@@ -291,6 +291,11 @@ class SessionManager:
         """
         self._store.set_source_template(session_id, value, user_id=user_id)
 
+    def list_attached_rows(self):
+        """Every session row with an attached folder, across ALL owners (the
+        one-folder-one-session check must see everyone's attachments)."""
+        return [r for r in self._store.get_all_session_rows(user_id=None) if r.get("attached_root")]
+
     def set_attached_root(self, session_id, root, user_id=None):
         """Record (or clear, with ``None``) the user folder an attached session's
         workspace IS. Owner-scoped passthrough. The ``base_dir/<session_id>``

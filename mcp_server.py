@@ -115,7 +115,9 @@ session is not this MCP connection; it is a workspace on the server holding ONE
 design block (its RTL, testbenches, spec, reports, waveforms and synthesis
 runs). Call `create_session_tool` to start a new design, or `list_sessions_tool`
 then `set_active_session` to continue an existing one; `get_current_session`
-reports which session is active. Every other tool acts on that session's
+reports which session is active. On a self-hosted server whose operator allows
+it, `attach_folder` instead makes a folder that already exists on the server's
+machine the session's workspace, used in place. Every other tool acts on that session's
 workspace, and refuses to run until one is active.
 
 These tools execute SERVER-SIDE, not in your sandbox. They read and write the

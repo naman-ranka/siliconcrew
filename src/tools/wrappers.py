@@ -1806,6 +1806,159 @@ def create_session_tool(session_name: str, model_name: Optional[str] = "claude-v
         return f"❌ Error creating session: {str(e)}"
 
 
+# What Silicon Crew may write at an attached folder's root (A4: an honest
+# pattern list, not a promise of six names). Printed by attach_folder and used
+# verbatim by the acceptance runs' `git status` check.
+ATTACH_GENERATED_PATTERNS = (
+    "manifest.json            design roles/tops (created on first use; commit it if you like)",
+    "attempt_events.jsonl     activity log: every tool call's arguments and results",
+    "attempt_log.json         activity summary",
+    "sim_runs/                one directory per simulation run",
+    "synth_runs/              one directory per synthesis run",
+    "constraints.sdc          only if absent (a hand-written one is never replaced)",
+    "<module>_spec.yaml       write_spec",
+    "<module>_report.md, design_metrics.json   generate_report_tool",
+    "<top>_schematic.json/.svg                 schematic_tool",
+    "<top>.websim.json, <top>.dashboard.html   build_interactive_sim",
+    "formal_traces/, _sc_sby_*, _sc_sva_*      formal (sby) plugin",
+    "<top>.ir, <top>.opt.ir, <top>.v           XLS plugin",
+    ".matplotlib/ and other dot-caches          analysis tools run with HOME at the folder",
+)
+
+ATTACH_GITIGNORE = (
+    "# Silicon Crew",
+    "attempt_events.jsonl",
+    "attempt_log.json",
+    "sim_runs/",
+    "synth_runs/",
+    "formal_traces/",
+    "_sc_sby_*",
+    "_sc_sva_*",
+    ".matplotlib/",
+)
+
+
+def _foreign_manifest(root: str) -> Optional[str]:
+    """Why ``<root>/manifest.json`` is not a Silicon Crew manifest, or None.
+
+    A2: read_manifest replaces an unparsable file and rewrites any dict keeping
+    only its own keys, so a web app's or another tool's manifest.json at the
+    root would be destroyed on the first get_manifest. Recognisable = a JSON
+    object with a ``files`` list."""
+    path = os.path.join(root, "manifest.json")
+    if not os.path.lexists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return "it is not valid JSON"
+    if not isinstance(raw, dict) or not isinstance(raw.get("files"), list):
+        return "it is not a Silicon Crew manifest (no 'files' list)"
+    return None
+
+
+@tool(parse_docstring=True)
+@policy(category="session", protected=False, mutates=False, async_job=False,
+        surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
+def attach_folder(path: str, session_name: Optional[str] = "") -> str:
+    """Make a folder you already have the workspace of a new session, instead of copying files into one.
+
+    Self-hosted servers only, and only for folders inside the operator's
+    SILICONCREW_ATTACH_ROOTS allow-list. The folder is used in place: tools read
+    and write it directly, and run directories (sim_runs/, synth_runs/) and a
+    manifest.json appear in it. Deleting the session later only detaches it;
+    the folder's files are never removed. One folder, one session.
+
+    Args:
+        path: Absolute path of the folder on the machine running the
+            Silicon Crew server, e.g. '/home/me/projects/uart'.
+        session_name: Name for the session. Defaults to the folder's name.
+    """
+    host = _host()
+    from src.platform_engines.settings import get_settings
+    from src.tools import manifest as manifest_mod
+    from src.utils.attached import AttachRefused, attached_roots_in, validate_attach_path
+
+    settings = get_settings()
+    if settings.hosted or settings.is_cloud_workspace:
+        return ("❌ attach_folder is only available on a self-hosted Silicon Crew server. "
+                "On this server, use create_session_tool and write your files into it.")
+    sm = host.session_manager
+    try:
+        attached = attached_roots_in(sm.list_attached_rows())
+        root = validate_attach_path(path, workspace_base=sm.base_dir, attached=attached)
+    except AttachRefused as exc:
+        return f"❌ {exc}"
+    foreign = _foreign_manifest(root)
+    if foreign:
+        return (f"❌ Refusing to attach {root}: it already has a manifest.json and {foreign}. "
+                "Silicon Crew keeps its design manifest in that file and would overwrite it. "
+                "Attach a subfolder that holds the design instead.")
+
+    name = (session_name or "").strip() or os.path.basename(root)
+    uid = host.scoped_user_id()
+    try:
+        session_id = sm.create_session(tag=name, model_name="claude-via-mcp", user_id=uid)
+    except FileExistsError:
+        return (f"❌ A session named '{name}' already exists. Pass session_name to choose "
+                "another name.")
+    except Exception as exc:
+        return f"❌ Error creating session: {exc}"
+
+    try:
+        sm.set_attached_root(session_id, root, user_id=uid)
+        # The tools resolve through the workspace provider, not this manager:
+        # confirm they agree before telling anyone it worked (fail closed).
+        resolved = host.workspace_path(session_id)
+        if os.path.realpath(resolved) != root:
+            raise RuntimeError(
+                f"this server's workspace provider resolves the session to {resolved}, "
+                f"not {root} (is RTL_DATA_DIR the same for both?)"
+            )
+        if os.path.exists(os.path.join(root, "manifest.json")):
+            # An earlier session's manifest: keep its roles, take its sessionId
+            # (read_manifest only fills an EMPTY one).
+            manifest_mod.write_manifest(root, {"sessionId": session_id}, session_id)
+        design_files = manifest_mod._list_source_files(root)
+    except Exception as exc:  # noqa: BLE001 - roll back (placeholder only), report
+        try:
+            sm.delete_session(session_id, user_id=uid)  # removes only the empty placeholder
+        except Exception:
+            pass
+        return f"❌ Could not attach {root}: {exc}"
+
+    runs = [d for d in ("sim_runs", "synth_runs") if os.path.isdir(os.path.join(root, d))]
+    lines = [
+        f"✅ Attached {root} as session '{session_id}'",
+        f"Workspace: {root}",
+        f"Design files found: {len(design_files)}"
+        + (f" ({', '.join(design_files[:8])}{', ...' if len(design_files) > 8 else ''})"
+           if design_files else ""),
+    ]
+    if runs:
+        lines.append(f"Existing run directories kept and listed: {', '.join(runs)}")
+    try:
+        host.current_session = session_id
+        lines.append("This session is now active. Paths in every tool are relative to the folder.")
+    except ActiveSessionNotSaved as exc:
+        lines.append(f"⚠️ It is NOT active: {exc}. Call set_active_session('{session_id}').")
+    lines += [
+        "",
+        "Silicon Crew may create these in the folder:",
+        *[f"  {p}" for p in ATTACH_GENERATED_PATTERNS],
+        "",
+        "Suggested .gitignore lines (Silicon Crew never edits .gitignore or .git/):",
+        *[f"  {g}" for g in ATTACH_GITIGNORE],
+        "",
+        "Notes: the file tools refuse .git/. Tools that run in docker (synthesis run dirs, "
+        "schematic, cocotb, formal, XLS) can leave root-owned files on Linux, and docker "
+        "Python analysis needs the folder writable by uid 1000. Deleting this session only "
+        "detaches it; the folder's files are never removed.",
+    ]
+    return "\n".join(lines)
+
+
 @tool(parse_docstring=True)
 @policy(category="session", protected=False, mutates=False, async_job=False,
         surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
@@ -1849,7 +2002,10 @@ def set_active_session(session_id: str) -> str:
     # uid is None → any existing session).
     if not host.session_manager.owns_session(session_id, host.scoped_user_id()):
         return f"❌ Session '{session_id}' not found."
-    workspace = host.workspace_path(session_id)
+    try:
+        workspace = host.workspace_path(session_id)
+    except Exception as exc:  # an attached folder that is gone (fail closed)
+        return f"❌ Did not switch sessions: {exc}"
 
     try:
         host.current_session = session_id
@@ -1883,7 +2039,7 @@ def get_current_session() -> str:
 @policy(category="session", protected=False, mutates=False, async_job=False,
         surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
 def delete_session_tool(session_id: str) -> str:
-    """Delete a session and all its workspace files.
+    """Delete a session and all its workspace files. A session made with attach_folder is only detached: its folder's files are never removed.
 
     Args:
         session_id: Id of the session to delete. It must not be the active one;
@@ -1894,10 +2050,16 @@ def delete_session_tool(session_id: str) -> str:
         return "❌ Cannot delete active session. Switch to another session first."
 
     try:
+        uid = host.scoped_user_id()
+        meta = host.session_manager.get_session_metadata(session_id, user_id=uid) or {}
+        attached_root = meta.get("attached_root")
         # Tenant scope (F1): pass the caller's scoped uid so the ownership guard
         # in delete_session fires. Without it a hosted user could rmtree ANY
         # tenant's workspace/chats/checkpoints by id.
-        host.session_manager.delete_session(session_id, user_id=host.scoped_user_id())
+        host.session_manager.delete_session(session_id, user_id=uid)
+        if attached_root:
+            return (f"✅ Detached session '{session_id}'. Files in {attached_root} were not "
+                    "touched (run directories and manifest.json stay there).")
         return f"✅ Deleted session '{session_id}' and all its files."
     except PermissionError:
         # Do not leak the existence of another tenant's session.
@@ -2019,6 +2181,7 @@ def read_skill(name: str, file: str = "") -> str:
 CORE_TOOLS = [
     # Session tools — a stranger's first call, so they lead the advertised list
     create_session_tool,
+    attach_folder,
     list_sessions_tool,
     set_active_session,
     get_current_session,
