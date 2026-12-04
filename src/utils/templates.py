@@ -681,6 +681,16 @@ def export_session_bundle(
     A hot path this is not: it is an offline authoring utility (also the seed for
     a future publish flow). Self-host only — see ``read_thread_messages``.
     """
+    meta = session_manager.get_session_metadata(session_id) or {}
+    if meta.get("attached_root"):
+        # v1: an attached session's workspace is the user's whole folder (a
+        # repo, often), not a curated design workspace; exporting it would
+        # copy all of it into a bundle.
+        raise ValueError(
+            f"Session '{session_id}' is attached to {meta['attached_root']}; saving an "
+            "attached folder as a template is not supported. Copy the design files into "
+            "a normal session first."
+        )
     src_ws = session_manager.get_workspace_path(session_id)
     if not os.path.isdir(src_ws):
         raise FileNotFoundError(f"Session workspace not found: {session_id}")
