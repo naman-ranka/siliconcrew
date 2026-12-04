@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import time
 from typing import Any, Literal, Optional
 from langchain_core.tools import tool
@@ -7,7 +8,6 @@ from pydantic import BaseModel, Field
 from src.tools.run_linter import files_compiled, run_linter
 from src.tools.read_waveform import read_waveform
 from src.tools.run_cocotb import run_cocotb
-from src.tools.run_sby import run_sby
 from src.tools.synthesis_manager import (
     start_synthesis_job,
     retry_pd_job,
@@ -44,51 +44,12 @@ from src.tools.manifest import RTL_EXTS
 # =============================================================================
 # Tool policy — declared AT the tool, read everywhere
 # =============================================================================
-# One rule: a tool's policy is written once, on the tool itself. Nothing else
-# in this repo may hand-maintain a list of tool names to classify them.
-#
-# Carrier: ``__tool_policy__`` on the undecorated function, which LangChain's
-# ``@tool`` keeps reachable as ``StructuredTool.func`` (already relied on by
-# ``tool_catalog.validate_and_execute``). ``BaseTool.metadata`` was the
-# alternative and was rejected on evidence: ``langchain_core.tools.tool()``
-# (1.6.0) takes no ``metadata`` argument, so it could only be assigned AFTER
-# the definition — a second site, i.e. exactly the drift this removes.
-#
-# Readers (there are no others; add one and add it here):
-#   category         -> tool_catalog.TOOL_CATEGORIES / category_of / build_catalog;
-#                       mcp_server picks Action.SYNTHESIZE vs Action.SAVE from it
-#   protected        -> tool_catalog.PROTECTED_TOOLS -> /invoke sign-in gate
-#                       (actions.py) and the MCP capability gate
-#   mutates          -> tool_catalog.MUTATING_TOOLS -> hosted workspace sync
-#                       (mcp_server, actions.run_scoped) and the catalog flag
-#   async_job        -> tool_catalog.ASYNC_TOOLS -> catalog flag; the UI renders
-#                       dispatch-then-poll instead of blocking
-#   surfaces         -> which registries a tool is in: "agent" (architect_tools),
-#                       "mcp" (mcp_tools), "ui" (Command Surface; absence is
-#                       tool_catalog.EXCLUDED_FROM_UI), "codex" (the extra tool
-#                       only a Codex-launched MCP server advertises, on top of
-#                       the mcp set)
-#   requires_session -> tool_catalog.requires_session() -> the MCP server's
-#                       session gate. False ONLY for the session tools below:
-#                       the gate fires before every call, so a tool a stranger
-#                       needs BEFORE a session exists must say so here. This is
-#                       what the gate reads instead of naming those tools.
-#   disabled_when_bound
-#                    -> mcp_server's bound-session refusal AND the codex
-#                       engine's disabled_tools. A server bound to ONE session
-#                       (Codex) cannot offer tools that create, list, switch or
-#                       delete sessions; the tools say so, the two consumers
-#                       read it.
-#   attempt_role     -> attempt_logger: which tool calls open a new attempt
-#                       (a change) and which close one (a checkpoint)
-#   attempt_parser   -> attempt_logger: how THIS tool's result fills the
-#                       attempt summary. Declared here so there is no
-#                       name-keyed dispatch chain in the logger.
-
+# The ToolPolicy dataclass, @policy decorator and surface vocabulary live in
+# src/tools/policy.py (dependency-free, so plugins can declare policy without
+# importing this module). Re-exported here unchanged: every existing import of
+# these names from src.tools.wrappers keeps working.
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Callable
 
 from src.utils.attempt_logger import (
     attempt_lint,
@@ -97,87 +58,15 @@ from src.utils.attempt_logger import (
     attempt_synthesis_metrics,
 )
 
-# Where a tool is offered. "agent" is the in-process architect's tool list;
-# "mcp" is what a default MCP connection is advertised; "ui" is the Command
-# Surface / REST /invoke; "codex" is served ONLY by a server started with
-# --codex-tools, in addition to the "mcp" set — that flag is how our own first
-# party clients start it (the Codex runtime and the benchmark harness), so it
-# means "this client asked for the extra tools", not "this client is Codex".
-SURFACE_NAMES = frozenset({"agent", "mcp", "ui", "codex"})
-ALL_SURFACES = ("agent", "mcp", "ui")
-
-# HIDDEN BY DEFAULT, and hidden from WHOM: a rare-flow or environment-dependent
-# tool that no longer costs an agent description bytes it will almost never use.
-# It is NOT deleted and NOT unreachable — a person can still run it from the
-# Command Surface, and a first-party client that started the server with
-# --codex-tools is still offered it. What it leaves is the two surfaces that pay
-# for every description on every turn: the architect's tool list, and the
-# default MCP advertisement a stranger's client caches.
-#
-# cocotb_tool and sby_tool are NOT hidden: the main use of SiliconCrew is people
-# attaching their own workflows over MCP, and a testbench-with-coverage tool and
-# a formal tool are what those workflows verify with. Their descriptions are
-# worth the bytes. Per-client narrowing is connect-time tool scoping (P6);
-# there is deliberately no runtime toggle (the last one leaked across tenants).
-HIDDEN_BY_DEFAULT = ("ui", "codex")
-
-# How a tool call moves the attempt log forward (see attempt_logger).
-ATTEMPT_ROLES = frozenset({"rtl_change", "synth_change", "checkpoint"})
-
-
-@dataclass(frozen=True)
-class ToolPolicy:
-    """Everything about a tool that is not derivable from its own schema.
-
-    Every field is required except ``disabled_when_bound`` and the two attempt
-    fields, whose honest defaults are "a session-bound server may run this" and
-    "this tool does not take part in attempt tracking". Omitting a required
-    field is a TypeError at import; omitting the whole policy is caught by
-    tests/test_tool_policy.py.
-    """
-
-    category: str
-    protected: bool
-    mutates: bool
-    async_job: bool
-    surfaces: frozenset
-    requires_session: bool
-    disabled_when_bound: bool = False
-    attempt_role: "str | None" = None
-    attempt_parser: "Callable | None" = None
-
-    def __post_init__(self):
-        if not self.category or not self.category.strip():
-            raise ValueError("ToolPolicy.category must be a non-empty category name")
-        surfaces = frozenset(self.surfaces)
-        unknown = surfaces - SURFACE_NAMES
-        if unknown:
-            raise ValueError(f"unknown surface(s) {sorted(unknown)}; known: {sorted(SURFACE_NAMES)}")
-        if not surfaces:
-            raise ValueError("a tool with no surface is unreachable — delete it instead")
-        object.__setattr__(self, "surfaces", surfaces)
-        if self.attempt_role is not None and self.attempt_role not in ATTEMPT_ROLES:
-            raise ValueError(f"unknown attempt_role {self.attempt_role!r}; known: {sorted(ATTEMPT_ROLES)}")
-
-
-def policy(**fields):
-    """Attach a :class:`ToolPolicy` to the function ``@tool`` will wrap.
-
-    Applied UNDER ``@tool`` so the attribute lands on the plain function that
-    survives as ``StructuredTool.func``::
-
-        @tool
-        @policy(category="essential", ...)
-        def read_file(filename: str) -> str: ...
-    """
-    p = ToolPolicy(**fields)
-
-    def attach(fn):
-        fn.__tool_policy__ = p
-        return fn
-
-    return attach
-
+from src.tools.policy import (  # noqa: F401  (re-exported)
+    ALL_SURFACES,
+    ATTEMPT_ROLES,
+    HIDDEN_BY_DEFAULT,
+    SURFACE_NAMES,
+    ToolPolicy,
+    policy,
+    tool_policy,
+)
 
 
 def _normalize_verilog_files_arg(verilog_files: list[str] | str) -> list[str]:
@@ -375,7 +264,7 @@ def linter_tool(
     notes = filter_notes + manifest_mod.override_drop_notes(
         "lint", manifest_mod.files_for_stage(m, "lint"), rel_files,
         compiled=files_compiled(result), engine=result.get("engine"),
-    )
+    ) + list(result.get("notes") or [])
 
     diags = result.get("diagnostics") or []
     warnings = [d for d in diags if d["severity"] == "warning"]
@@ -391,13 +280,22 @@ def linter_tool(
             return text
         return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes)
 
+    # The verdict names what was checked: a clean iverilog run is a syntax
+    # check, not a lint pass (it runs no lint rules at all).
+    syntax_only = (result.get("scope") or
+                   ("syntax" if result.get("engine") == "iverilog" else "lint")) == "syntax"
     if result["success"] and not warnings:
-        return _with_notes(f"Syntax OK. (engine: {result.get('engine')})")
+        if syntax_only:
+            return _with_notes(
+                f"Syntax OK — syntax/elaboration check only, no lint rules ran. "
+                f"(engine: {result.get('engine')})"
+            )
+        return _with_notes(f"Lint clean. (engine: {result.get('engine')})")
     if result["success"]:
         lines = "\n".join(_fmt(d) for d in warnings)
-        return _with_notes(
-            f"Lint passed with {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
-        )
+        head = (f"Syntax OK with {len(warnings)} warning(s) — syntax/elaboration check only, "
+                f"no lint rules ran" if syntax_only else f"Lint passed with {len(warnings)} warning(s)")
+        return _with_notes(f"{head} (engine: {result.get('engine')}):\n{lines}")
     lines = "\n".join(_fmt(d) for d in (errors + warnings)) or result["stderr"]
     return _with_notes(
         f"Lint FAILED — {len(errors)} error(s), {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
@@ -1011,6 +909,79 @@ def compare_pd_runs(child_run_id: str, parent_run_id: str = None) -> str:
     return json.dumps(result, indent=2)
 
 
+_RUN_ID_SAFE = re.compile(r"^(?!\.+$)[A-Za-z0-9_.-]+$")  # no ".", ".."
+
+
+@tool(parse_docstring=True)
+@policy(category="synthesis", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True)
+def run_sta(
+    run_id: str = None,
+    stage: Literal["auto", "synth", "floorplan", "place", "cts", "grt", "route", "finish"] = "auto",
+    clock_period_ns: float = None,
+    max_paths: int = 5,
+) -> str:
+    """
+    Static timing analysis (OpenSTA) on a FINISHED synthesis run, in seconds,
+    without re-running place and route. Use it to ask "would this run close at
+    a tighter clock?" (clock_period_ns), to see the actual worst paths, or to
+    time an earlier stage (e.g. after cts) when the flow stopped there.
+    Loads the stage result exactly as ORFS does (its liberty corner, SDC,
+    derates and parasitics: extracted SPEF at finish, estimated from global
+    routing at grt/route, from placement before that, none at synth) and
+    returns JSON: wns_setup_ns / tns_setup_ns
+    (signed, NOT clamped to 0 like report_wns), wns_hold_ns / tns_hold_ns,
+    min_period_ns per clock, clocks (with analyzed_period_ns for a what-if),
+    parasitics, warnings, and paths_report (the top setup paths plus the
+    worst hold path, in OpenSTA's own format). A record is kept under
+    <run>/sta/sta_NNNN/. A what-if period changes only the clocks: it does
+    not re-optimize the netlist, so a run that fails at the new period may
+    still close if re-synthesized at it.
+
+    Args:
+        run_id: Synthesis run to time. Omit for the most recent run.
+        stage: Which result to time. 'auto' takes the latest stage the run
+            produced (finish for a complete run).
+        clock_period_ns: Optional what-if clock period in ns. Every clock is
+            re-created at this period before timing. Omit to time the run's
+            own constraints.
+        max_paths: Number of worst setup paths to report (1-20).
+    """
+    from src.tools.run_sta import run_sta as _run_sta
+    from src.tools.synthesis_manager import (
+        _UNVERIFIED_CLOCK_SOURCES, _read_run_meta, get_run_dir,
+    )
+
+    workspace = get_workspace_path()
+    if run_id and not _RUN_ID_SAFE.match(run_id):
+        return json.dumps({"status": "error", "message": f"Invalid run_id '{run_id}'."}, indent=2)
+    run_dir = get_run_dir(workspace, run_id)
+    if not run_dir:
+        return json.dumps({"status": "error", "message": (
+            f"Run '{run_id}' not found." if run_id else "No synthesis run yet. Run start_synthesis first."
+        )}, indent=2)
+    meta = _read_run_meta(run_dir)
+    if str(meta.get("status", "")).lower() in ("queued", "running"):
+        return json.dumps({"status": "error", "message": (
+            f"Run '{meta.get('run_id', run_id)}' is still {meta.get('status')}. "
+            "Wait for it (get_synthesis_status) and time it when it has finished."
+        )}, indent=2)
+    platform = meta.get("platform") or manifest_mod.read_manifest(
+        workspace, session_id=current_session_id()).platform
+    result = _run_sta(
+        run_dir, platform=platform, stage=stage,
+        clock_period_ns=clock_period_ns, paths=max_paths,
+    )
+    result["run_id"] = meta.get("run_id") or os.path.basename(run_dir)
+    result["platform"] = platform
+    # A run whose clock port was guessed, not checked, may be timing the
+    # wrong net (or nothing); every reader of its timing must see that, and a
+    # what-if period re-creates the clock on the same guessed source.
+    if meta.get("clock_source") in _UNVERIFIED_CLOCK_SOURCES and meta.get("constraints_note"):
+        result.setdefault("warnings", []).insert(0, str(meta["constraints_note"]))
+    return json.dumps(result, indent=2)
+
+
 from src.tools import file_ops
 from src.tools.edit_file import replace_in_file
 
@@ -1097,6 +1068,57 @@ def edit_file(
         rel = os.path.relpath(abs_file, workspace)
         file_ops.reconcile_roles(workspace, [rel])
         result["files_changed"] = [rel]
+    return json.dumps(result, indent=2)
+
+
+@tool(parse_docstring=True)
+@policy(category="editing", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True,
+        attempt_role="rtl_change")
+def delete_file(filename: str) -> str:
+    """
+    Deletes ONE file from the workspace — the way to remove a stale or
+    duplicate source (an old copy that still declares the same module, a
+    scratch testbench) instead of emptying it with write_file, which leaves a
+    zero-byte file the manifest still lists.
+    Refuses, deleting nothing: a path outside the workspace, a directory, a
+    file that does not exist, manifest.json (use update_manifest), and files
+    under run directories (sim_runs/, synth_runs/, orfs_*) or hidden
+    directories, which are the record of past runs.
+    Returns JSON: `success`, `deleted`, `bytes`, `role` (the manifest role the
+    file had), and the manifest's `synthTop`, `simTop` and `manifestWarnings`
+    after the delete, so a removed top or testbench is visible at once.
+
+    Args:
+        filename: Workspace-relative path of the file to delete, e.g.
+            'old/counter_v1.v'. Give the path exactly; no basename guessing.
+    """
+    workspace = get_workspace_path()
+    try:
+        out = file_ops.delete_file(workspace, filename)
+    except ValueError as exc:
+        return json.dumps({"success": False, "message": str(exc)}, indent=2)
+    result = {"success": True, "deleted": out["path"], "bytes": out["bytes"], "role": out["role"]}
+    try:
+        m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
+        result["synthTop"] = m.synthTop
+        result["simTop"] = m.simTop
+        warnings = list(m.warnings)
+        # A top the user set (or that was inferred earlier) is kept by the
+        # manifest even when the file declaring it is gone. Say so here, where
+        # the cause is known, instead of letting the next run fail on it.
+        defined = manifest_mod.modules_defined_by(workspace, m, [f.path for f in m.files])
+        for key in ("synthTop", "simTop"):
+            top = getattr(m, key)
+            if top and top not in defined:
+                warnings.append(
+                    f"{key} '{top}' is no longer declared by any design file; "
+                    f"set a new one with update_manifest."
+                )
+        if warnings:
+            result["manifestWarnings"] = warnings
+    except Exception:
+        pass
     return json.dumps(result, indent=2)
 
 
@@ -1622,76 +1644,6 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
     return json.dumps(payload, indent=2)
 
 @tool(parse_docstring=True)
-@policy(category="verification", protected=True, mutates=True, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
-def sby_tool(sby_file: str) -> str:
-    """
-    Run formal verification with SymbiYosys (SBY).
-    Proves or disproves assertions/properties about a design by exploring reachable states
-    (bounded or unbounded), rather than running specific input vectors. Well suited to checking
-    invariants that should hold for all inputs: state-machine legality (one-hot, no illegal states),
-    value and occupancy bounds (a counter or FIFO level stays in range), protocol/handshake
-    properties (request held until acknowledge, no overflow/underflow), and absence of deadlock or
-    combinational loops.
-    HOW TO WRITE A WORKING SETUP (these are the common mistakes):
-      * Clocks and resets are NORMAL input ports of your design. NEVER drive a clock with $anyseq.
-        Use $anyseq / $anyconst only for free DATA inputs you want the solver to range over.
-      * Put your `assert property (...)` (and any `assume`) in a thin formal harness module that
-        instantiates the DUT — or inline in the DUT under `ifdef FORMAL`.
-      * Engine: use `smtbmc z3` (z3 is the installed solver). boolector/yices are NOT available.
-      * `[files]` paths are resolved from the workspace root — list them workspace-relative
-        (e.g. `rtl/dut.sv`, `verif/dut_formal.sv`). (The tool also auto-resolves/normalizes these.)
-    Minimal example — dut_formal.sby:
-        [options]
-        mode bmc
-        depth 20
-        [engines]
-        smtbmc z3
-        [script]
-        read -formal dut.sv
-        read -formal dut_formal.sv
-        prep -top dut_formal
-        [files]
-        rtl/dut.sv
-        verif/dut_formal.sv
-    ...with verif/dut_formal.sv:
-        module dut_formal(input clk, input rst, input [7:0] data_in);
-            wire [3:0] count;
-            dut u(.clk(clk), .rst(rst), .data_in(data_in), .count(count));
-            always @(posedge clk) assert (count <= 4'd8);   // occupancy bound holds for ALL inputs
-        endmodule
-
-    Args:
-        sby_file: Name of the .sby configuration file (e.g., 'fifo.sby') describing the design and
-            the properties to prove.
-    """
-    workspace = get_workspace_path()
-    try:
-        rel_file = resolve_workspace_file(workspace, sby_file, exts=(".sby",))
-    except FileResolutionError as exc:
-        return f"Error: {exc}"
-    abs_file = os.path.join(workspace, rel_file)
-
-    result = run_sby(abs_file, cwd=workspace)
-    status = result["status"]
-    tail = ((result.get("stdout") or "") + "\n" + (result.get("stderr") or "")).strip()[-600:]
-
-    if status == "PASS":
-        return f"SBY Formal PASSED ✅ — property proven.\nOutput:\n{tail}"
-    if status == "FAIL":
-        return f"SBY Formal FAILED ❌ — property violated (counterexample found).\nOutput:\n{tail}"
-    if status == "TIMEOUT":
-        return ("SBY DID NOT FINISH ⏱️ within the time budget — the proof is inconclusive (deepen "
-                f"incrementally or simplify the property). Output:\n{tail}")
-    if status == "ERROR":
-        return ("SBY did not complete ⚠️ — the proof engine errored (NOT a formal-verification dead end; "
-                "z3 IS available). Common causes: a clock driven by $anyseq (clocks/resets are normal "
-                "input ports — only use $anyseq for free data inputs), invalid Verilog in the formal "
-                "harness, or a missing source file in [files]. Use `[engines] smtbmc z3`, fix the harness, "
-                f"and retry.\nOutput:\n{tail}")
-    return f"SBY Run finished. Status: {status} ⚠️\nOutput:\n{tail}"
-
-@tool(parse_docstring=True)
 @policy(category="essential", protected=False, mutates=False, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True)
 def list_files_tool() -> str:
@@ -1715,81 +1667,9 @@ def list_files_tool() -> str:
         
     return "Files in workspace:\n" + "\n".join(sorted(files))
 
-# Google XLS / DSLX HLS
-@tool(parse_docstring=True)
-@policy(category="hls", protected=True, mutates=True, async_job=False,
-        surfaces=HIDDEN_BY_DEFAULT, requires_session=True)
-def run_xls_flow(
-    dslx_file: str = "",
-    top_module: str = "",
-    generator: Literal["combinational", "pipeline"] = "combinational",
-    pipeline_stages: int = 0,
-    clock_period_ps: int = 0,
-    delay_model: Literal["sky130", "asap7", "unit", ""] = "sky130",
-    module_name: str = None,
-    keep_intermediates: bool = True,
-    run_lint: bool = True,
-    use_system_verilog: bool = False,
-    stop_after: Literal["interpret", "ir", "opt", "codegen", "lint"] = "lint",
-    from_ir: str = "",
-) -> str:
-    """
-    Compiles DSLX to synthesizable Verilog end to end: interpreter and #[test]
-    checks -> IR -> optimization -> codegen -> optional lint. Every stage's
-    result comes back under `stage_results`, plus the artifacts, the generated
-    module name, and an area / critical-path-delay estimate for the optimized IR
-    (`benchmark`) — a fast way to compare two DSLX formulations without running
-    synthesis.
-    Suits algorithmic and datapath kernels — arithmetic, bit manipulation,
-    encoders/decoders, fixed-point math, filters. Treat the result as compiler
-    output: wrap it in a small adapter module rather than hand-editing it, then
-    verify it through the normal linter_tool / run_simulation flow.
-    Debugging one stage is two arguments, not four tools: `stop_after` ends the
-    run early, and `from_ir` starts it partway.
-
-    Args:
-        dslx_file: DSLX source, e.g. 'saturating_add.x'. Required unless
-            from_ir is given.
-        top_module: Top-level DSLX function or proc. Required with dslx_file;
-            it also names the IR file.
-        generator: 'combinational' emits one cycle of pure logic; 'pipeline'
-            inserts registers to meet a timing target.
-        pipeline_stages: Pipeline depth. IGNORED unless generator='pipeline'.
-        clock_period_ps: Target period in PICOseconds, not nanoseconds. IGNORED
-            unless generator='pipeline'.
-        delay_model: Timing model for scheduling AND for the area/delay
-            estimate: 'sky130', 'asap7', 'unit', or '' for the tool default.
-        module_name: Name for the generated module; defaults to top_module.
-        keep_intermediates: Keep the .ir and .opt.ir artifacts for provenance.
-        run_lint: Lint the generated Verilog before returning success.
-        use_system_verilog: Emit SystemVerilog. Leave False — the Yosys
-            synthesis path downstream expects Verilog.
-        stop_after: Stage to stop after: 'interpret' (type-check and run the
-            #[test] blocks only — the fastest way to find out whether DSLX is
-            valid), 'ir', 'opt' (includes the area/delay estimate), 'codegen'
-            or 'lint' (the default: the whole flow).
-        from_ir: Enter the flow at an existing IR file instead of compiling
-            DSLX. An '.opt.ir' — this flow's own optimized artifact — enters at
-            codegen; any other IR is optimized first.
-    """
-    from src.tools.run_xls import run_xls_flow as run_flow
-    workspace = get_workspace_path()
-    result = run_flow(
-        dslx_file=dslx_file or None,
-        top_module=top_module or None,
-        generator=generator,
-        pipeline_stages=pipeline_stages,
-        clock_period_ps=clock_period_ps,
-        delay_model=delay_model,
-        module_name=module_name,
-        keep_intermediates=keep_intermediates,
-        run_lint=run_lint,
-        use_system_verilog=use_system_verilog,
-        stop_after=stop_after,
-        from_ir=from_ir or None,
-        cwd=workspace,
-    )
-    return json.dumps(result, indent=2)
+# SymbiYosys (sby_tool) and Google XLS (run_xls_flow) are bundled PLUGINS now:
+# plugins/sby and plugins/xls. They join ALL_TOOLS below through the plugin
+# registry with exactly the name, schema and @policy they had here.
 
 
 # =============================================================================
@@ -2123,7 +2003,12 @@ def read_skill(name: str, file: str = "") -> str:
 # ONE list of the tools that exist, in the order clients see them. Which
 # surfaces each one reaches is NOT restated here — it is read off the tool's
 # own policy, so a tool can never be in a list its policy contradicts.
-ALL_TOOLS = [
+#
+# Two parts: the CORE tools defined in this file, then every tool an enabled
+# PLUGIN contributes (plugins/<name>/, docs/PLUGINS.md). Plugin tools carry the
+# same @policy and pass through every gate a core tool does; the plugin loader
+# refuses a plugin tool whose name collides with a core one.
+CORE_TOOLS = [
     # Session tools — a stranger's first call, so they lead the advertised list
     create_session_tool,
     list_sessions_tool,
@@ -2138,6 +2023,7 @@ ALL_TOOLS = [
     write_file,
     read_file,
     edit_file,
+    delete_file,
     list_files_tool,
     # Design manifest (shared source of truth with the UI)
     get_manifest,
@@ -2147,7 +2033,6 @@ ALL_TOOLS = [
     run_simulation,
     waveform_tool,
     cocotb_tool,
-    sby_tool,
     # Synthesis & Analysis
     start_synthesis,
     retry_pd,
@@ -2155,6 +2040,7 @@ ALL_TOOLS = [
     get_synthesis_metrics,
     read_stage_report,
     compare_pd_runs,
+    run_sta,
     search_logs_tool,
     schematic_tool,
     build_interactive_sim,
@@ -2162,24 +2048,19 @@ ALL_TOOLS = [
     generate_report_tool,
     # Analysis (local-only Python analysis tool)
     run_python_analysis,
-    # Google XLS HLS
-    run_xls_flow,
     # Skills — knowledge, not action; no session needed to ask what exists
     list_skills,
     read_skill,
 ]
 
 
-def tool_policy(t) -> ToolPolicy:
-    """The policy declared on a registry tool. Raises for a tool without one —
-    there is no permissive default, by design."""
-    p = getattr(getattr(t, "func", None), "__tool_policy__", None)
-    if p is None:
-        raise ValueError(
-            f"tool '{getattr(t, 'name', t)}' declares no @policy — every tool must "
-            "(see ToolPolicy above)"
-        )
-    return p
+def _plugin_tools() -> list:
+    from src.plugins import get_registry
+
+    return get_registry(reserved_names=[t.name for t in CORE_TOOLS]).tools()
+
+
+ALL_TOOLS = CORE_TOOLS + _plugin_tools()
 
 
 def tools_on_surface(surface: str) -> list:

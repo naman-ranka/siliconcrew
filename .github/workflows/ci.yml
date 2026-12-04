@@ -19,7 +19,7 @@ jobs:
     - name: Install system deps
       run: |
         sudo apt-get update
-        sudo apt-get install -y iverilog
+        sudo apt-get install -y iverilog bubblewrap
 
     - name: Install Python deps
       run: |
@@ -35,6 +35,19 @@ jobs:
         PYTHONPATH: .
       run: |
         pytest -m 'not requires_eda and not slow and not requires_services' -q
+
+    # The native tool sandbox (src/platform_engines/sandbox.py) is what keeps
+    # a user's testbench away from the hosted backend's secrets, so CI runs its
+    # end-to-end tests for real. Ubuntu 24.04 runners block unprivileged user
+    # namespaces via AppArmor; allow them for this job so bwrap can work.
+    - name: Native sandbox (bubblewrap, end to end)
+      env:
+        PYTHONPATH: .
+        NATIVE_SANDBOX: bwrap
+      run: |
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+        pytest -q tests/test_native_sandbox.py -rs
 
     - name: First-run stdcell bootstrap
       env:

@@ -74,18 +74,18 @@ def test_a_hidden_tool_keeps_its_full_policy(name):
     assert isinstance(policy.mutates, bool)
 
 
-# The nineteen tools that DO the design work. The skill tools sit beside them
+# The flow tools that DO the design work. The skill tools sit beside them
 # and are listed separately below, because they act on knowledge rather than on
 # the workspace — and because a reader counting the agent's levers should get
-# nineteen, not twenty-one.
+# the flow count, not that plus two.
 FLOW_TOOLS = {
     "write_spec", "read_spec",
-    "write_file", "read_file", "edit_file", "list_files_tool",
+    "write_file", "read_file", "edit_file", "delete_file", "list_files_tool",
     "get_manifest", "update_manifest",
     "linter_tool", "run_simulation", "waveform_tool",
     "cocotb_tool", "sby_tool",
     "start_synthesis", "retry_pd", "get_synthesis_status",
-    "get_synthesis_metrics", "read_stage_report", "compare_pd_runs",
+    "get_synthesis_metrics", "read_stage_report", "compare_pd_runs", "run_sta",
     "search_logs_tool", "generate_report_tool",
 }
 SKILL_TOOLS = {"list_skills", "read_skill"}
@@ -97,8 +97,8 @@ def test_the_agent_surface_is_the_flow_tools_plus_the_skill_pair():
     here, out loud. The skill pair was that decision: the store lives outside
     every workspace, so `read_file` cannot reach it."""
     assert _names(architect_tools) == FLOW_TOOLS | SKILL_TOOLS
-    assert len(FLOW_TOOLS) == 21
-    assert len(architect_tools) == 23
+    assert len(FLOW_TOOLS) == 23
+    assert len(architect_tools) == 25
 
 
 def test_a_default_mcp_connection_gets_the_same_set_plus_the_bootstrap():

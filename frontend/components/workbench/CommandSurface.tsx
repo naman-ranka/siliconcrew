@@ -23,6 +23,7 @@ import {
   MonitorPlay,
   Package,
   PenLine,
+  Trash2,
   RefreshCw,
   Search,
   Settings2,
@@ -95,6 +96,7 @@ export const SURFACE_ICONS: Record<string, LucideIcon> = {
   get_synthesis_status: Gauge,
   read_stage_report: ClipboardList,
   compare_pd_runs: GitCompare,
+  run_sta: Gauge,
   search_logs_tool: Search,
   schematic_tool: CircuitBoard,
   get_manifest: Settings2,
@@ -107,6 +109,7 @@ export const SURFACE_ICONS: Record<string, LucideIcon> = {
   read_file: FileText,
   list_files_tool: ListTree,
   edit_file: PenLine,
+  delete_file: Trash2,
   run_xls_flow: Package,
 };
 

@@ -1,0 +1,24 @@
+{
+  "problem": "fixed_arbiter_0001",
+  "datapoint_id": "cvdp_agentic_fixed_arbiter_0001",
+  "verdict": "FAIL",
+  "passed": 0,
+  "failed": 1,
+  "errors": 0,
+  "skipped": 0,
+  "tests": [
+    {
+      "name": "test_runner::test_areg_param[0]",
+      "outcome": "failed",
+      "time_s": 0.006,
+      "message": "subprocess.CalledProcessError: Command '['iverilog', '-o', '/code/rundir/sim_build/sim.vvp', '-s', 'fixed_priority_arbiter', '-g2012', '-f', '/code/rundir/sim_build/cmds.f', '/code/rtl/fixed_priority_arbiter.sv']' returned non-zero exit status 1."
+    }
+  ],
+  "exit_code": 1,
+  "duration_s": 0.41,
+  "patched": false,
+  "unpatched_verdict": null,
+  "missing_solution_files": [],
+  "summary": "1 failed in 0.06s",
+  "log_dir": "cvdp-pipeline/bench/evidence/2026-12-03-sandbox/calibration_example_agentic/problems/fixed_arbiter_0001/empty"
+}

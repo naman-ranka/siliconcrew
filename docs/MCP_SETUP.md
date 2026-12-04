@@ -232,10 +232,11 @@ needs before any session exists.
 - `write_spec` - Create the YAML spec (ALWAYS first!), or adopt one the user supplied with `yaml_path`
 - `read_spec` - Load existing spec
 
-### File Management (4 tools)
+### File Management (5 tools)
 - `write_file` - Create files
 - `read_file` - Read files
 - `edit_file` - Exact-text replacement or a unified diff
+- `delete_file` - Delete one file (refuses directories, run records and manifest.json)
 - `list_files_tool` - List workspace
 
 ### Design Manifest (2 tools)
@@ -255,6 +256,7 @@ needs before any session exists.
 - `get_synthesis_metrics` - extract PPA metrics
 - `read_stage_report` - one physical-design stage: the parse, or the artifact
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
+- `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
 - `search_logs_tool` - Search synthesis logs
 
 ### Reporting (1 tool)

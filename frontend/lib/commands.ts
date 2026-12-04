@@ -471,9 +471,12 @@ export async function runCommand(
             `${result.status}${engineTag} · ${nErr} error(s), ${nWarn} warning(s)` +
             warningsSuffix(manifestWarnings),
         });
+        // A clean iverilog run checked syntax only; say so instead of "Lint
+        // passed", which reads as if lint rules ran.
+        const passedTitle = result.scope === "syntax" ? "Syntax OK (no lint rules ran)" : "Lint passed";
         store.pushToast(
           result.status === "passed"
-            ? { kind: nWarn ? "info" : "success", title: `Lint passed${engineTag}${nWarn ? ` · ${nWarn} warning(s)` : ""}` }
+            ? { kind: nWarn ? "info" : "success", title: `${passedTitle}${engineTag}${nWarn ? ` · ${nWarn} warning(s)` : ""}` }
             : { kind: "error", title: `Lint failed${engineTag} · ${nErr} error(s)` }
         );
         notifyManifestWarnings(store, manifestWarnings);

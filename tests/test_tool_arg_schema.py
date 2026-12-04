@@ -144,7 +144,10 @@ def _supported_from_rejection(result: Dict[str, Any]) -> Set[str]:
 
 
 def _authorities(tmp_path) -> Dict[Tuple[str, str], Set[str]]:
-    from src.tools import run_linter, run_simulation, run_xls, synthesis_manager as sm
+    from src.plugins import plugin_module
+    from src.tools import run_linter, run_simulation, run_sta, synthesis_manager as sm
+
+    run_xls = plugin_module("xls", "engine")   # the xls plugin's engine
 
     workspace = str(tmp_path)
 
@@ -188,6 +191,8 @@ def _authorities(tmp_path) -> Dict[Tuple[str, str], Set[str]]:
         ("run_xls_flow", "generator"): set(run_xls._VALID_GENERATORS),
         ("run_xls_flow", "delay_model"): set(run_xls._VALID_DELAY_MODELS),
         ("run_xls_flow", "stop_after"): set(run_xls.STOP_AFTER_STAGES),
+        # pick_stage accepts "auto" plus exactly the stages it maps to results.
+        ("run_sta", "stage"): {"auto", *run_sta.STAGES},
     }
 
 

@@ -272,6 +272,35 @@ def skills_by_name(root: Optional[Path] = None) -> Dict[str, Skill]:
     return {s.name: s for s in discover_skills(root)}
 
 
+def builtin_skills() -> Dict[str, Skill]:
+    """The shipped layer: ``skills/`` plus every ENABLED plugin's skills.
+
+    A plugin's skills are built-ins for the plugin's lifetime — they appear when
+    it is enabled and are gone when it is not, so the index never advertises a
+    procedure for a toolchain this server cannot run (the xls-dslx-frontend
+    skill used to be offered on servers without XLS). A plugin skill may not
+    take the name of a core skill or of another plugin's skill: that is a
+    plugin error, raised here, never a silent replacement — replacement is the
+    user layer's rule, not a plugin's.
+    """
+    found = {s.name: s for s in discover_skills(SKILLS_ROOT)}
+    try:
+        from src.plugins import get_registry
+
+        dirs = get_registry().skill_dirs()
+    except ImportError:  # pragma: no cover - plugins package always ships
+        dirs = []
+    for plugin_name, directory in dirs:
+        for skill in discover_skills(directory):
+            if skill.name in found:
+                raise SkillError(
+                    f"plugin '{plugin_name}' ships skill {skill.name!r}, which another "
+                    "built-in skill already uses — rename it in the plugin"
+                )
+            found[skill.name] = skill
+    return found
+
+
 # ---------------------------------------------------------------------------
 # The second layer: a user's own skills
 # ---------------------------------------------------------------------------
@@ -393,7 +422,7 @@ def resolve_skills(user_id=_UNSET) -> SkillSet:
     from src.platform_engines.user_skill_store import get_user_skill_store, read_config
 
     owner = current_owner() if user_id is _UNSET else user_id
-    builtins = {s.name: s for s in discover_skills(SKILLS_ROOT)}
+    builtins = builtin_skills()
 
     try:
         with get_user_skill_store().open(owner) as root:
@@ -666,7 +695,7 @@ def save_user_skill(text: str, user_id=_UNSET) -> str:
 
     skill = validate_skill_text(text)
     owner = current_owner() if user_id is _UNSET else user_id
-    shipped = skills_by_name(SKILLS_ROOT).get(skill.name)
+    shipped = builtin_skills().get(skill.name)
 
     with get_user_skill_store().edit(owner) as root:
         directory = Path(root) / skill.name

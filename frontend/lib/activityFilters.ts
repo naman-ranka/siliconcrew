@@ -29,11 +29,13 @@ export const TOOL_KIND_MAP: Record<string, Exclude<ActivityToolKind, "other">> =
   get_synthesis_metrics: "synth",
   read_stage_report: "synth",
   compare_pd_runs: "synth",
+  run_sta: "synth",
   search_logs_tool: "synth",
   schematic_tool: "synth",
   write_spec: "writes",
   write_file: "writes",
   edit_file: "writes",
+  delete_file: "writes",
 };
 
 /** Bucket a backend tool name into a feed kind. */

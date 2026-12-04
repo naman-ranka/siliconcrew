@@ -53,7 +53,7 @@ function parsePolicyArgs(argText: string, surfaceSets: Record<string, string[]>)
   const mutates = bool("mutates");
   const asyncJob = bool("async_job");
   if (category === null || isProtected === null || mutates === null || asyncJob === null) {
-    throw new Error(`unparseable @policy(...) in wrappers.py: ${argText}`);
+    throw new Error(`unparseable @policy(...): ${argText}`);
   }
 
   // surfaces=<a named set> | ("agent", "mcp") | ("agent",) | frozenset({...})
@@ -62,13 +62,54 @@ function parsePolicyArgs(argText: string, surfaceSets: Record<string, string[]>)
   const surfaces =
     surfaceSets[rawSurfaces] ?? Array.from(rawSurfaces.matchAll(/"(\w+)"/g)).map((m) => m[1]);
   if (surfaces.length === 0) {
-    throw new Error(`unparseable surfaces= in wrappers.py: ${argText}`);
+    throw new Error(`unparseable surfaces=: ${argText}`);
   }
 
   return { category, protected: isProtected, mutates, asyncJob, surfaces };
 }
 
 let cached: BackendTool[] | null = null;
+
+const POLICY_PY = path.resolve(__dirname, "../../../src/tools/policy.py");
+const PLUGINS_DIR = path.resolve(__dirname, "../../../plugins");
+
+/** Every `@policy(...)`-decorated def in one Python source. */
+function parseTools(src: string, surfaceSets: Record<string, string[]>): BackendTool[] {
+  // @policy( ... ) immediately above (or a comment away from) `def <name>(`.
+  const blocks = Array.from(
+    src.matchAll(/@policy\(([\s\S]*?)\)\n(?:#[^\n]*\n)*def\s+(\w+)\s*\(/g)
+  );
+  return blocks.map(([, argText, name]) => ({ name, ...parsePolicyArgs(argText, surfaceSets) }));
+}
+
+/**
+ * Tools contributed by bundled plugins that are on by default
+ * (`plugins/<name>/siliconcrew-plugin.yaml`, `enabled_by_default: true`).
+ * Only Python-entry tools (`- module:attr`) are read: they declare `@policy`
+ * exactly like core tools. Read from the manifests rather than listed here, so
+ * a plugin that is added, removed or switched off changes this set with it.
+ */
+function bundledPluginTools(surfaceSets: Record<string, string[]>): BackendTool[] {
+  if (!fs.existsSync(PLUGINS_DIR)) return [];
+  const out: BackendTool[] = [];
+  for (const dir of fs.readdirSync(PLUGINS_DIR).sort()) {
+    const manifest = path.join(PLUGINS_DIR, dir, "siliconcrew-plugin.yaml");
+    if (dir.startsWith(".") || dir.startsWith("_") || !fs.existsSync(manifest)) continue;
+    const yaml = fs.readFileSync(manifest, "utf8");
+    if (!/^enabled_by_default:\s*true\s*$/m.test(yaml)) continue;
+    const entries = Array.from(yaml.matchAll(/^\s*-\s*([A-Za-z_][\w.]*):(\w+)\s*$/gm));
+    for (const [, mod, attr] of entries) {
+      const file = path.join(PLUGINS_DIR, dir, `${mod.replace(/\./g, "/")}.py`);
+      const tools = parseTools(fs.readFileSync(file, "utf8"), surfaceSets);
+      const tool = tools.find((t) => t.name === attr);
+      if (!tool) {
+        throw new Error(`plugin ${dir}: entry ${mod}:${attr} has no @policy def in ${file}`);
+      }
+      out.push(tool);
+    }
+  }
+  return out;
+}
 
 /** Every registered tool, exactly as the backend declares it. */
 export function backendTools(): BackendTool[] {
@@ -80,32 +121,29 @@ export function backendTools(): BackendTool[] {
     );
   }
   const src = fs.readFileSync(WRAPPERS, "utf8");
+  // Named surface sets live in src/tools/policy.py (re-exported by wrappers).
+  const surfaceSets = {
+    ...namedSurfaceSets(fs.existsSync(POLICY_PY) ? fs.readFileSync(POLICY_PY, "utf8") : ""),
+    ...namedSurfaceSets(src),
+  };
+  const core = parseTools(src, surfaceSets);
 
-  // @policy( ... ) immediately above (or a comment away from) `def <name>(`.
-  const blocks = Array.from(
-    src.matchAll(/@policy\(([\s\S]*?)\)\n(?:#[^\n]*\n)*def\s+(\w+)\s*\(/g)
-  );
-  const surfaceSets = namedSurfaceSets(src);
-  const tools = blocks.map(([, argText, name]) => ({
-    name,
-    ...parsePolicyArgs(argText, surfaceSets),
-  }));
-
-  // Cross-check against the registry list itself, so a tool the regex missed
-  // (or a tool defined but never registered) is a loud failure, not a silent
-  // hole in every completeness assertion below.
+  // Cross-check against the core registry list itself, so a tool the regex
+  // missed (or a tool defined but never registered) is a loud failure, not a
+  // silent hole in every completeness assertion below.
   const listed = Array.from(
-    /ALL_TOOLS\s*=\s*\[([\s\S]*?)\n\]/.exec(src)?.[1].matchAll(/^\s{4}(\w+),/gm) ?? []
+    /CORE_TOOLS\s*=\s*\[([\s\S]*?)\n\]/.exec(src)?.[1].matchAll(/^\s{4}(\w+),/gm) ?? []
   ).map((m) => m[1]);
-  const parsed = new Set(tools.map((t) => t.name));
+  const parsed = new Set(core.map((t) => t.name));
   const missing = listed.filter((n) => !parsed.has(n));
-  const extra = tools.map((t) => t.name).filter((n) => !listed.includes(n));
+  const extra = core.map((t) => t.name).filter((n) => !listed.includes(n));
   if (listed.length === 0 || missing.length > 0 || extra.length > 0) {
     throw new Error(
-      `wrappers.py parse disagrees with ALL_TOOLS — missing [${missing}], extra [${extra}]`
+      `wrappers.py parse disagrees with CORE_TOOLS — missing [${missing}], extra [${extra}]`
     );
   }
 
+  const tools = [...core, ...bundledPluginTools(surfaceSets)];
   cached = tools;
   return tools;
 }

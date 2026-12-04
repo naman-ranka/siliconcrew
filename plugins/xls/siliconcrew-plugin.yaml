@@ -1,0 +1,22 @@
+# Google XLS high-level synthesis — a bundled SiliconCrew plugin.
+# Format: docs/PLUGINS.md. Validate: python -m src.plugins validate plugins/xls
+schema_version: 1
+name: xls
+version: 1.0.0
+description: >-
+  Google XLS as an HLS frontend: DSLX -> IR -> optimized IR -> Verilog, with
+  per-stage results and an area/delay estimate. Ships the xls-dslx-frontend skill.
+license: Apache-2.0
+homepage: https://github.com/naman-ranka/siliconcrew/tree/main/plugins/xls
+upstream:
+  name: Google XLS
+  url: https://github.com/google/xls
+  license: Apache-2.0
+enabled_by_default: true
+runtime:
+  image: siliconcrew-xls:latest
+  dockerfile: Dockerfile
+  native_binaries: [interpreter_main, ir_converter_main, opt_main, codegen_main, benchmark_main]
+tools:
+  - tools:run_xls_flow
+skills: skills

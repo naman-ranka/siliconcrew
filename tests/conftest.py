@@ -10,6 +10,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+# No test may see the developer's own plugins (~/.siliconcrew/plugins): the
+# plugin registry is loaded when src.tools.wrappers is imported — during
+# collection, before any fixture — so isolation has to happen here, at import.
+# Tests about user plugins pass their own roots to load_registry().
+os.environ["SILICONCREW_PLUGINS_DIR"] = os.path.join(ROOT, "tests", "fixtures", "no_user_plugins")
+
 # No test may touch the developer's real app state. api.py binds DB_PATH and the
 # workspace dir at import time from these two variables, falling back to
 # ~/.siliconcrew/state.db and <checkout>/workspace, so set them before any test
@@ -18,6 +24,16 @@ _TEST_STATE = tempfile.mkdtemp(prefix="siliconcrew-tests-")
 atexit.register(shutil.rmtree, _TEST_STATE, ignore_errors=True)
 os.environ["RTL_DATA_DIR"] = os.path.join(_TEST_STATE, "data")
 os.environ["RTL_WORKSPACE"] = os.path.join(_TEST_STATE, "workspace")
+
+
+@pytest.fixture(autouse=True)
+def _native_sandbox_off_by_default(monkeypatch):
+    """The suite must not depend on whether the host has bubblewrap: tests that
+    fake ``subprocess.Popen`` would otherwise see the sandbox probe. Tests of
+    the sandbox itself (tests/test_native_sandbox.py) turn it back on."""
+    if "NATIVE_SANDBOX" not in os.environ:
+        monkeypatch.setenv("NATIVE_SANDBOX", "off")
+    yield
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,43 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-8.3.2, pluggy-1.6.0 -- /venv/bin/python3
+cachedir: /rundir/harness/.cache
+rootdir: /src
+collecting ... collected 1 item
+
+../../src/test_runner.py::test_areg_param[0] 
+-------------------------------- live log call ---------------------------------
+INFO     Icarus:runner.py:632 Running command iverilog -o /code/rundir/sim_build/sim.vvp -s fixed_priority_arbiter -g2012 -f /code/rundir/sim_build/cmds.f /code/rtl/fixed_priority_arbiter.sv in directory /code/rundir/sim_build
+INFO     Icarus:runner.py:632 Running command vvp -M /venv/lib/python3.12/site-packages/cocotb/libs -m libcocotbvpi_icarus /code/rundir/sim_build/sim.vvp -fst in directory /code/rundir/sim_build
+     -.--ns INFO     gpi                                ..mbed/gpi_embed.cpp:93   in _embed_init_python              Using Python 3.12.4 interpreter at /venv/bin/python3
+     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:79   in gpi_print_registered_impl       VPI registered
+     0.00ns INFO     cocotb                             Running on Icarus Verilog version 13.0 (stable)
+     0.00ns INFO     cocotb                             Seeding Python random module with 1796275108
+     0.00ns INFO     cocotb                             Initialized cocotb v2.0.1 from /venv/lib/python3.12/site-packages/cocotb
+     0.00ns INFO     cocotb                             Running tests
+     0.00ns INFO     cocotb.regression                  running test_fixed_priority_arbiter.test_fixed_priority_arbiter (1/1)
+                                                            Test the fixed_priority_arbiter module.
+     0.00ns INFO     test                               Starting simulation
+    50.00ns INFO     test                               Test Case 1 Passed: Single request granted correctly.
+    60.00ns INFO     test                               Test Case 2 Passed: Multiple requests handled with fixed priority.
+    70.00ns INFO     test                               Test Case 3 Passed: Priority override successful.
+    80.00ns INFO     test                               Test Case 4 Passed: No requests scenario handled correctly.
+    90.00ns INFO     test                               Test Case 5 Passed: Highest priority request wins correctly.
+   100.00ns INFO     test                               Test Case 6 Passed: Grant updates dynamically.
+   110.00ns INFO     test                               Test Case 6 Passed: Dynamic request update confirmed.
+   120.00ns INFO     test                               Test Case 7 Passed: Priority override worked dynamically.
+   130.00ns INFO     test                               Test Case 7 Passed: Priority override successfully applied during active requests.
+   170.00ns INFO     test                               Test Case 8 Passed: Reset handled correctly.
+   170.00ns INFO     test                               Simulation completed successfully
+   170.00ns INFO     cocotb.regression                  test_fixed_priority_arbiter.test_fixed_priority_arbiter passed
+   170.00ns INFO     cocotb.regression                  *****************************************************************************************************************
+                                                        ** TEST                                                     STATUS  SIM TIME (ns)  REAL TIME (s)  RATIO (ns/s) **
+                                                        *****************************************************************************************************************
+                                                        ** test_fixed_priority_arbiter.test_fixed_priority_arbiter   PASS         170.00           0.00      87253.02  **
+                                                        *****************************************************************************************************************
+                                                        ** TESTS=1 PASS=1 FAIL=0 SKIP=0                                           170.00           0.00      53551.01  **
+                                                        *****************************************************************************************************************
+INFO     Icarus:runner.py:602 Results file: /code/rundir/sim_build/test_areg_param[0].result.xml
+PASSED
+
+------------------ generated xml file: /code/rundir/junit.xml ------------------
+============================== 1 passed in 0.25s ===============================
