@@ -6,6 +6,31 @@ The MCP server now has **full session management** - just like your FastAPI back
 
 ---
 
+## Explicit session handle (recommended)
+
+Every design tool (everything except the session and skill tools) takes an
+optional `session_id` argument: the id `create_session_tool` or
+`list_sessions_tool` reports. It names the workspace for that one call and
+never changes your active session.
+
+```
+create_session_tool(session_name="counter")        -> ✅ Created session 'counter'
+write_file(session_id="counter", filename="counter.v", content="...")
+linter_tool(session_id="counter", ...)
+```
+
+Why: the MCP spec revision 2026-07-28 removed protocol-level sessions
+(`Mcp-Session-Id` and the `initialize` handshake). Cross-call state is now
+meant to travel as a server-minted handle in ordinary tool arguments
+(SEP-2567). The session id is that handle, so a client can drive two designs
+at once, and any server instance can answer any call, with no hidden pointer
+in between.
+
+Omit `session_id` and the tool falls back to the active session, exactly as
+described below, so existing clients keep working.
+
+---
+
 ## How It Works
 
 ### Architecture
