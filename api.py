@@ -26,6 +26,8 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, Tool
 # The checkpointer (sqlite self-host / pooled Postgres hosted) is engine-selected
 # in src/platform_engines/checkpointer.py; api.py imports open_checkpointer below.
 
+from src.utils.vcd_view import VCD_PARSE_CAP as _VCD_PARSE_CAP_DEFAULT, VcdParseError, parse_vcd_payload
+from src.utils.layout_view import render_layout_svg
 from src.agents.architect import (
     MODEL_NODE,
     TOOLS_NODE,
@@ -2862,124 +2864,20 @@ async def get_waveform_data(session_id: str, filename: str, _acl: Optional[str] 
     return JSONResponse(parsed, headers={"Cache-Control": cache_control})
 
 
-# VCDVCD loads the ENTIRE dump into memory and we serialize per-signal
-# transitions to JSON, so an oversized VCD stalls the request thread and blows
-# up the response. Cap BEFORE parsing and return an honest "too large" signal
-# (mirroring workspace_fs.read_smart_file's text cap) — the viewer offers the
-# raw download instead. Sim-tool VCDs are KB-MB; the "open any workspace VCD"
-# feature is what makes a hundreds-of-MB dump reachable.
-VCD_PARSE_CAP = 25_000_000  # 25 MB
+# The parse and its rationale live in src/utils/vcd_view.py (shared with the
+# MCP App view). The cap stays a module attribute here so it can be tuned.
+VCD_PARSE_CAP = _VCD_PARSE_CAP_DEFAULT
 
 
 def _parse_vcd_file(vcd_path: str, filename: str) -> dict:
-    """Parse a VCD into the viewer payload (blocking; run via asyncio.to_thread)."""
+    """Parse a VCD into the viewer payload (blocking; run via asyncio.to_thread).
+
+    The parse lives in ``src.utils.vcd_view`` (shared with the MCP App view);
+    this wrapper keeps the route's HTTP 500 contract and its module-level cap.
+    """
     try:
-        size = os.path.getsize(vcd_path)
-    except OSError:
-        size = 0
-    if size > VCD_PARSE_CAP:
-        # Honest too-large payload: same key shape as the success path so the
-        # viewer can branch on ``tooLarge`` without crashing on missing fields.
-        return {
-            "filename": filename,
-            "tooLarge": True,
-            "size": size,
-            "endtime": None,
-            "timescale": None,
-            "unitSeconds": None,
-            "signalCount": 0,
-            "signals": [],
-        }
-    try:
-        from vcdvcd import VCDVCD
-
-        vcd = VCDVCD(vcd_path)
-        signals = vcd.get_signals()
-        endtime = vcd.endtime
-        # Resolve the VCD time unit so the frontend can place a failure cursor
-        # (which is given in ns) at the right x — VCDs dump in their own ticks
-        # (ps when the TB declares `timescale 1ns/1ps`, otherwise raw).
-        timescale = None
-        unit_seconds = None
-        _UNIT_S = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
-        try:
-            ts = getattr(vcd, "timescale", None)
-            if isinstance(ts, dict):
-                unit = str(ts.get("unit") or "").lower()
-                mag = float(ts.get("magnitude") or 1)
-                if unit in _UNIT_S:
-                    unit_seconds = mag * _UNIT_S[unit]
-                    timescale = f"{int(mag) if mag == int(mag) else mag}{unit}"
-            elif ts:
-                timescale = str(ts)
-        except Exception:
-            timescale = None
-            unit_seconds = None
-
-        # Parse signals, PRESERVING hierarchy (scope path), width, and x/z state
-        # so the viewer can build a scope tree and show unknowns — not the old
-        # leaf-only/collapsed view that lost the dut.* vs tb.* distinction.
-        signal_data = []
-        seen = set()
-        for sig_name in signals[:128]:
-            if sig_name in seen:
-                continue
-            seen.add(sig_name)
-            try:
-                sig = vcd[sig_name]
-                tv = sig.tv
-                width = int(getattr(sig, "size", 1) or 1)
-
-                # full_name like "counter_tb.dut.count[7:0]" → scope/leaf/bus-range
-                base = sig_name.rsplit("[", 1)[0]
-                parts = base.split(".")
-                leaf = parts[-1]
-                scope = ".".join(parts[:-1]) if len(parts) > 1 else ""
-
-                times, values, values_str, x_flags = [], [], [], []
-                for t, v in tv:
-                    times.append(t)
-                    s = str(v).lower()
-                    has_x = ("x" in s) or ("z" in s)
-                    x_flags.append(has_x)
-                    values_str.append(str(v))
-                    try:
-                        cleaned = s.replace("x", "0").replace("z", "0")
-                        values.append(int(cleaned, 2) if cleaned else 0)
-                    except ValueError:
-                        values.append(0)
-
-                signal_data.append({
-                    "name": leaf,
-                    "full_name": sig_name,
-                    "scope": scope,
-                    "width": width,
-                    "isBus": width > 1,
-                    "times": times,
-                    "values": values,
-                    "valuesStr": values_str,
-                    "xFlags": x_flags,
-                })
-            except Exception:
-                continue
-
-        # Stable, hierarchy-aware ordering: by scope depth then name.
-        signal_data.sort(key=lambda s: (s["scope"].count("."), s["scope"], s["name"]))
-
-        return {
-            "filename": filename,
-            "tooLarge": False,
-            "size": size,
-            "endtime": endtime,
-            "timescale": timescale,
-            "unitSeconds": unit_seconds,  # seconds per VCD tick (None/1.0 = unknown)
-            "signalCount": len(signal_data),
-            "signals": signal_data,
-        }
-
-    except ImportError:
-        raise HTTPException(status_code=500, detail="vcdvcd library not installed")
-    except Exception as e:
+        return parse_vcd_payload(vcd_path, filename, cap=VCD_PARSE_CAP)
+    except VcdParseError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -3114,40 +3012,7 @@ async def get_layout_svg(session_id: str, filename: str, _acl: Optional[str] = D
             raise HTTPException(status_code=404, detail="Layout not found")
         cache_holder["cc"] = workspace_fs.artifact_cache_control(workspace, gds_path)
 
-        # 1) pre-rendered SVG sidecar
-        sidecar = gds_path + ".svg"
-        if os.path.exists(sidecar):
-            with open(sidecar, "r", encoding="utf-8", errors="ignore") as f:
-                return {"svg": f.read(), "cell_name": os.path.basename(filename), "cached": True}
-
-        # 2) render with gdstk if available
-        try:
-            import gdstk  # type: ignore
-        except Exception:
-            return {"error": "unsupported", "message": "Layout rendering needs gdstk (Phase 2). No pre-rendered SVG found.", "cell_name": ""}
-
-        import tempfile
-
-        try:
-            lib = gdstk.read_gds(gds_path)
-            top = lib.top_level()
-            if not top:
-                return {"error": "render_failed", "message": "No top cell in GDS.", "cell_name": ""}
-            # Render the largest top cell (the real design, not an empty wrapper).
-            cell = max(top, key=lambda c: len(c.get_polygons()))
-            polygon_count = len(cell.get_polygons())
-            if polygon_count > 2_000_000:
-                return {"error": "too_large", "message": "Layout too large to render inline.", "cell_name": cell.name}
-            # gdstk's Cell only exposes write_svg(outfile, ...) (no in-memory svg()).
-            # Render to a temp file, read it back, and return the markup inline.
-            with tempfile.TemporaryDirectory() as tmp:
-                out = os.path.join(tmp, "layout.svg")
-                cell.write_svg(out, scaling=10.0, background="#0b0e14")
-                with open(out, "r", encoding="utf-8", errors="ignore") as f:
-                    svg = f.read()
-            return {"svg": svg, "cell_name": cell.name, "polygon_count": polygon_count}
-        except Exception as e:
-            return {"error": "render_failed", "message": str(e), "cell_name": ""}
+        return render_layout_svg(gds_path, filename)
 
     payload = await asyncio.to_thread(work)
     return JSONResponse(payload, headers={"Cache-Control": cache_holder["cc"]})
