@@ -1658,22 +1658,36 @@ def list_files_tool() -> str:
     """
     Lists every file in the workspace, recursively. Includes generated run
     artifacts (synth_runs/, sim_runs/, orfs_*), so on a worked-on design this is
-    long. Use it to discover what exists; get_manifest is the design-file list.
+    long. Hidden directories (.git/, .venv/, ...), __pycache__ and node_modules
+    are skipped. Use it to discover what exists; get_manifest is the
+    design-file list.
     """
     workspace = get_workspace_path()
     if not os.path.exists(workspace):
         return "Workspace directory does not exist."
-        
+
     files = []
     for root, dirs, filenames in os.walk(workspace):
+        # Same dot-dir / vendor pruning as the manifest scan, but run
+        # directories stay listed (this tool's docstring promises them).
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _LIST_FILES_PRUNED]
         for f in filenames:
             rel_path = os.path.relpath(os.path.join(root, f), workspace)
             files.append(rel_path)
-            
+
     if not files:
         return "Workspace is empty."
-        
-    return "Files in workspace:\n" + "\n".join(sorted(files))
+
+    files.sort()
+    if len(files) > _LIST_FILES_CAP:
+        more = len(files) - _LIST_FILES_CAP
+        return ("Files in workspace (first %d of %d; %d more not shown):\n" % (_LIST_FILES_CAP, len(files), more)
+                + "\n".join(files[:_LIST_FILES_CAP]))
+    return "Files in workspace:\n" + "\n".join(files)
+
+
+_LIST_FILES_PRUNED = frozenset({"__pycache__", "node_modules"})
+_LIST_FILES_CAP = 5000
 
 # SymbiYosys (sby_tool) and Google XLS (run_xls_flow) are bundled PLUGINS now:
 # plugins/sby and plugins/xls. They join ALL_TOOLS below through the plugin

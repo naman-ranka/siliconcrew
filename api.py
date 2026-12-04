@@ -3105,6 +3105,10 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
 
         gds_files = []
         for root, dirs, files in os.walk(workspace):
+            # Run dirs stay (GDS lives in synth_runs); a git checkout's .git,
+            # venvs and node_modules are never walked (self-host attach).
+            dirs[:] = [d for d in dirs
+                       if d not in ("__pycache__", "node_modules") and not d.startswith(".")]
             for f in files:
                 if f.endswith(".gds"):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)
