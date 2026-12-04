@@ -18,6 +18,12 @@ https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
 
 One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
 
+### Use the IDE
+
+<!-- Video: drag siliconcrew-ide-video.mp4 onto this line in the github.com editor to get an inline player. -->
+
+The same tools, driven by hand in the browser IDE: lint, simulate, synthesize to a routed sky130 layout, and gate-level sim, all on one event log.
+
 ---
 
 ## Overview
