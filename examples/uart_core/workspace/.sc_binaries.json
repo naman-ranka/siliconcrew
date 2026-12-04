@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/cts_default_clk.webp",
+      "bytes": 12616,
+      "sha256": "075e555254b3b9f6ae67ca4178f35b2c76e461191186fc03916491a6efc64203"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/cts_default_clk_layout.webp",
+      "bytes": 25518,
+      "sha256": "54827bd75e939870935a95729416018fea0d03c317dd9826e100b8cda284573c"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_all.webp",
+      "bytes": 170238,
+      "sha256": "3bfb8b69bd36fada7191ea27f64a432af7dd2ef99886362ae036ecbd455b1ee1"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_clocks.webp",
+      "bytes": 20914,
+      "sha256": "27455757e2d8962526bb7e408c7e6fb3a24e2b67903f001aa728ed5f1ed22d7c"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_congestion.webp",
+      "bytes": 28364,
+      "sha256": "5aaadbefdb6c25624d1f954f10a0f85bfe299983da3199b8a3a65d2f585321c9"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_ir_drop.webp",
+      "bytes": 32988,
+      "sha256": "41a4b3285a76c0265f6b47093c1553da85c90535e28bfdcdb52b0642af619771"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_placement.webp",
+      "bytes": 30444,
+      "sha256": "68943145651714282fed0bdf00bdb24dcd5e4c76eabeac1753af8dfd5df84ca1"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_resizer.webp",
+      "bytes": 28348,
+      "sha256": "a3f7958eba84db1311410a8636e1d63222681ec2e6509a003f21d69d7303f09e"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_routing.webp",
+      "bytes": 184830,
+      "sha256": "399183c616e695448ab52fb4b6a6aae070ebe3bb396ff9d38a065ee48a96198b"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_reports/sky130hd/uart_core/base/final_worst_path.webp",
+      "bytes": 56996,
+      "sha256": "dd8f564085ea5f474294bfba1c0909381280e16018aacde4071bea73aeebc45b"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/1_1_yosys_canonicalize.rtlil",
+      "bytes": 1126246,
+      "sha256": "d69b0d783c1fa79eb2bbb34ad21acd32ebe4c2625313c8f900378d0a8f29785b"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/1_2_yosys.v",
+      "bytes": 48682,
+      "sha256": "dfa856a4ca6a22fc2e9984bc8de595aeb43705773709fbfee13d76a432faf98f"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/1_synth_lec.v",
+      "bytes": 33941,
+      "sha256": "ae50eadd699505cc188c7a8bf9639d7960c3f3dbe1d26a03bc89e202290ad233"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/4_after_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/4_before_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.def",
+      "bytes": 337307,
+      "sha256": "ec902a7ce1a8b7414253ac41cdb969bf0de9a771e8ac2214fba1c71ce337e767"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.gds",
+      "bytes": 682576,
+      "sha256": "2825f86d5298e754c34f4cfa922e9aec771b8f16b2777973559c03e8e16fec2e"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.spef",
+      "bytes": 257432,
+      "sha256": "33d508afa2dc68760b07ba3b1ef9fda3d410652e37c2e2215befd7df12f81e0c"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/6_final_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0001/orfs_results/sky130hd/uart_core/base/route.guide",
+      "bytes": 65655,
+      "sha256": "b337b9e8f945bf41b3cb19cc080b2de07abdde614fe0af382177120109e6498c"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/cts_default_clk.webp",
+      "bytes": 12616,
+      "sha256": "075e555254b3b9f6ae67ca4178f35b2c76e461191186fc03916491a6efc64203"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/cts_default_clk_layout.webp",
+      "bytes": 25518,
+      "sha256": "54827bd75e939870935a95729416018fea0d03c317dd9826e100b8cda284573c"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_all.webp",
+      "bytes": 170238,
+      "sha256": "3bfb8b69bd36fada7191ea27f64a432af7dd2ef99886362ae036ecbd455b1ee1"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_clocks.webp",
+      "bytes": 20914,
+      "sha256": "27455757e2d8962526bb7e408c7e6fb3a24e2b67903f001aa728ed5f1ed22d7c"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_congestion.webp",
+      "bytes": 28364,
+      "sha256": "5aaadbefdb6c25624d1f954f10a0f85bfe299983da3199b8a3a65d2f585321c9"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_ir_drop.webp",
+      "bytes": 32988,
+      "sha256": "41a4b3285a76c0265f6b47093c1553da85c90535e28bfdcdb52b0642af619771"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_placement.webp",
+      "bytes": 30444,
+      "sha256": "68943145651714282fed0bdf00bdb24dcd5e4c76eabeac1753af8dfd5df84ca1"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_resizer.webp",
+      "bytes": 28348,
+      "sha256": "a3f7958eba84db1311410a8636e1d63222681ec2e6509a003f21d69d7303f09e"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_routing.webp",
+      "bytes": 184830,
+      "sha256": "399183c616e695448ab52fb4b6a6aae070ebe3bb396ff9d38a065ee48a96198b"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_reports/sky130hd/uart_core/base/final_worst_path.webp",
+      "bytes": 56996,
+      "sha256": "dd8f564085ea5f474294bfba1c0909381280e16018aacde4071bea73aeebc45b"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/1_1_yosys_canonicalize.rtlil",
+      "bytes": 1126246,
+      "sha256": "d69b0d783c1fa79eb2bbb34ad21acd32ebe4c2625313c8f900378d0a8f29785b"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/1_2_yosys.v",
+      "bytes": 48682,
+      "sha256": "dfa856a4ca6a22fc2e9984bc8de595aeb43705773709fbfee13d76a432faf98f"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/1_synth_lec.v",
+      "bytes": 33941,
+      "sha256": "ae50eadd699505cc188c7a8bf9639d7960c3f3dbe1d26a03bc89e202290ad233"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/4_after_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/4_before_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/6_final.def",
+      "bytes": 337307,
+      "sha256": "ec902a7ce1a8b7414253ac41cdb969bf0de9a771e8ac2214fba1c71ce337e767"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/6_final.gds",
+      "bytes": 682576,
+      "sha256": "f6edc22401f7434f5e80fc18c48e4853985ee38c5b416f801e47358d3a32210a"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/6_final.spef",
+      "bytes": 257432,
+      "sha256": "c9cfc238d91a9d1efcffec86d97de99700774d4660e9c2bb5ae982489d89d619"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/6_final.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/6_final_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0002/orfs_results/sky130hd/uart_core/base/route.guide",
+      "bytes": 65655,
+      "sha256": "b337b9e8f945bf41b3cb19cc080b2de07abdde614fe0af382177120109e6498c"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/cts_default_clk.webp",
+      "bytes": 12616,
+      "sha256": "075e555254b3b9f6ae67ca4178f35b2c76e461191186fc03916491a6efc64203"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/cts_default_clk_layout.webp",
+      "bytes": 25518,
+      "sha256": "54827bd75e939870935a95729416018fea0d03c317dd9826e100b8cda284573c"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_all.webp",
+      "bytes": 170238,
+      "sha256": "3bfb8b69bd36fada7191ea27f64a432af7dd2ef99886362ae036ecbd455b1ee1"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_clocks.webp",
+      "bytes": 20914,
+      "sha256": "27455757e2d8962526bb7e408c7e6fb3a24e2b67903f001aa728ed5f1ed22d7c"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_congestion.webp",
+      "bytes": 28364,
+      "sha256": "5aaadbefdb6c25624d1f954f10a0f85bfe299983da3199b8a3a65d2f585321c9"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_ir_drop.webp",
+      "bytes": 32988,
+      "sha256": "41a4b3285a76c0265f6b47093c1553da85c90535e28bfdcdb52b0642af619771"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_placement.webp",
+      "bytes": 30444,
+      "sha256": "68943145651714282fed0bdf00bdb24dcd5e4c76eabeac1753af8dfd5df84ca1"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_resizer.webp",
+      "bytes": 28348,
+      "sha256": "a3f7958eba84db1311410a8636e1d63222681ec2e6509a003f21d69d7303f09e"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_routing.webp",
+      "bytes": 184830,
+      "sha256": "399183c616e695448ab52fb4b6a6aae070ebe3bb396ff9d38a065ee48a96198b"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_reports/sky130hd/uart_core/base/final_worst_path.webp",
+      "bytes": 56996,
+      "sha256": "dd8f564085ea5f474294bfba1c0909381280e16018aacde4071bea73aeebc45b"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/1_1_yosys_canonicalize.rtlil",
+      "bytes": 1126246,
+      "sha256": "d69b0d783c1fa79eb2bbb34ad21acd32ebe4c2625313c8f900378d0a8f29785b"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/1_2_yosys.v",
+      "bytes": 48682,
+      "sha256": "dfa856a4ca6a22fc2e9984bc8de595aeb43705773709fbfee13d76a432faf98f"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/1_synth_lec.v",
+      "bytes": 33941,
+      "sha256": "ae50eadd699505cc188c7a8bf9639d7960c3f3dbe1d26a03bc89e202290ad233"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/4_after_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/4_before_rsz_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final.def",
+      "bytes": 337307,
+      "sha256": "ec902a7ce1a8b7414253ac41cdb969bf0de9a771e8ac2214fba1c71ce337e767"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final.gds",
+      "bytes": 682576,
+      "sha256": "9f6984b5b66425ff5782461d51d322f5f5771854d2846f68321f0f7e8421fe5b"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final.spef",
+      "bytes": 257432,
+      "sha256": "ae6dc65bd7a6bd6048b1e89aeead377e521900f69caaeec9e7376f6f72bcf93d"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/6_final_lec.v",
+      "bytes": 37690,
+      "sha256": "3e2e94bb93bc426d0155edb99d43512059a9f553b48873c6cec69d0ce4981b76"
+    },
+    {
+      "path": "synth_runs/synth_0003/orfs_results/sky130hd/uart_core/base/route.guide",
+      "bytes": 65655,
+      "sha256": "b337b9e8f945bf41b3cb19cc080b2de07abdde614fe0af382177120109e6498c"
+    }
+  ]
+}

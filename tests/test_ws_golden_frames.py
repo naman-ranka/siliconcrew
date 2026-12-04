@@ -287,33 +287,28 @@ def test_g2_multi_tool_turn(drive):
     _assert_golden("g2_multi_tool", frames)
 
 
-def test_g3_a_raising_tool_kills_the_whole_turn(drive):
-    """Documents CURRENT behaviour, which is not obviously the behaviour we want.
+def test_g3_a_raising_tool_comes_back_as_a_tool_error(drive):
+    """A tool that RAISES no longer ends the turn.
 
-    A tool that RAISES propagates straight out of ``astream``: the turn ends on
-    an ``error`` frame and the agent never gets the failure back as a tool
-    result, so it cannot adapt or explain. The script here queues a follow-up
-    reply and that reply never happens.
-
-    Latent rather than daily: SiliconCrew's real tools return error dicts
-    instead of raising (``run_linter`` and ``run_simulation`` contain no ``raise``
-    at all), so this path is reached only by a genuine crash inside a tool -- an
-    unhandled OSError, a bad import, a docker hiccup. When that happens the user
-    loses the turn instead of getting a diagnosis.
-
-    Captured as a golden so the behaviour is visible and any change to it is
-    deliberate. Whether tool exceptions should come back as tool results belongs
-    to the tool-metadata phase, not here.
+    This golden used to document the old behaviour: the exception propagated
+    straight out of ``astream``, the turn ended on an ``error`` frame, and the
+    queued follow-up reply never happened, so the agent could neither adapt
+    nor explain. ``ToolCrashRecoveryMiddleware`` (src/agents/loop_guards.py)
+    now turns the exception into an error tool result: the socket shows a
+    tool card with the crash, the model gets it back as data, and the turn
+    finishes with the model's own text and a normal ``done`` frame.
     """
     frames = drive([
         ai("", tool_calls=[{"id": "c1", "name": "exploding_tool", "args": {"text": "kaboom"}}]),
-        ai("this reply never arrives"),
+        ai("the tool crashed; here is what I will do instead"),
     ])
-    assert [f["type"] for f in frames][-1] == "error"
-    assert not any(f["type"] == "text" for f in frames), (
-        "the agent produced text after a raising tool -- behaviour changed, "
-        "update this test and its golden deliberately"
-    )
+    types = [f["type"] for f in frames]
+    assert "error" not in types, frames
+    assert types[-1] == "done", types
+    texts = [f for f in frames if f["type"] == "text"]
+    assert texts and "crashed" in "".join(f.get("content", "") for f in texts)
+    results = [f for f in frames if f["type"] == "tool_result"]
+    assert results, frames
     _assert_golden("g3_tool_error", frames)
 
 

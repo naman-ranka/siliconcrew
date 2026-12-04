@@ -375,7 +375,7 @@ def linter_tool(
     notes = filter_notes + manifest_mod.override_drop_notes(
         "lint", manifest_mod.files_for_stage(m, "lint"), rel_files,
         compiled=files_compiled(result), engine=result.get("engine"),
-    )
+    ) + list(result.get("notes") or [])
 
     diags = result.get("diagnostics") or []
     warnings = [d for d in diags if d["severity"] == "warning"]
@@ -391,13 +391,22 @@ def linter_tool(
             return text
         return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes)
 
+    # The verdict names what was checked: a clean iverilog run is a syntax
+    # check, not a lint pass (it runs no lint rules at all).
+    syntax_only = (result.get("scope") or
+                   ("syntax" if result.get("engine") == "iverilog" else "lint")) == "syntax"
     if result["success"] and not warnings:
-        return _with_notes(f"Syntax OK. (engine: {result.get('engine')})")
+        if syntax_only:
+            return _with_notes(
+                f"Syntax OK — syntax/elaboration check only, no lint rules ran. "
+                f"(engine: {result.get('engine')})"
+            )
+        return _with_notes(f"Lint clean. (engine: {result.get('engine')})")
     if result["success"]:
         lines = "\n".join(_fmt(d) for d in warnings)
-        return _with_notes(
-            f"Lint passed with {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
-        )
+        head = (f"Syntax OK with {len(warnings)} warning(s) — syntax/elaboration check only, "
+                f"no lint rules ran" if syntax_only else f"Lint passed with {len(warnings)} warning(s)")
+        return _with_notes(f"{head} (engine: {result.get('engine')}):\n{lines}")
     lines = "\n".join(_fmt(d) for d in (errors + warnings)) or result["stderr"]
     return _with_notes(
         f"Lint FAILED — {len(errors)} error(s), {len(warnings)} warning(s) (engine: {result.get('engine')}):\n{lines}"
@@ -1100,6 +1109,57 @@ def edit_file(
     return json.dumps(result, indent=2)
 
 
+@tool(parse_docstring=True)
+@policy(category="editing", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True,
+        attempt_role="rtl_change")
+def delete_file(filename: str) -> str:
+    """
+    Deletes ONE file from the workspace — the way to remove a stale or
+    duplicate source (an old copy that still declares the same module, a
+    scratch testbench) instead of emptying it with write_file, which leaves a
+    zero-byte file the manifest still lists.
+    Refuses, deleting nothing: a path outside the workspace, a directory, a
+    file that does not exist, manifest.json (use update_manifest), and files
+    under run directories (sim_runs/, synth_runs/, orfs_*) or hidden
+    directories, which are the record of past runs.
+    Returns JSON: `success`, `deleted`, `bytes`, `role` (the manifest role the
+    file had), and the manifest's `synthTop`, `simTop` and `manifestWarnings`
+    after the delete, so a removed top or testbench is visible at once.
+
+    Args:
+        filename: Workspace-relative path of the file to delete, e.g.
+            'old/counter_v1.v'. Give the path exactly; no basename guessing.
+    """
+    workspace = get_workspace_path()
+    try:
+        out = file_ops.delete_file(workspace, filename)
+    except ValueError as exc:
+        return json.dumps({"success": False, "message": str(exc)}, indent=2)
+    result = {"success": True, "deleted": out["path"], "bytes": out["bytes"], "role": out["role"]}
+    try:
+        m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
+        result["synthTop"] = m.synthTop
+        result["simTop"] = m.simTop
+        warnings = list(m.warnings)
+        # A top the user set (or that was inferred earlier) is kept by the
+        # manifest even when the file declaring it is gone. Say so here, where
+        # the cause is known, instead of letting the next run fail on it.
+        defined = manifest_mod.modules_defined_by(workspace, m, [f.path for f in m.files])
+        for key in ("synthTop", "simTop"):
+            top = getattr(m, key)
+            if top and top not in defined:
+                warnings.append(
+                    f"{key} '{top}' is no longer declared by any design file; "
+                    f"set a new one with update_manifest."
+                )
+        if warnings:
+            result["manifestWarnings"] = warnings
+    except Exception:
+        pass
+    return json.dumps(result, indent=2)
+
+
 from src.tools.build_interactive_sim import build_websim_netlist
 from src.tools.generate_schematic import generate_schematic
 from src.tools.design_report import generate_design_report, save_design_report
@@ -1639,6 +1699,11 @@ def sby_tool(sby_file: str) -> str:
       * Put your `assert property (...)` (and any `assume`) in a thin formal harness module that
         instantiates the DUT — or inline in the DUT under `ifdef FORMAL`.
       * Engine: use `smtbmc z3` (z3 is the installed solver). boolector/yices are NOT available.
+      * Open Yosys cannot parse clocked concurrent SVA. The tool rewrites the common subset for
+        you (assert/assume/cover property with @(posedge clk), disable iff, |-> / |=> over
+        fixed ##N sequences, $rose/$fell/$stable/$changed, default clocking, property blocks
+        without ports). Ranged delays ##[m:n], [*n], [->n], throughout, until and
+        s_eventually are NOT supported: the reply names the line; use immediate asserts.
       * `[files]` paths are resolved from the workspace root — list them workspace-relative
         (e.g. `rtl/dut.sv`, `verif/dut_formal.sv`). (The tool also auto-resolves/normalizes these.)
     Minimal example — dut_formal.sby:
@@ -1675,6 +1740,13 @@ def sby_tool(sby_file: str) -> str:
     result = run_sby(abs_file, cwd=workspace)
     status = result["status"]
     tail = ((result.get("stdout") or "") + "\n" + (result.get("stderr") or "")).strip()[-600:]
+    # The normalizer's notes lead the reply: the 600-char tail cuts them off,
+    # and a note saying WHICH SVA construct open Yosys cannot read is the
+    # most useful line an ERROR can carry.
+    sva_notes = [n for n in (result.get("notes") or []) if "SVA" in n or "Yosys" in n
+                 or "property" in n or "sequence" in n]
+    if sva_notes:
+        tail = "Notes:\n" + "\n".join(f"  - {n}" for n in sva_notes) + "\n" + tail
 
     if status == "PASS":
         return f"SBY Formal PASSED ✅ — property proven.\nOutput:\n{tail}"
@@ -2138,6 +2210,7 @@ ALL_TOOLS = [
     write_file,
     read_file,
     edit_file,
+    delete_file,
     list_files_tool,
     # Design manifest (shared source of truth with the UI)
     get_manifest,

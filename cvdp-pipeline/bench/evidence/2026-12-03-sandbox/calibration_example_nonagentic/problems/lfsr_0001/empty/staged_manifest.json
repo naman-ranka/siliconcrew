@@ -1,0 +1,17 @@
+{
+  "code": {},
+  "src": {
+    "src/.env": {
+      "origin": "harness",
+      "sha256": "add13ba70b368381ff95e75a840037018b007bfe5c9a6c04a2fb1f9eb1348492"
+    },
+    "src/test_lfsr.py": {
+      "origin": "harness",
+      "sha256": "c116c21ff97b28680acdc81b0eac5b410b2bcfb8f02a4bd4907f61ba386fe86d"
+    },
+    "src/test_runner.py": {
+      "origin": "harness",
+      "sha256": "7190105dbc15833166162e69cdac0fd8ff6e5c5d183a9e27c9ce343bce7ffc5e"
+    }
+  }
+}
