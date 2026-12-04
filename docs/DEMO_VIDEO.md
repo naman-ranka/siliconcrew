@@ -1,6 +1,6 @@
 # About the demo video
 
-[`media/siliconcrew-demo.mp4`](media/siliconcrew-demo.mp4) is 3:03 long, at 1920x1080, with narration and burned-in captions. Recorded December 2026.
+[The video](https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4) is 3:03 long, at 1920x1080, with narration and burned-in captions. Recorded December 2026.
 
 ## What is real
 
