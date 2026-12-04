@@ -414,6 +414,9 @@ class RTLDesignMCPServer:
             return self.workspace_path(session_id)
         try:
             return materialize(session_id)
+        except AttachedFolderMissing as exc:
+            # Self-host attach: the folder is gone. Say so; retrying won't help.
+            raise ValueError(str(exc)) from exc
         except Exception as exc:
             # Honest, but without the store's internals (bucket names, keys).
             print(f"Warning: resource hydration failed for {session_id}: {exc!r}", file=sys.stderr)

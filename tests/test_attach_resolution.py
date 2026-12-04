@@ -355,3 +355,16 @@ def test_mcp_reports_a_missing_folder_instead_of_the_placeholder(env, monkeypatc
     out = asyncio.run(server.call_tool("list_files_tool", {}))
     assert "missing" in out[0].text
     assert not env["repo"].exists()
+
+
+def test_mcp_resource_read_names_the_missing_folder(env):
+    import shutil
+
+    from mcp_server import RTLDesignMCPServer
+
+    _attach(env["sm"], "uart", env["repo"])
+    server = RTLDesignMCPServer()
+    shutil.rmtree(env["repo"])
+    with pytest.raises(ValueError, match="missing"):
+        server._materialize_for_read("uart")
+    assert not env["repo"].exists()
