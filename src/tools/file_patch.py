@@ -1,7 +1,11 @@
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from typing import Dict, List
+
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir
 
 
 _PATH_RE = re.compile(r"^(?:\+\+\+|---)\s+(?:a/|b/)?([^\t\n\r]+)")
@@ -36,6 +40,8 @@ def _validate_workspace_paths(workspace: str, rel_paths: List[str]) -> Dict[str,
         target = os.path.abspath(os.path.join(w, norm))
         if not target.startswith(w + os.sep) and target != w:
             return {"ok": False, "error": f"Patch path escapes workspace: {rel}"}
+        if in_git_dir(w, target):
+            return {"ok": False, "error": GIT_DIR_REFUSAL}
     return {"ok": True}
 
 
@@ -52,11 +58,31 @@ def apply_unified_patch(workspace: str, unified_diff: str) -> Dict:
         return {"success": False, "message": valid["error"]}
 
     # git apply works in non-repo directories for patch application.
+    #
+    # GIT_DIR points at a path that does not exist, so git never discovers a
+    # repository around ``workspace``. Without this, applying a patch inside a
+    # user's repo (self-host attach) reads that repo's .git/config, and a
+    # ``filter.<x>.clean`` named by .gitattributes EXECUTES during git apply
+    # with this backend's environment (API keys included). Patch application
+    # itself needs no repository.
+    # The nonexistent path lives under a fresh private temp dir, so nothing an
+    # agent can write (the workspace included) can ever plant a git dir there.
+    no_git = tempfile.mkdtemp(prefix="sc-no-git-")
+    env = dict(os.environ)
+    env["GIT_DIR"] = os.path.join(no_git, "none")
+    env.pop("GIT_WORK_TREE", None)
+    try:
+        return _run_git_apply(workspace, unified_diff, paths, env)
+    finally:
+        shutil.rmtree(no_git, ignore_errors=True)
+
+
+def _run_git_apply(workspace: str, unified_diff: str, paths: List[str], env: Dict) -> Dict:
     check_cmd = ["git", "apply", "--check", "--recount", "--whitespace=nowarn", "-"]
     apply_cmd = ["git", "apply", "--recount", "--whitespace=nowarn", "-"]
 
     try:
-        chk = subprocess.run(check_cmd, cwd=workspace, input=unified_diff, text=True, capture_output=True)
+        chk = subprocess.run(check_cmd, cwd=workspace, input=unified_diff, text=True, capture_output=True, env=env)
     except Exception as exc:
         return {"success": False, "message": f"Failed to run git apply check: {exc}"}
 
@@ -65,7 +91,7 @@ def apply_unified_patch(workspace: str, unified_diff: str) -> Dict:
         return {"success": False, "message": f"Patch check failed: {detail}"}
 
     try:
-        res = subprocess.run(apply_cmd, cwd=workspace, input=unified_diff, text=True, capture_output=True)
+        res = subprocess.run(apply_cmd, cwd=workspace, input=unified_diff, text=True, capture_output=True, env=env)
     except Exception as exc:
         return {"success": False, "message": f"Failed to run git apply: {exc}"}
 

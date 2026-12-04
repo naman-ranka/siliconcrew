@@ -216,7 +216,15 @@ def bwrap_prefix(cwd: str, *, ro_binds: Iterable[str] = (), rw_binds: Iterable[s
         if p and os.path.exists(p):
             real = os.path.realpath(p)
             argv += ["--bind", real, real]
-    argv += ["--bind", writable, writable, "--chdir", cwd_real]
+    argv += ["--bind", writable, writable]
+    # A workspace that is a git repo (self-host attach): its .git stays
+    # read-only for the child, so a simulation or analysis script cannot plant
+    # a hook or config that runs on the user's next git command. A .git that
+    # is a symlink already points outside the writable bind (read-only).
+    git_dir = os.path.join(writable, ".git")
+    if os.path.lexists(git_dir) and not os.path.islink(git_dir):
+        argv += ["--ro-bind", git_dir, git_dir]
+    argv += ["--chdir", cwd_real]
     return argv
 
 

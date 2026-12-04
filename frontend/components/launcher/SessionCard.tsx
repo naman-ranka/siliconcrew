@@ -99,6 +99,18 @@ export function SessionCard({
             <span>{updated}</span>
           </>
         )}
+        {session.attached_root && (
+          <>
+            <span className="text-muted-foreground/40">·</span>
+            <span
+              data-testid={`session-attached-${session.id}`}
+              className="font-mono truncate min-w-0"
+              title={`Attached folder: ${session.attached_root}`}
+            >
+              {session.attached_root}
+            </span>
+          </>
+        )}
         {groupName && (
           <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground/80 min-w-0">
             <span

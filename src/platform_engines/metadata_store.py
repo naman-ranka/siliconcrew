@@ -59,6 +59,10 @@ class MetadataStore(Protocol):
     # where the workspace .source_template.json file isn't reachable from a list
     # endpoint (no workspace hydration there).
     def set_source_template(self, session_id: str, value: str, user_id: Optional[str] = None) -> None: ...
+    # Self-host attach: the absolute folder this session's workspace IS
+    # (nullable; a normal session has none). Owner-scoped. Read back through
+    # get_session / get_all_session_rows (SELECT *). Hosted never sets it.
+    def set_attached_root(self, session_id: str, root: Optional[str], user_id: Optional[str] = None) -> None: ...
     def update_stats(self, session_id: str, input_t: int, output_t: int, cached_t: int,
                      total_t: int, cost: float, now: Any, user_id: Optional[str] = None) -> None: ...
     # Returns the ids of the chat-thread rows cascaded away (the caller may
@@ -204,6 +208,10 @@ class SqliteMetadataStore:
         # has none. Durable store for the "forked from" chip (read via SELECT *).
         if "source_template" not in existing:
             cur.execute("ALTER TABLE session_metadata ADD COLUMN source_template TEXT")
+        # Self-host attach: the user folder this session's workspace IS.
+        # Nullable — a normal session lives at base_dir/<session_id>.
+        if "attached_root" not in existing:
+            cur.execute("ALTER TABLE session_metadata ADD COLUMN attached_root TEXT")
         proj_cols = {row[1] for row in cur.execute("PRAGMA table_info(projects)")}
         if "user_id" not in proj_cols:
             cur.execute("ALTER TABLE projects ADD COLUMN user_id TEXT")
@@ -375,6 +383,20 @@ class SqliteMetadataStore:
             conn.execute(
                 f"UPDATE session_metadata SET source_template = ? WHERE session_id = ?{owner}",
                 (value, session_id, *oparams),
+            )
+            conn.commit()
+
+    def set_attached_root(self, session_id, root, user_id=None):
+        """Record the folder an attached session's workspace IS (owner-scoped).
+
+        Self-host only (the attach_folder tool refuses on hosted). ``None``
+        clears it. A non-owner write is a no-op, like every session mutation.
+        """
+        owner, oparams = self._owner_clause(user_id)
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE session_metadata SET attached_root = ? WHERE session_id = ?{owner}",
+                (root, session_id, *oparams),
             )
             conn.commit()
 
@@ -677,6 +699,10 @@ class PostgresMetadataStore:
             cur.execute(
                 "ALTER TABLE session_metadata ADD COLUMN IF NOT EXISTS source_template TEXT"
             )
+            # Schema parity with SQLite only: hosted never attaches a folder.
+            cur.execute(
+                "ALTER TABLE session_metadata ADD COLUMN IF NOT EXISTS attached_root TEXT"
+            )
             cur.execute(
                 "CREATE INDEX IF NOT EXISTS idx_session_user_created "
                 "ON session_metadata(user_id, created_at)"
@@ -822,6 +848,16 @@ class PostgresMetadataStore:
             cur.execute(
                 f"UPDATE session_metadata SET source_template = %s WHERE session_id = %s{owner}",
                 (value, session_id, *oparams),
+            )
+            conn.commit()
+
+    def set_attached_root(self, session_id, root, user_id=None):
+        """Postgres parity for :meth:`SqliteMetadataStore.set_attached_root`."""
+        owner, oparams = self._owner_clause(user_id)
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE session_metadata SET attached_root = %s WHERE session_id = %s{owner}",
+                (root, session_id, *oparams),
             )
             conn.commit()
 

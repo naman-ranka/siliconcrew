@@ -1058,6 +1058,8 @@ def edit_file(
 
     try:
         abs_file = resolve_in_workspace(filename, workspace=workspace)
+        file_ops.refuse_git_path(workspace, os.path.join(workspace, filename))
+        file_ops.refuse_git_path(workspace, abs_file)
     except ValueError as exc:
         return json.dumps({"success": False, "message": str(exc)}, indent=2)
 
@@ -1146,8 +1148,9 @@ def write_spec(
     yaml_path: str = "",
 ) -> str:
     """
-    Creates the design spec `<module_name>_spec.yaml` AND writes (overwriting)
-    `constraints.sdc` from clock_period_ns. Call it before writing RTL:
+    Creates the design spec `<module_name>_spec.yaml` AND writes
+    `constraints.sdc` from clock_period_ns (a hand-written constraints.sdc is
+    kept, never overwritten). Call it before writing RTL:
     synthesis reads this spec to build each run's real timing constraints.
     When the user SUPPLIED a spec file, pass yaml_path instead of authoring the
     fields: the file is adopted as this design's spec — re-saved under the
@@ -1237,11 +1240,14 @@ def write_spec(
     spec_filepath = os.path.join(workspace, spec_filename)
     save_yaml_file(spec, spec_filepath)
     
-    # Also generate SDC
-    sdc_content = spec.generate_sdc()
-    sdc_filepath = os.path.join(workspace, "constraints.sdc")
-    with open(sdc_filepath, "w") as f:
-        f.write(sdc_content)
+    # Also generate SDC, unless a hand-written constraints.sdc is there.
+    from src.tools.spec_manager import write_generated_sdc
+
+    sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+    sdc_line = ("**SDC Generated**: constraints.sdc" if sdc_written else
+                "**SDC**: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
+                "(your own file is kept; delete it to have one generated). Note: synthesis "
+                "constrains from the spec's clock, not from this file")
     
     warnings_str = ""
     if validation["warnings"]:
@@ -1253,7 +1259,7 @@ def write_spec(
 **Module**: {module_name}
 **Clock Period**: {clock_period_ns}ns
 **Ports**: {len(ports)}
-**SDC Generated**: constraints.sdc
+{sdc_line}
 {warnings_str}
 
 The user can now review the spec in the **Spec tab**. 
@@ -1332,9 +1338,13 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
         spec_filename = f"{spec.module_name}_spec.yaml"
         save_yaml_file(spec, os.path.join(workspace, spec_filename))
 
-        sdc_content = spec.generate_sdc()
-        with open(os.path.join(workspace, "constraints.sdc"), "w") as f:
-            f.write(sdc_content)
+        from src.tools.spec_manager import write_generated_sdc
+
+        sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+        sdc_line = ("SDC generated: constraints.sdc" if sdc_written else
+                    "SDC: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
+                    "(your own file is kept; delete it to have one generated). Note: synthesis "
+                "constrains from the spec's clock, not from this file")
 
         prompt = spec_to_prompt(spec)
         return f"""**Loaded External Spec: {spec.module_name}**
@@ -1343,7 +1353,7 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
 
 ---
 Spec saved to: {spec_filename}
-SDC generated: constraints.sdc
+{sdc_line}
 
 Proceed to implement the RTL following this specification."""
     except Exception as e:
@@ -1650,22 +1660,36 @@ def list_files_tool() -> str:
     """
     Lists every file in the workspace, recursively. Includes generated run
     artifacts (synth_runs/, sim_runs/, orfs_*), so on a worked-on design this is
-    long. Use it to discover what exists; get_manifest is the design-file list.
+    long. Hidden directories (.git/, .venv/, ...), __pycache__ and node_modules
+    are skipped. Use it to discover what exists; get_manifest is the
+    design-file list.
     """
     workspace = get_workspace_path()
     if not os.path.exists(workspace):
         return "Workspace directory does not exist."
-        
+
     files = []
     for root, dirs, filenames in os.walk(workspace):
+        # Same dot-dir / vendor pruning as the manifest scan, but run
+        # directories stay listed (this tool's docstring promises them).
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _LIST_FILES_PRUNED]
         for f in filenames:
             rel_path = os.path.relpath(os.path.join(root, f), workspace)
             files.append(rel_path)
-            
+
     if not files:
         return "Workspace is empty."
-        
-    return "Files in workspace:\n" + "\n".join(sorted(files))
+
+    files.sort()
+    if len(files) > _LIST_FILES_CAP:
+        more = len(files) - _LIST_FILES_CAP
+        return ("Files in workspace (first %d of %d; %d more not shown):\n" % (_LIST_FILES_CAP, len(files), more)
+                + "\n".join(files[:_LIST_FILES_CAP]))
+    return "Files in workspace:\n" + "\n".join(files)
+
+
+_LIST_FILES_PRUNED = frozenset({"__pycache__", "node_modules"})
+_LIST_FILES_CAP = 5000
 
 # SymbiYosys (sby_tool) and Google XLS (run_xls_flow) are bundled PLUGINS now:
 # plugins/sby and plugins/xls. They join ALL_TOOLS below through the plugin
@@ -1798,6 +1822,172 @@ def create_session_tool(session_name: str, model_name: Optional[str] = "claude-v
         return f"❌ Error creating session: {str(e)}"
 
 
+# What Silicon Crew may write at an attached folder's root (A4: an honest
+# pattern list, not a promise of six names). Printed by attach_folder and used
+# verbatim by the acceptance runs' `git status` check.
+ATTACH_GENERATED_PATTERNS = (
+    "manifest.json            design roles/tops (created on first use; commit it if you like)",
+    "attempt_events.jsonl     activity log: every tool call's arguments and results",
+    "attempt_log.json         activity summary",
+    "sim_runs/                one directory per simulation run",
+    "synth_runs/              one directory per synthesis run",
+    "constraints.sdc          only if absent (a hand-written one is never replaced)",
+    "<module>_spec.yaml       write_spec",
+    "<module>_report.md, design_metrics.json   generate_report_tool",
+    "<top>_schematic.json/.svg                 schematic_tool",
+    "<top>.websim.json, <top>.dashboard.html   build_interactive_sim",
+    "formal_traces/, _sc_sby_*, _sc_sva_*      formal (sby) plugin",
+    "<top>.ir, <top>.opt.ir, <top>.v           XLS plugin",
+    ".matplotlib/ and other dot-caches          analysis tools run with HOME at the folder",
+)
+
+ATTACH_GITIGNORE = (
+    "# Silicon Crew",
+    "attempt_events.jsonl",
+    "attempt_log.json",
+    "sim_runs/",
+    "synth_runs/",
+    "formal_traces/",
+    "_sc_sby_*",
+    "_sc_sva_*",
+    ".matplotlib/",
+)
+
+
+def _foreign_manifest(root: str) -> Optional[str]:
+    """Why ``<root>/manifest.json`` is not a Silicon Crew manifest, or None.
+
+    A2: read_manifest replaces an unparsable file and rewrites any dict keeping
+    only its own keys, so a web app's or another tool's manifest.json at the
+    root would be destroyed on the first get_manifest. Recognisable = a JSON
+    object with a string ``sessionId`` and a ``files`` list of {path, role}."""
+    path = os.path.join(root, "manifest.json")
+    if not os.path.lexists(path):
+        return None
+    # A symlinked manifest would be read AND rewritten through the link, i.e.
+    # a write outside the attached folder. Never follow one.
+    if os.path.islink(path) or not os.path.isfile(path):
+        return "it is a symlink or not a regular file"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return "it is not valid JSON"
+    # Strict on purpose: npm's package manifest shape ({"files": ["a.js"]})
+    # also has a 'files' list. Ours has a string sessionId and file ENTRIES
+    # that are objects with path + role.
+    files = raw.get("files") if isinstance(raw, dict) else None
+    ours = (
+        isinstance(files, list)
+        and isinstance(raw.get("sessionId"), str)
+        and all(isinstance(f, dict) and "path" in f and "role" in f for f in files)
+    )
+    if not ours:
+        return "it is not a Silicon Crew manifest"
+    return None
+
+
+@tool(parse_docstring=True)
+@policy(category="session", protected=False, mutates=False, async_job=False,
+        surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
+def attach_folder(path: str, session_name: Optional[str] = "") -> str:
+    """Make a folder you already have the workspace of a new session, instead of copying files into one.
+
+    Self-hosted servers only, and only for folders inside the operator's
+    SILICONCREW_ATTACH_ROOTS allow-list. The folder is used in place: tools read
+    and write it directly, and run directories (sim_runs/, synth_runs/) and a
+    manifest.json appear in it. Deleting the session later only detaches it;
+    the folder's files are never removed. One folder, one session.
+
+    Args:
+        path: Absolute path of the folder on the machine running the
+            Silicon Crew server, e.g. '/home/me/projects/uart'.
+        session_name: Name for the session. Defaults to the folder's name.
+    """
+    host = _host()
+    from src.platform_engines.settings import get_settings
+    from src.tools import manifest as manifest_mod
+    from src.utils.attached import AttachRefused, attached_roots_in, validate_attach_path
+
+    settings = get_settings()
+    if settings.hosted or settings.is_cloud_workspace:
+        return ("❌ attach_folder is only available on a self-hosted Silicon Crew server. "
+                "On this server, use create_session_tool and write your files into it.")
+    sm = host.session_manager
+    try:
+        attached = attached_roots_in(sm.list_attached_rows())
+        root = validate_attach_path(path, workspace_base=sm.base_dir, attached=attached)
+    except AttachRefused as exc:
+        return f"❌ {exc}"
+    foreign = _foreign_manifest(root)
+    if foreign:
+        return (f"❌ Refusing to attach {root}: it already has a manifest.json and {foreign}. "
+                "Silicon Crew keeps its design manifest in that file and would overwrite it. "
+                "Attach a subfolder that holds the design instead.")
+
+    name = (session_name or "").strip() or os.path.basename(root)
+    uid = host.scoped_user_id()
+    try:
+        session_id = sm.create_session(tag=name, model_name="claude-via-mcp", user_id=uid)
+    except FileExistsError:
+        return (f"❌ A session named '{name}' already exists. Pass session_name to choose "
+                "another name.")
+    except Exception as exc:
+        return f"❌ Error creating session: {exc}"
+
+    try:
+        sm.set_attached_root(session_id, root, user_id=uid)
+        # The tools resolve through the workspace provider, not this manager:
+        # confirm they agree before telling anyone it worked (fail closed).
+        resolved = host.workspace_path(session_id)
+        if os.path.realpath(resolved) != root:
+            raise RuntimeError(
+                f"this server's workspace provider resolves the session to {resolved}, "
+                f"not {root} (is RTL_DATA_DIR the same for both?)"
+            )
+        if os.path.exists(os.path.join(root, "manifest.json")):
+            # An earlier session's manifest: keep its roles, take its sessionId
+            # (read_manifest only fills an EMPTY one).
+            manifest_mod.write_manifest(root, {"sessionId": session_id}, session_id)
+        design_files = manifest_mod._list_source_files(root)
+    except Exception as exc:  # noqa: BLE001 - roll back (placeholder only), report
+        try:
+            sm.delete_session(session_id, user_id=uid)  # removes only the empty placeholder
+        except Exception:
+            pass
+        return f"❌ Could not attach {root}: {exc}"
+
+    runs = [d for d in ("sim_runs", "synth_runs") if os.path.isdir(os.path.join(root, d))]
+    lines = [
+        f"✅ Attached {root} as session '{session_id}'",
+        f"Workspace: {root}",
+        f"Design files found: {len(design_files)}"
+        + (f" ({', '.join(design_files[:8])}{', ...' if len(design_files) > 8 else ''})"
+           if design_files else ""),
+    ]
+    if runs:
+        lines.append(f"Existing run directories kept and listed: {', '.join(runs)}")
+    try:
+        host.current_session = session_id
+        lines.append("This session is now active. Paths in every tool are relative to the folder.")
+    except ActiveSessionNotSaved as exc:
+        lines.append(f"⚠️ It is NOT active: {exc}. Call set_active_session('{session_id}').")
+    lines += [
+        "",
+        "Silicon Crew may create these in the folder:",
+        *[f"  {p}" for p in ATTACH_GENERATED_PATTERNS],
+        "",
+        "Suggested .gitignore lines (Silicon Crew never edits .gitignore or .git/):",
+        *[f"  {g}" for g in ATTACH_GITIGNORE],
+        "",
+        "Notes: the file tools refuse .git/. Tools that run in docker (synthesis run dirs, "
+        "schematic, cocotb, formal, XLS) can leave root-owned files on Linux, and docker "
+        "Python analysis needs the folder writable by uid 1000. Deleting this session only "
+        "detaches it; the folder's files are never removed.",
+    ]
+    return "\n".join(lines)
+
+
 @tool(parse_docstring=True)
 @policy(category="session", protected=False, mutates=False, async_job=False,
         surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
@@ -1841,7 +2031,10 @@ def set_active_session(session_id: str) -> str:
     # uid is None → any existing session).
     if not host.session_manager.owns_session(session_id, host.scoped_user_id()):
         return f"❌ Session '{session_id}' not found."
-    workspace = host.workspace_path(session_id)
+    try:
+        workspace = host.workspace_path(session_id)
+    except Exception as exc:  # an attached folder that is gone (fail closed)
+        return f"❌ Did not switch sessions: {exc}"
 
     try:
         host.current_session = session_id
@@ -1875,7 +2068,7 @@ def get_current_session() -> str:
 @policy(category="session", protected=False, mutates=False, async_job=False,
         surfaces=("mcp",), requires_session=False, disabled_when_bound=True)
 def delete_session_tool(session_id: str) -> str:
-    """Delete a session and all its workspace files.
+    """Delete a session and all its workspace files. A session made with attach_folder is only detached: its folder's files are never removed.
 
     Args:
         session_id: Id of the session to delete. It must not be the active one;
@@ -1886,10 +2079,16 @@ def delete_session_tool(session_id: str) -> str:
         return "❌ Cannot delete active session. Switch to another session first."
 
     try:
+        uid = host.scoped_user_id()
+        meta = host.session_manager.get_session_metadata(session_id, user_id=uid) or {}
+        attached_root = meta.get("attached_root")
         # Tenant scope (F1): pass the caller's scoped uid so the ownership guard
         # in delete_session fires. Without it a hosted user could rmtree ANY
         # tenant's workspace/chats/checkpoints by id.
-        host.session_manager.delete_session(session_id, user_id=host.scoped_user_id())
+        host.session_manager.delete_session(session_id, user_id=uid)
+        if attached_root:
+            return (f"✅ Detached session '{session_id}'. Files in {attached_root} were not "
+                    "touched (run directories and manifest.json stay there).")
         return f"✅ Deleted session '{session_id}' and all its files."
     except PermissionError:
         # Do not leak the existence of another tenant's session.
@@ -2011,6 +2210,7 @@ def read_skill(name: str, file: str = "") -> str:
 CORE_TOOLS = [
     # Session tools — a stranger's first call, so they lead the advertised list
     create_session_tool,
+    attach_folder,
     list_sessions_tool,
     set_active_session,
     get_current_session,

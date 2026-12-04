@@ -67,8 +67,10 @@ def run_synthesis(verilog_files, top_module, platform="sky130hd", clock_period_n
     
     # If clock_period is provided, we overwrite/create the SDC
     if clock_period_ns is not None:
-        with open(sdc_file, "w") as f:
-            f.write(f"create_clock -period {clock_period_ns} [get_ports clk]")
+        from src.tools.spec_manager import write_generated_sdc
+
+        # Never clobber a hand-written constraints.sdc.
+        write_generated_sdc(sdc_file, f"create_clock -period {clock_period_ns} [get_ports clk]")
     # If not provided and file doesn't exist, create default
     elif not os.path.exists(sdc_file):
         with open(sdc_file, "w") as f:
