@@ -190,3 +190,23 @@ def test_client_capabilities_are_read_in_both_eras(server, monkeypatch):
     assert all(caps is not None for caps in seen), seen
     # Outside a call there is no caller.
     assert server.client_capabilities() is None
+
+
+def test_resources_read_over_a_real_client_in_both_eras(server):
+    """resources/read through a real client session. On main (SDK 1.x) every
+    read failed this way: the SDK passed a pydantic AnyUrl and the handler
+    called ``uri.startswith``. The v2 handler stringifies ``params.uri``."""
+    from mcp import Client
+
+    sid = server.session_manager.create_session("readable")
+
+    async def main(mode):
+        async with Client(server.server, mode=mode) as client:
+            listing = await client.read_resource("rtl://sessions")
+            one = await client.read_resource(f"rtl://session/{sid}")
+            return listing.contents[0].text, one.contents[0].text
+
+    for mode in ("legacy", "auto"):
+        listing, one = asyncio.run(main(mode))
+        assert sid in listing, mode
+        assert json.loads(one)["session_id"] == sid, mode
