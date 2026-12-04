@@ -16,7 +16,7 @@
 
 [![Watch the 3-minute demo: one real agent run, spec to layout](docs/media/siliconcrew-demo-poster.jpg)](docs/media/siliconcrew-demo.mp4)
 
-One unedited agent run (Claude Opus 5.5) designs an SPI master for SkyWater 130. It writes a spec, RTL and a self-checking testbench, recovers from failing simulations, and shows that its testbench can fail using four mutants (the first testbench missed one). It then goes through Yosys and OpenROAD to a routed layout and runs a gate-level simulation. At the end it states what it did not check. The clock on screen is real, and sped-up parts are labelled. [What was edited, and how it was made](docs/DEMO_VIDEO.md).
+One real agent run (Claude Opus 5.5, a single prompt, no retries) designs an SPI master for SkyWater 130. It writes a spec, RTL and a self-checking testbench, recovers from failing simulations, and shows that its testbench can fail using four mutants (the first testbench missed one). It then goes through Yosys and OpenROAD to a routed layout and runs a gate-level simulation. At the end it states what it did not check. The clock on screen is real, and sped-up parts are labelled. [What was edited, and how it was made](docs/DEMO_VIDEO.md).
 
 ---
 
