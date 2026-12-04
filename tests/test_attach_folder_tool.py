@@ -281,3 +281,22 @@ def test_rest_delete_leaves_the_folder_byte_identical(world, monkeypatch):
     r = client.delete("/api/sessions/uart")
     assert r.status_code == 200, r.text
     assert _tree_digest(repo) == before
+
+
+def test_rest_session_responses_carry_attached_root(world, monkeypatch):
+    import api as api_mod
+    from starlette.testclient import TestClient
+
+    server, repo = world["server"], world["repo"]
+    _call(server, "attach_folder", {"path": str(repo)})
+    _call(server, "create_session_tool", {"session_name": "plain"})
+    monkeypatch.setattr(api_mod, "session_manager", server.session_manager)
+    client = TestClient(api_mod.app)
+    real = os.path.realpath(str(repo))
+    listed = {s["id"]: s for s in client.get("/api/sessions").json()}
+    assert listed["uart"]["attached_root"] == real
+    assert listed["plain"]["attached_root"] is None
+    assert client.get("/api/sessions/uart").json()["attached_root"] == real
+    patched = client.patch("/api/sessions/uart", json={"name": "renamed"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["attached_root"] == real

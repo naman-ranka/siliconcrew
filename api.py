@@ -218,6 +218,10 @@ class SessionResponse(BaseModel):
     # the only source reachable on hosted list endpoints) then the workspace
     # ``.source_template.json`` file. None for a normal session.
     source_template: Optional[Dict[str, Any]] = None
+    # Self-host attach: the existing folder this session's workspace IS
+    # (absolute). None for a normal session, and always on hosted. Deleting a
+    # session with one only detaches it; the folder is never touched.
+    attached_root: Optional[str] = None
 
 
 def _source_template(
@@ -816,6 +820,7 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
             source_template=_source_template(
                 meta, lambda sid=session_id, row=meta: session_manager.workspace_path_for_row(sid, row)
             ),
+            attached_root=meta.get("attached_root") or None,
         ))
 
     return result
@@ -1634,8 +1639,9 @@ async def get_session(session_id: str, identity: Identity = Depends(get_identity
         # Store-first (durable row copy; workspace-file fallback) for the
         # forked-from chip. None for a normal session; never hydrates the workspace.
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
@@ -1764,8 +1770,9 @@ async def patch_session(session_id: str, data: SessionPatch, identity: Identity 
         # list + currentSession with this response, so it carries provenance
         # exactly like the single GET / list do (store-first, file fallback).
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
