@@ -1146,8 +1146,9 @@ def write_spec(
     yaml_path: str = "",
 ) -> str:
     """
-    Creates the design spec `<module_name>_spec.yaml` AND writes (overwriting)
-    `constraints.sdc` from clock_period_ns. Call it before writing RTL:
+    Creates the design spec `<module_name>_spec.yaml` AND writes
+    `constraints.sdc` from clock_period_ns (a hand-written constraints.sdc is
+    kept, never overwritten). Call it before writing RTL:
     synthesis reads this spec to build each run's real timing constraints.
     When the user SUPPLIED a spec file, pass yaml_path instead of authoring the
     fields: the file is adopted as this design's spec — re-saved under the
@@ -1237,11 +1238,13 @@ def write_spec(
     spec_filepath = os.path.join(workspace, spec_filename)
     save_yaml_file(spec, spec_filepath)
     
-    # Also generate SDC
-    sdc_content = spec.generate_sdc()
-    sdc_filepath = os.path.join(workspace, "constraints.sdc")
-    with open(sdc_filepath, "w") as f:
-        f.write(sdc_content)
+    # Also generate SDC, unless a hand-written constraints.sdc is there.
+    from src.tools.spec_manager import write_generated_sdc
+
+    sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+    sdc_line = ("**SDC Generated**: constraints.sdc" if sdc_written else
+                "**SDC**: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
+                "(your own constraints are kept; delete it to have one generated)")
     
     warnings_str = ""
     if validation["warnings"]:
@@ -1253,7 +1256,7 @@ def write_spec(
 **Module**: {module_name}
 **Clock Period**: {clock_period_ns}ns
 **Ports**: {len(ports)}
-**SDC Generated**: constraints.sdc
+{sdc_line}
 {warnings_str}
 
 The user can now review the spec in the **Spec tab**. 
@@ -1332,9 +1335,12 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
         spec_filename = f"{spec.module_name}_spec.yaml"
         save_yaml_file(spec, os.path.join(workspace, spec_filename))
 
-        sdc_content = spec.generate_sdc()
-        with open(os.path.join(workspace, "constraints.sdc"), "w") as f:
-            f.write(sdc_content)
+        from src.tools.spec_manager import write_generated_sdc
+
+        sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+        sdc_line = ("SDC generated: constraints.sdc" if sdc_written else
+                    "SDC: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
+                    "(your own constraints are kept; delete it to have one generated)")
 
         prompt = spec_to_prompt(spec)
         return f"""**Loaded External Spec: {spec.module_name}**
@@ -1343,7 +1349,7 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
 
 ---
 Spec saved to: {spec_filename}
-SDC generated: constraints.sdc
+{sdc_line}
 
 Proceed to implement the RTL following this specification."""
     except Exception as e:
