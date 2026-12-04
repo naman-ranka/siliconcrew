@@ -85,6 +85,15 @@ def client_supports_ui(capabilities: Any) -> bool:
     return mime_types is None or UI_MIME_TYPE in (mime_types or [])
 
 
+# Key under which a view-opening tool result names the session it acted on.
+RESULT_SESSION_KEY = "siliconcrew/sessionId"
+
+
+def result_meta(session_id: str) -> Dict[str, Any]:
+    """``CallToolResult._meta`` for a view-opening call: the resolved session."""
+    return {RESULT_SESSION_KEY: session_id}
+
+
 # --- Tool metadata -------------------------------------------------------------
 
 

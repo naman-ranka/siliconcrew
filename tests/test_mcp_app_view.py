@@ -268,3 +268,53 @@ def test_view_tool_result_survives_the_registered_handler(server, session):
     res = asyncio.run(go())
     assert not res.isError, res.content
     assert res.structuredContent["sessionId"] == sid
+
+
+def test_resources_read_works_over_the_wire(server, session):
+    """Through the SDK handler the uri is an AnyUrl and the SDK wants
+    ReadResourceContents back; both the view and the existing rtl:// resources
+    must survive that boundary (they used to raise AttributeError)."""
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from pydantic import AnyUrl
+
+    async def go():
+        async with create_connected_server_and_client_session(server.server) as client:
+            view = await client.read_resource(AnyUrl(mcp_app.WORKSPACE_VIEW_URI))
+            sessions = await client.read_resource(AnyUrl("rtl://sessions"))
+            return view, sessions
+
+    view, sessions = asyncio.run(go())
+    item = view.contents[0]
+    assert item.mimeType == mcp_app.UI_MIME_TYPE
+    assert "ui/initialize" in item.text
+    assert item.meta["ui"]["preferredDisplayMode"] == "fullscreen"
+    assert session[0] in sessions.contents[0].text
+
+
+def test_view_opening_result_names_its_session_for_view_clients(server, session):
+    sid, _ = session
+    server.client_supports_ui = lambda: True
+    res = asyncio.run(server.call_tool("list_files_tool", {}))
+    assert res.meta == {mcp_app.RESULT_SESSION_KEY: sid}
+    assert "counter.v" in res.content[0].text
+    # A plain client gets the plain list, unchanged.
+    server.client_supports_ui = lambda: False
+    plain = asyncio.run(server.call_tool("list_files_tool", {}))
+    assert isinstance(plain, list) and "counter.v" in plain[0].text
+    # A tool that does not open the view never carries it.
+    server.client_supports_ui = lambda: True
+    assert isinstance(asyncio.run(server.call_tool("read_file", {"filename": "counter.v"})), list)
+
+
+def test_result_session_survives_the_registered_handler(server, session):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    sid, _ = session
+    server.client_supports_ui = lambda: True
+
+    async def go():
+        async with create_connected_server_and_client_session(server.server) as client:
+            return await client.call_tool("list_files_tool", {})
+
+    res = asyncio.run(go())
+    assert res.meta == {mcp_app.RESULT_SESSION_KEY: sid}

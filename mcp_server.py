@@ -17,6 +17,7 @@ Usage:
 """
 
 import argparse
+import base64
 import asyncio
 import os
 import sys
@@ -28,6 +29,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(__file__))
 
 from mcp.server import Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.stdio import stdio_server
 from mcp.types import (
     Tool,
@@ -522,8 +524,21 @@ class RTLDesignMCPServer:
             return await self.list_resources()
         
         @self.server.read_resource()
-        async def handle_read_resource(uri: str):
-            return await self.read_resource(uri)
+        async def handle_read_resource(uri):
+            # The SDK hands over a pydantic AnyUrl and wants ReadResourceContents
+            # back; read_resource speaks str -> ReadResourceResult (and is what
+            # the tests and resource consumers call). Adapt at this boundary.
+            # Before this, every resources/read over the wire raised
+            # "'AnyUrl' object has no attribute 'startswith'".
+            result = await self.read_resource(str(uri))
+            return [
+                ReadResourceContents(
+                    content=item.text if hasattr(item, "text") else base64.b64decode(item.blob),
+                    mime_type=item.mimeType,
+                    meta=item.meta,
+                )
+                for item in result.contents
+            ]
         
     async def list_resources(self) -> list[Resource]:
         """
@@ -1101,7 +1116,15 @@ Tools act on this session's workspace; files you create are stored there."""
             if not (mutates and not self.defer_workspace_sync):
                 get_workspace_flusher().mark_dirty(active_session)
 
-            return [TextContent(type="text", text=str(result))]
+            content = [TextContent(type="text", text=str(result))]
+            if mcp_app.opens_workspace_view(name) and self.client_supports_ui():
+                # The view must read the SAME workspace this call acted on, even
+                # when the call omitted session_id and the active pointer moves
+                # before the view's first read. Carried in _meta, which the host
+                # hands to the view and the model never reads; plain clients get
+                # the plain list, unchanged.
+                return CallToolResult(content=content, _meta=mcp_app.result_meta(active_session))
+            return content
 
         except Exception as e:
             if not logged_result["done"]:

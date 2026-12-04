@@ -188,6 +188,10 @@ function onNotification(method, params) {
       if (params.arguments?.run_id) state.focusRunId = params.arguments.run_id;
       break;
     case "ui/notifications/tool-result": {
+      // The session this call actually acted on, from the server: wins over the
+      // argument and over "whatever is active now".
+      const sid = params._meta?.["siliconcrew/sessionId"];
+      if (sid) state.sessionId = sid;
       const text = (params.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
       const m = text.match(RUN_ID);
       if (m && !state.focusRunId) state.focusRunId = m[1];
