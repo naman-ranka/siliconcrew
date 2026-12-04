@@ -240,3 +240,31 @@ def test_bound_server_refuses_view_calls_for_another_session(server, session):
     assert "denied" in res[0].text.lower()
     ok = asyncio.run(srv.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {}))
     assert ok.structuredContent["sessionId"] == sid
+
+
+def test_layout_sidecar_is_not_read_through_a_symlink(server, session, tmp_path):
+    _, ws = session
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET")
+    gds = os.path.join(ws, "x.gds")
+    with open(gds, "wb") as f:
+        f.write(b"not a gds")
+    os.symlink(secret, gds + ".svg")
+    res = asyncio.run(server.call_tool(mcp_app.VIEW_LAYOUT_TOOL, {"path": "x.gds"}))
+    assert "TOP SECRET" not in json.dumps(res.structuredContent or {})
+
+
+def test_view_tool_result_survives_the_registered_handler(server, session):
+    """Through the SDK's own call_tool handler and a real client session: the
+    structuredContent the view depends on must arrive intact."""
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    sid, _ = session
+
+    async def go():
+        async with create_connected_server_and_client_session(server.server) as client:
+            return await client.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {"session_id": sid})
+
+    res = asyncio.run(go())
+    assert not res.isError, res.content
+    assert res.structuredContent["sessionId"] == sid

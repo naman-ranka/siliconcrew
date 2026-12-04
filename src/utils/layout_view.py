@@ -13,8 +13,10 @@ import os
 def render_layout_svg(gds_path: str, filename: str) -> dict:
     """Best-effort GDS -> SVG (blocking). Prefers a pre-rendered sidecar."""
     # 1) pre-rendered SVG sidecar
+    # Never through a symlink: the caller checked the GDS is in the workspace,
+    # not where a planted ``x.gds.svg`` link points.
     sidecar = gds_path + ".svg"
-    if os.path.exists(sidecar):
+    if os.path.isfile(sidecar) and not os.path.islink(sidecar):
         with open(sidecar, "r", encoding="utf-8", errors="ignore") as f:
             return {"svg": f.read(), "cell_name": os.path.basename(filename), "cached": True}
 
