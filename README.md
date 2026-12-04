@@ -16,7 +16,7 @@
 
 https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
 
-One real agent run (Claude Opus 5.5, one prompt, no human help; the median of 3 recorded takes) designs an SPI master for SkyWater 130. It writes a spec, RTL and a self-checking testbench, recovers from failing simulations, and shows that its testbench can fail using four mutants (the first testbench missed one). It then goes through Yosys and OpenROAD to a routed layout and runs a gate-level simulation. At the end it states what it did not check. The clock on screen is real, and sped-up parts are labelled. [What was edited, and how it was made](docs/DEMO_VIDEO.md).
+One prompt, one real agent run (Claude Opus 5.5): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled. [Notes](docs/DEMO_VIDEO.md)
 
 ---
 
