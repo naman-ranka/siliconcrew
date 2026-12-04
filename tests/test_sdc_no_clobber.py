@@ -3,7 +3,7 @@
 Both used to overwrite ``<ws>/constraints.sdc`` unconditionally, so a user's
 own multi-clock SDC (an attached repo, or one they edited) was replaced by a
 generated one-clock file. Now the file is written only if absent or if it is
-one Silicon Crew generated (header, or the legacy one-line shape).
+one Silicon Crew generated (it carries the header).
 """
 import pytest
 import yaml
@@ -62,16 +62,19 @@ def test_a_generated_sdc_is_regenerated(ws):
     assert "-period 3.0" in (ws / "constraints.sdc").read_text()
 
 
-def test_a_legacy_generated_sdc_is_still_regenerated(ws):
-    """Sessions created before the header: the exact one-line shape counts."""
-    (ws / "constraints.sdc").write_text("create_clock -period 10.0 [get_ports clk]")
-    wrappers.write_spec.invoke({"module_name": "dff", "description": "d", "ports": PORTS,
-                                "clock_period_ns": 3.0})
-    assert "-period 3.0" in (ws / "constraints.sdc").read_text()
+def test_a_hand_written_one_line_sdc_is_kept(ws):
+    """Adversarial review #3: a bare one-line create_clock is exactly what a
+    designer writes by hand. Only the header marks a file as generated."""
+    hand = "create_clock -period 2.5 [get_ports clk]\n"
+    (ws / "constraints.sdc").write_text(hand)
+    out = wrappers.write_spec.invoke({"module_name": "dff", "description": "d", "ports": PORTS,
+                                      "clock_period_ns": 10.0})
+    assert (ws / "constraints.sdc").read_text() == hand
+    assert "NOT changed" in out
 
 
 def test_is_generated_sdc():
-    assert is_generated_sdc("create_clock -period 10 [get_ports clk]\n")
+    assert not is_generated_sdc("create_clock -period 10 [get_ports clk]\n")
     assert is_generated_sdc(GENERATED_SDC_HEADER + "anything")
     assert not is_generated_sdc(HAND)
     assert not is_generated_sdc("# my constraints\ncreate_clock -period 10 [get_ports clk]\n")

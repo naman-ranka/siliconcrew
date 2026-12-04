@@ -166,6 +166,20 @@ def check_resolved_root(root: str, workspace_base: str) -> str:
     passes the shape checks (e.g. it now sits under the workspace base).
     Returns the realpath. Never creates anything."""
     real = os.path.realpath(root)
+    # The stored root was a realpath at attach. If it now resolves elsewhere,
+    # the folder was swapped for a symlink: refuse rather than follow it out.
+    if real != os.path.normpath(root):
+        raise AttachedFolderMissing(
+            f"Attached folder refused: {root} now resolves to {real}. "
+            "Delete this session and attach the real folder."
+        )
+    # Turning the allow-list off (or narrowing it) turns existing attachments off.
+    if not any(is_within(os.path.realpath(r), real) for r in attach_roots()):
+        raise AttachedFolderMissing(
+            f"Attached folder refused: {real} is not inside a folder this server "
+            "allows any more (SILICONCREW_ATTACH_ROOTS). Allow it again, or delete "
+            "this session (deleting an attached session never touches the folder)."
+        )
     try:
         _check_shape(real, os.path.realpath(workspace_base))
     except AttachRefused as exc:

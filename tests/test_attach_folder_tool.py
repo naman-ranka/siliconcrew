@@ -300,3 +300,35 @@ def test_rest_session_responses_carry_attached_root(world, monkeypatch):
     patched = client.patch("/api/sessions/uart", json={"name": "renamed"})
     assert patched.status_code == 200, patched.text
     assert patched.json()["attached_root"] == real
+
+
+def test_an_npm_style_manifest_with_a_files_list_is_refused(world):
+    """Adversarial review #2: {"files": ["index.js"]} passed the old 'has a
+    files list' test and attach itself rewrote the file."""
+    foreign = json.dumps({"name": "my-pkg", "version": "1.2.3",
+                          "files": ["index.js", "lib/x.js"], "scripts": {"t": "x"}})
+    (world["repo"] / "manifest.json").write_text(foreign)
+    before = _tree_digest(world["repo"])
+    out = _call(world["server"], "attach_folder", {"path": str(world["repo"])})
+    assert "✅" not in out and "manifest.json" in out
+    assert _tree_digest(world["repo"]) == before
+
+
+def test_turning_the_allow_list_off_turns_existing_attachments_off(world, monkeypatch):
+    """Adversarial review #4."""
+    assert "✅" in _call(world["server"], "attach_folder", {"path": str(world["repo"])})
+    monkeypatch.setenv("SILICONCREW_ATTACH_ROOTS", "")
+    out = _call(world["server"], "write_file", {"filename": "x.v", "content": "module x; endmodule\n"})
+    assert not (world["repo"] / "x.v").exists()
+    assert "allows" in out
+
+
+def test_a_folder_swapped_for_a_symlink_is_not_followed(world, tmp_path):
+    """Adversarial review #4: the stored root must still BE the folder."""
+    assert "✅" in _call(world["server"], "attach_folder", {"path": str(world["repo"])})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.rename(world["repo"], tmp_path / "moved")
+    os.symlink(elsewhere, world["repo"])
+    _call(world["server"], "write_file", {"filename": "x.v", "content": "module x; endmodule\n"})
+    assert os.listdir(elsewhere) == []

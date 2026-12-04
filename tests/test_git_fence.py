@@ -113,3 +113,17 @@ def test_real_bwrap_child_cannot_write_git_but_can_write_the_workspace(repo):
     subprocess.run(argv, check=True, capture_output=True, timeout=30)
     assert (repo / "ok.txt").exists()
     assert not (repo / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_delete_refuses_a_git_file_and_nested_gitfile(tmp_path):
+    """Adversarial review #1: a worktree or submodule has `.git` as a FILE.
+    The dot-directory refusal only looked at parents, so delete removed it and
+    the checkout stopped being a repository."""
+    ws = tmp_path / "wt"
+    (ws / "sub").mkdir(parents=True)
+    (ws / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n")
+    (ws / "sub" / ".git").write_text("gitdir: ../.git/modules/sub\n")
+    for rel in (".git", "sub/.git"):
+        with pytest.raises(ValueError):
+            file_ops.delete_file(str(ws), rel)
+    assert (ws / ".git").exists() and (ws / "sub" / ".git").exists()

@@ -130,6 +130,9 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
 
     rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
     _refuse_protected(rel)
+    # A `.git` FILE (worktree / submodule gitfile) or symlink is the repo's
+    # link to its history: the dot-directory refusal above only sees parents.
+    refuse_git_path(workspace, abspath)
     # The same refusals on the RESOLVED location: a symlinked directory inside
     # the workspace ("runs -> sim_runs", "root -> .") must not turn a
     # protected file into an unprotected-looking path.

@@ -1246,7 +1246,8 @@ def write_spec(
     sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
     sdc_line = ("**SDC Generated**: constraints.sdc" if sdc_written else
                 "**SDC**: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
-                "(your own constraints are kept; delete it to have one generated)")
+                "(your own file is kept; delete it to have one generated). Note: synthesis "
+                "constrains from the spec's clock, not from this file")
     
     warnings_str = ""
     if validation["warnings"]:
@@ -1342,7 +1343,8 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
         sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
         sdc_line = ("SDC generated: constraints.sdc" if sdc_written else
                     "SDC: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
-                    "(your own constraints are kept; delete it to have one generated)")
+                    "(your own file is kept; delete it to have one generated). Note: synthesis "
+                "constrains from the spec's clock, not from this file")
 
         prompt = spec_to_prompt(spec)
         return f"""**Loaded External Spec: {spec.module_name}**
@@ -1858,7 +1860,7 @@ def _foreign_manifest(root: str) -> Optional[str]:
     A2: read_manifest replaces an unparsable file and rewrites any dict keeping
     only its own keys, so a web app's or another tool's manifest.json at the
     root would be destroyed on the first get_manifest. Recognisable = a JSON
-    object with a ``files`` list."""
+    object with a string ``sessionId`` and a ``files`` list of {path, role}."""
     path = os.path.join(root, "manifest.json")
     if not os.path.lexists(path):
         return None
@@ -1867,8 +1869,17 @@ def _foreign_manifest(root: str) -> Optional[str]:
             raw = json.load(f)
     except Exception:
         return "it is not valid JSON"
-    if not isinstance(raw, dict) or not isinstance(raw.get("files"), list):
-        return "it is not a Silicon Crew manifest (no 'files' list)"
+    # Strict on purpose: npm's package manifest shape ({"files": ["a.js"]})
+    # also has a 'files' list. Ours has a string sessionId and file ENTRIES
+    # that are objects with path + role.
+    files = raw.get("files") if isinstance(raw, dict) else None
+    ours = (
+        isinstance(files, list)
+        and isinstance(raw.get("sessionId"), str)
+        and all(isinstance(f, dict) and "path" in f and "role" in f for f in files)
+    )
+    if not ours:
+        return "it is not a Silicon Crew manifest"
     return None
 
 
