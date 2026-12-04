@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict
 
-from src.utils.paths import is_within
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir, is_within
 
 
 def _safe_join(workspace: str, path: str) -> str:
@@ -22,6 +22,12 @@ def _safe_join(workspace: str, path: str) -> str:
     if not is_within(workspace, abspath):
         raise ValueError(f"Refusing to write outside the workspace: {path}")
     return abspath
+
+
+def refuse_git_path(workspace: str, abspath: str) -> None:
+    """The shared .git fence for write, edit, patch and upload (L8/A6)."""
+    if in_git_dir(workspace, abspath):
+        raise ValueError(GIT_DIR_REFUSAL)
 
 
 _DESIGN_SUFFIXES = (".v", ".sv", ".vh", ".svh", ".sdc")
@@ -56,6 +62,7 @@ def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     the agent ``write_file`` tool alike.
     """
     abspath = _safe_join(workspace, path)
+    refuse_git_path(workspace, abspath)
     os.makedirs(os.path.dirname(abspath) or workspace, exist_ok=True)
     with open(abspath, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)

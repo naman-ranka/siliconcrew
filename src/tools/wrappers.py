@@ -1058,6 +1058,8 @@ def edit_file(
 
     try:
         abs_file = resolve_in_workspace(filename, workspace=workspace)
+        file_ops.refuse_git_path(workspace, os.path.join(workspace, filename))
+        file_ops.refuse_git_path(workspace, abs_file)
     except ValueError as exc:
         return json.dumps({"success": False, "message": str(exc)}, indent=2)
 

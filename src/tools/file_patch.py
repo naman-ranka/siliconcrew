@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 from typing import Dict, List
 
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir
+
 
 _PATH_RE = re.compile(r"^(?:\+\+\+|---)\s+(?:a/|b/)?([^\t\n\r]+)")
 
@@ -38,6 +40,8 @@ def _validate_workspace_paths(workspace: str, rel_paths: List[str]) -> Dict[str,
         target = os.path.abspath(os.path.join(w, norm))
         if not target.startswith(w + os.sep) and target != w:
             return {"ok": False, "error": f"Patch path escapes workspace: {rel}"}
+        if in_git_dir(w, target):
+            return {"ok": False, "error": GIT_DIR_REFUSAL}
     return {"ok": True}
 
 
