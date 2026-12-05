@@ -872,8 +872,11 @@ async def fork_template(template_id: str, identity: Identity = Depends(require_s
     """
     uid = _uid(identity)
     try:
+        # The fork's chat starts on a model this user can actually run (the
+        # same default /api/models advertises), not a needs-key literal.
         session_id = await asyncio.to_thread(
-            templates_mod.fork_from_template, session_manager, template_id, user_id=uid
+            templates_mod.fork_from_template, session_manager, template_id, user_id=uid,
+            model_name=_default_model_for(identity),
         )
     except templates_mod.TemplateNotFound:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -1285,6 +1288,41 @@ def _free_tier_models() -> set:
     }
 
 
+def _models_with_availability(usable: set) -> list:
+    """The native catalog with per-request availability. Availability is
+    per-MODEL: a provider key (BYOK/env) unlocks the whole provider; the
+    platform key unlocks only the allowlisted free models — never offer a
+    model that would fail at send time."""
+    free = _free_tier_models()
+    return [
+        {
+            **e,
+            "available": e["provider"] in usable or e["id"] in free,
+            "free": e["id"] in free,
+        }
+        for e in model_catalog_entries()
+    ]
+
+
+def _pick_default_model(models: list) -> str:
+    """The default a NEW chat starts on: the configured default when this
+    request can run it; else the first runnable everyday ("balanced") model in
+    catalog order; else the first runnable model. With nothing runnable it
+    stays the configured default (the picker already says no key is set)."""
+    available = [m for m in models if m.get("available")]
+    if any(m["id"] == DEFAULT_MODEL for m in available):
+        return DEFAULT_MODEL
+    for m in available:
+        if m.get("tier") == "balanced":
+            return m["id"]
+    return available[0]["id"] if available else DEFAULT_MODEL
+
+
+def _default_model_for(identity: Identity) -> str:
+    """``_pick_default_model`` for this caller — what /api/models advertises."""
+    return _pick_default_model(_models_with_availability(_usable_providers(identity)))
+
+
 @app.get("/api/models")
 async def list_models(identity: Identity = Depends(get_identity)):
     """Model registry for the pickers, with per-request availability.
@@ -1296,25 +1334,14 @@ async def list_models(identity: Identity = Depends(get_identity)):
     (the account state lives in the Codex auth endpoints, not here).
     """
     usable = _usable_providers(identity)
-    free = _free_tier_models()
-    # Availability is per-MODEL: a provider key (BYOK/env) unlocks the whole
-    # provider; the platform key unlocks only the allowlisted free models —
-    # never offer a model that would fail at send time.
-    models = [
-        {
-            **e,
-            "available": e["provider"] in usable or e["id"] in free,
-            "free": e["id"] in free,
-        }
-        for e in model_catalog_entries()
-    ]
+    models = _models_with_availability(usable)
     codex_models = [
         {**e, "available": e["provider"] in usable}
         for e in codex_catalog_entries()
     ]
     return {
         "models": models,
-        "default": DEFAULT_MODEL,
+        "default": _pick_default_model(models),
         "codex_models": codex_models,
         "codex_default": CODEX_DEFAULT_MODEL,
     }
