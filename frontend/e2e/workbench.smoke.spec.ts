@@ -153,6 +153,63 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
   expect(new URL(page.url()).pathname).toBe("/w/new_block");
 });
 
+// Phase 2 A.1: the launcher is start-first. The composer creates a workspace
+// named from the prompt (default model), lands in the Agent view, and sends
+// the prompt as the first chat message over the normal socket.
+test("launcher prompt-first: composer → POST /api/sessions → agent view → first message sent", async ({ page }) => {
+  const PROMPT = "An 8-deep synchronous FIFO with full/empty flags";
+  const SID = "8_deep_synchronous_fifo";
+  const created = { ...NEW_SESSION, id: SID, name: SID };
+  const json = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/**", async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const m = route.request().method();
+    if (p === "/api/sessions" && m === "GET") return json(route, LAUNCHER_SESSIONS);
+    if (p === "/api/sessions" && m === "POST") return json(route, created);
+    if (p === "/api/models" && m === "GET")
+      return json(route, {
+        default: "gemini-3-flash-preview",
+        models: [
+          { id: "gemini-3-flash-preview", label: "Gemini 3 Flash", provider: "google", tier: "fast", hint: "", available: true },
+        ],
+      });
+    if (p === `/api/sessions/${SID}` && m === "GET") return json(route, created);
+    if (p === `/api/sessions/${SID}/threads` && m === "GET")
+      return json(route, [{ id: SID, session_id: SID, title: "Chat 1", model: null, created_at: null, last_active: null }]);
+    if (p.endsWith("/workbench") && m === "GET")
+      return json(route, { ok: true, manifest: null, runs: [], files: [], spec: null, code: [], synthesisRuns: [] });
+    if (p.endsWith("/history")) return json(route, []);
+    return json(route, []);
+  });
+  // The chat socket: record frames, never answer (no model is called).
+  const frames: string[] = [];
+  await page.routeWebSocket(/\/api\/chat\//, (ws) => {
+    ws.onMessage((msg) => frames.push(String(msg)));
+  });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "What are you building?" })).toBeVisible();
+  await expect(page.getByText("Gemini 3 Flash")).toBeVisible(); // the default model, stated
+  const box = page.getByLabel("Describe the block you want to build");
+  await box.fill(PROMPT);
+  const [req] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/sessions") && r.method() === "POST"),
+    box.press("Enter"),
+  ]);
+  expect(req.postDataJSON()).toMatchObject({ name: SID, model: "gemini-3-flash-preview" });
+
+  await page.waitForURL((u) => u.pathname === `/w/${SID}` && u.searchParams.get("view") === "agent");
+  await expect(page.getByTestId("workbench-agent")).toBeVisible();
+  // The prompt is the first message of the transcript…
+  await expect(page.getByText(PROMPT)).toBeVisible();
+  // …and went out over the chat socket exactly once.
+  await expect
+    .poll(() => frames.filter((f) => f.includes(`"message":"${PROMPT}"`)).length)
+    .toBe(1);
+  await page.screenshot({ path: "e2e-artifacts/launcher-prompt-first.png", fullPage: true });
+});
+
 // S1: /workbench is a redirect shim. With no lastSessionId persisted (fresh
 // browser context) it must land on `/` — never a half-booted workbench.
 test("legacy /workbench redirects to / when no session is known", async ({ page }) => {

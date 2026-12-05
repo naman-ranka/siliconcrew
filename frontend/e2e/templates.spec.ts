@@ -3,8 +3,9 @@ import { test, expect, Route, Page } from "@playwright/test";
 /**
  * Wave 11 — templates (bundles) & forks.
  *
- * Drives the real frontend against a stateful mock: the Launcher Examples
- * gallery → preview slide-over ("what's inside") → Fork → lands in /w/{fork}
+ * Drives the real frontend against a stateful mock: the launcher's "Start
+ * from an example" → the /examples table → preview slide-over ("what's
+ * inside") → Fork → lands in /w/{fork}
  * with the file tree, the Activity dock showing the bundle's tool trajectory,
  * and the "forked from" provenance chip. The fork backend (copy + rewrites) is
  * pytest-covered; what's under test here is the wiring.
@@ -65,8 +66,7 @@ function installMocks(page: Page) {
     const p = url.pathname;
     const m = route.request().method();
 
-    // Launcher boot — no existing sessions, so the Examples gallery is the
-    // primary content for a fresh user.
+    // Launcher boot — no existing sessions (a fresh user).
     if (p === "/api/sessions" && m === "GET") return json(route, []);
     if (p === "/api/projects" && m === "GET") return json(route, []);
     if (p === "/api/models" && m === "GET")
@@ -121,20 +121,24 @@ test("examples → preview → fork → lands in the forked workbench with the t
   await installMocks(page);
   await page.goto("/");
 
-  // The Examples gallery renders the bundle card with its highlights.
-  const section = page.getByTestId("examples-section");
-  await expect(section).toBeVisible();
-  const card = page.getByTestId("example-card-sync_fifo");
-  await expect(card).toBeVisible();
-  await expect(card.getByText("Synchronous FIFO")).toBeVisible();
-  await expect(card.getByText("Lint clean (iverilog)")).toBeVisible();
+  // The launcher starts work; examples are one click away on their own screen.
+  await page.getByTestId("launcher-open-examples").click();
+  await page.waitForURL((u) => u.pathname === "/examples");
 
-  // Card → the preview slide-over shows "what's inside".
-  await card.click();
+  // The table row carries the summary's own fields.
+  const row = page.getByTestId("example-row-sync_fifo");
+  await expect(row).toBeVisible();
+  await expect(row.getByText("Synchronous FIFO")).toBeVisible();
+  await expect(row.getByText("sky130hd")).toBeVisible();
+  await expect(row.getByText("Lint clean (iverilog)")).toBeVisible(); // first highlight
+
+  // Row → the preview slide-over shows "what's inside".
+  await row.click();
   const preview = page.getByTestId("template-preview");
   await expect(preview).toBeVisible();
   await expect(preview.getByText("sync_fifo.v")).toBeVisible();
   await expect(preview.getByText("chat-1-design.md")).toBeVisible();
+  await page.screenshot({ path: "e2e-artifacts/examples-table.png", fullPage: true });
 
   // Fork → POST /fork → navigate into /w/{fork}.
   const [req] = await Promise.all([
@@ -170,10 +174,10 @@ test("gallery unreachable → honest 'unable to connect' panel with Retry", asyn
     return json(route, []);
   });
 
-  await page.goto("/");
+  await page.goto("/examples");
   const panel = page.getByTestId("examples-unavailable");
   await expect(panel).toBeVisible();
   await expect(page.getByTestId("retry-templates")).toBeVisible();
-  // The populated gallery is NOT shown in its place.
-  await expect(page.getByTestId("examples-section")).toHaveCount(0);
+  // No table is shown in its place.
+  await expect(page.getByTestId("examples-table")).toHaveCount(0);
 });

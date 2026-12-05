@@ -12,6 +12,7 @@ import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
+import { arriveAtWorkspace } from "@/lib/workspaceArrival";
 import { Button } from "@/components/ui/button";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
@@ -76,6 +77,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // One workbench refresh per mount when the session was already selected
   // (client-side remount); thread-only URL changes must not re-hydrate.
   const booted = useRef(false);
+  // The session the arrival rules (the launcher's first prompt) last ran
+  // for — keyed by id, see arriveAtWorkspace.
+  const arrivedFor = useRef<string | null>(null);
 
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
@@ -150,6 +154,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
           replaceThreadUrl(router, sessionId, useStore.getState().activeThreadId);
         }
       }
+      if (cancelled) return;
+      // Once per arrival: the launcher's first prompt (lib/workspaceArrival).
+      arriveAtWorkspace(sessionId, view, arrivedFor);
     })();
 
     return () => {

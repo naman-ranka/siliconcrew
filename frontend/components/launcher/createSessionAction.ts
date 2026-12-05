@@ -7,7 +7,8 @@
 import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import type { ViewMode } from "@/lib/nav";
-import { slugify } from "./util";
+import { setPendingFirstPrompt } from "@/lib/firstPrompt";
+import { slugify, uniqueName, workspaceNameFromPrompt } from "./util";
 
 export interface CreateSessionInput {
   /** Raw user-typed name (slugified here, same as the modal preview). */
@@ -64,4 +65,41 @@ export async function performCreate({ name, posture, group }: CreateSessionInput
   const session = await createSession(slug, model, projectId);
   useWorkbenchUiStore.getState().setShell(session.id, posture);
   return session.id;
+}
+
+// A name collision (409) on a prompt-derived name retries with the next
+// suffix — the local list can be stale (another tab, another device).
+const PROMPT_NAME_ATTEMPTS = 5;
+
+/**
+ * Prompt-first start (launcher composer): create a workspace named from the
+ * prompt on the default model, open it in the Agent view, and park the prompt
+ * so the workbench sends it as the first message once loaded (lib/firstPrompt).
+ * Shared by the composer and its post-sign-in replay. Throws on failure.
+ */
+export async function performPromptStart(prompt: string): Promise<string> {
+  const text = prompt.trim();
+  if (!text) throw new Error("Describe what you want to build.");
+  // The model is the catalog default — make sure the registry has landed so
+  // performCreate never falls back to its hard-coded literal.
+  const state = useStore.getState();
+  if (!state.defaultModel && typeof state.loadModels === "function") await state.loadModels();
+
+  const base = workspaceNameFromPrompt(text);
+  const taken = new Set<string>();
+  for (const s of useStore.getState().sessions) {
+    taken.add(s.id);
+    if (s.name) taken.add(slugify(s.name));
+  }
+  for (let attempt = 0; ; attempt++) {
+    const name = uniqueName(base, taken);
+    try {
+      const sessionId = await performCreate({ name, posture: "agent", group: "" });
+      setPendingFirstPrompt(sessionId, text);
+      return sessionId;
+    } catch (err) {
+      if ((err as { status?: number }).status !== 409 || attempt + 1 >= PROMPT_NAME_ATTEMPTS) throw err;
+      taken.add(name);
+    }
+  }
 }
