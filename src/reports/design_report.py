@@ -120,10 +120,20 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
           by_id: Dict[str, Result]) -> List[Dict[str, Any]]:
     groups: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
     partial: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
+    holders = _synth_holders(results)
     for r in results:
         if r.status not in ("passed", "failed"):
             continue
         for c in r.checks:
+            if r.kind == "sta" and c.scope == "design" and holders.get(c.id) != r.parent_id:
+                # An STA re-times ONE synthesis run's netlist. It speaks for the
+                # design only when that run is the one holding the row; a
+                # re-time of an older netlist must never shadow a newer run.
+                c = c.model_copy(update={
+                    "scope": "partial",
+                    "detail": f"re-timed {r.parent_id}, not the newest synthesis run"
+                              + (f" · {c.detail}" if c.detail else ""),
+                })
             target = groups if c.scope == "design" else partial
             target.setdefault((c.id, c.subject), []).append((r, c))
     rows: List[Dict[str, Any]] = []
@@ -150,6 +160,25 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
     core_order = {cid: i for i, (cid, _) in enumerate(CORE_CHECKS)}
     rows.sort(key=lambda row: (core_order.get(row["id"], len(core_order)), row["id"], row["subject"] or ""))
     return rows
+
+
+def _synth_holders(results: List[Result]) -> Dict[str, str]:
+    """``{check id: synth run id}``: the newest synthesis run that gave a real
+    verdict on that check about the whole design. When no run ever gave one
+    (every timing check so far was undecidable), the newest run that reached
+    the check at all, so an STA can still settle it on THAT netlist."""
+    synths = sorted((r for r in results if r.kind == "synth" and r.status in ("passed", "failed")),
+                    key=_when, reverse=True)
+    out: Dict[str, str] = {}
+    for real_only in (True, False):
+        for r in synths:
+            for c in r.checks:
+                if c.scope != "design" or c.id in out:
+                    continue
+                if real_only and c.verdict not in _REAL:
+                    continue
+                out[c.id] = r.id
+    return out
 
 
 def _newer_note(r: Result, c: Check) -> str:

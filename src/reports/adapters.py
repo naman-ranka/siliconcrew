@@ -358,6 +358,21 @@ def list_sta_ids(run_dir: str) -> List[str]:
                   if _STA_DIR_RE.match(d) and os.path.isfile(os.path.join(root, d, "sta.json")))
 
 
+def _sta_period(workspace: str, synth_run_id: str, data: Dict[str, Any]) -> Optional[float]:
+    """The clock period the STA actually timed at: the analyzed period it
+    parsed, else the requested what-if, else the parent run's clock target."""
+    for c in data.get("clocks") or []:
+        if isinstance(c, dict):
+            v = _num(c.get("analyzed_period_ns")) or _num(c.get("period_ns"))
+            if v:
+                return v
+    v = _num(data.get("requested_period_ns"))
+    if v:
+        return v
+    meta = _read_json(os.path.join(workspace, "synth_runs", synth_run_id, "run_meta.json"))
+    return _num(meta.get("effective_clock_period_ns", meta.get("clock_period_ns")))
+
+
 def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Result]:
     """One STA record. Its id is qualified by the run it timed
     (``synth_0003.sta_0001``): ``sta_0001`` repeats under every synth run."""
@@ -368,6 +383,7 @@ def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Resul
     what_if = data.get("requested_period_ns") is not None
     stage = data.get("stage")
     setup, hold = _num(data.get("wns_setup_ns")), _num(data.get("wns_hold_ns"))
+    period = _sta_period(workspace, synth_run_id, data)
     checks: List[Check] = []
     if data.get("status") == "ok" and setup is not None:
         bits = [f"setup {setup:+.3f} ns"]
@@ -375,6 +391,8 @@ def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Resul
             bits.append(f"hold {hold:+.3f} ns")
         if what_if:
             bits.append(f"what-if at {float(data['requested_period_ns']):g} ns")
+        elif period is not None:
+            bits.append(f"at {period:g} ns")
         if stage:
             bits.append(f"{stage} stage")
         ok = setup >= 0 and (hold is None or hold >= 0)
@@ -404,7 +422,10 @@ def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Resul
     try:
         return Result(
             id=f"{synth_run_id}.{sta_id}", kind="sta", tool="run_sta",
-            status="passed" if data.get("status") == "ok" else "error",
+            # The run's status agrees with its own verdict: an STA that found
+            # violations is a failed run, not a passed one with a red row.
+            status=("error" if data.get("status") != "ok"
+                    else "failed" if any(c.verdict == "fail" for c in checks) else "passed"),
             note=None if data.get("status") == "ok" else str(data.get("message") or "STA did not complete"),
             started_at=mtime, finished_at=mtime, parent_id=synth_run_id,
             inputs=Inputs(files=[], params={k: v for k, v in {
