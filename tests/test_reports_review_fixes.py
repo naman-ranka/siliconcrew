@@ -430,3 +430,35 @@ def test_editor_save_and_upload_refuse_the_platform_logs(real_app, name):
     r = c.post("/api/workspace/owned/files", files={"files": (name, b"{}\n")})
     assert r.status_code == 400 and "platform" in r.text
     assert not os.path.exists(os.path.join(ws, name)) or open(os.path.join(ws, name)).read() != "{}\n"
+
+
+# ---- finding 7: sby records the files the engine actually resolved ----
+
+def test_sby_record_lists_the_basename_resolved_source(tmp_path, monkeypatch):
+    import src.platform_engines.tool_engine as te
+    from src.plugins import plugin_module
+    from src.reports.design_report import read_result
+    from src.utils.session_context import SessionContext, session_scope
+
+    class _Eng:
+        mode = "native"
+
+        def run(self, **kw):
+            return {"success": True, "stdout": "DONE (PASS, rc=0)", "stderr": "", "command": kw["command"],
+                    "timed_out": False}
+
+    ws = str(tmp_path)
+    seed.write(os.path.join(ws, "rtl/fifo.v"), "module fifo; endmodule\n")
+    seed.write(os.path.join(ws, "formal/fifo.sby"),
+               "[options]\nmode prove\n[engines]\nsmtbmc z3\n[script]\nread -formal fifo.v\n"
+               "prep -top fifo\n[files]\nrtl/fifo_wrong/fifo.v\n")
+    tools = plugin_module("sby", "tools")
+    te.set_tool_engine(_Eng())
+    try:
+        with session_scope(SessionContext(session_id="s", workspace=ws)):
+            out = tools.sby_tool.func(sby_file="formal/fifo.sby")
+    finally:
+        te.set_tool_engine(None)
+    rid = out.rsplit("(record: ", 1)[1].rstrip(")\n ")
+    paths = [f.path for f in read_result(ws, rid).inputs.files]
+    assert paths == ["formal/fifo.sby", "rtl/fifo.v"]

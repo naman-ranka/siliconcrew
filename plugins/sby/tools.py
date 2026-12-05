@@ -35,26 +35,12 @@ def _sby_detail(result: dict, full_output: str) -> str:
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
-def _sby_listed_files(abs_sby: str, workspace: str) -> list:
-    """Workspace files named in the .sby ``[files]`` section that exist: what
-    the proof was about, so the report can tell when it goes stale."""
-    out, section = [], ""
-    try:
-        with open(abs_sby, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                s = line.strip()
-                if s.startswith("[") and s.endswith("]"):
-                    section = s[1:-1].split()[0].lower() if s[1:-1].split() else ""
-                elif section == "files" and s and not s.startswith("#"):
-                    rel = s.split()[-1]
-                    for base in (workspace, os.path.dirname(abs_sby)):
-                        cand = os.path.normpath(os.path.join(base, rel))
-                        if os.path.isfile(cand):
-                            out.append(cand)
-                            break
-    except OSError:
-        pass
-    return out
+def _sby_resolved_files(result: dict, workspace: str) -> list:
+    """The sources the engine actually resolved and gave sby (its basename
+    fallback included), as absolute paths: what the proof was about, so the
+    report can tell when it goes stale. Never a re-parse of ``[files]``,
+    which would miss a file the engine found by basename."""
+    return [os.path.join(workspace, rel) for rel in (result.get("files") or [])]
 
 
 @tool(parse_docstring=True)
@@ -155,7 +141,7 @@ def sby_tool(sby_file: str) -> str:
             note=None if status in ("PASS", "FAIL") else (
                 "did not finish within the time budget" if status == "TIMEOUT"
                 else "the proof engine did not complete"),
-            files=[rel_file] + _sby_listed_files(abs_file, workspace),
+            files=[rel_file] + _sby_resolved_files(result, workspace),
             checks=checks,
             findings=[Finding(severity="error", message=p[:500]) for p in failed_props[:50]],
             artifacts=[Artifact(role="waveform", label=os.path.basename(t["path"]), path=t["path"])
