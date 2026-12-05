@@ -82,6 +82,11 @@ const _inflight = new Map<string, Promise<unknown>>();
 // awaits it so no caller proceeds on a half-loaded session.
 let _sessionLoad: { sessionId: string; promise: Promise<void> } | null = null;
 
+/** The in-flight open of `sessionId` (selectSession's load), if any. */
+export function sessionLoadInFlight(sessionId: string): Promise<void> | null {
+  return _sessionLoad?.sessionId === sessionId ? _sessionLoad.promise.catch(() => {}) : null;
+}
+
 function singleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const existing = _inflight.get(key) as Promise<T> | undefined;
   if (existing) return existing;
@@ -859,6 +864,11 @@ export const useStore = create<AppState>((set, get) => ({
         currentSession: session,
         messages: [],
         queuedMessages: [],
+        // The previous workspace's turn (streaming flag, partial reply, turn
+        // id) must not follow into the new one: its socket is closed above
+        // with ws already nulled, so no drop handler clears them, and a
+        // stuck isStreaming would queue the launcher's first prompt forever.
+        ...chatTurnResetFields(),
         threads: [],
         activeThreadId: null,
         ws: null,

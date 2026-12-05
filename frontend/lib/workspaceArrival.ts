@@ -1,6 +1,6 @@
 // What a workspace shows when you arrive in it (IDE view).
 //
-// A workspace with finished runs opens on its design report — the Vivado
+// A workspace with any run (finished or live) opens on its design report — the Vivado
 // "Project Summary" equivalent — instead of "Nothing open". The rule is
 // deliberately narrow so it never fights the user:
 //   - only when NO tab is open (a persisted/restored tab always wins),

@@ -192,8 +192,9 @@ describe("Launcher — no pitch, no gallery", () => {
     expect(within(footer).getByRole("link", { name: /GitHub/i })).toHaveAttribute("href", REPO_URL);
     expect(screen.queryByRole("link", { name: "GitHub repository" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /GitHub/i })).toHaveLength(1);
-    // Kept in the header: New session, Skills, Settings.
-    expect(screen.getByRole("button", { name: /New session/ })).toBeInTheDocument();
+    // Kept in the header: Skills, Settings. One empty-workspace door, by the composer.
+    expect(screen.queryByRole("button", { name: /New session/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("launcher-empty-workspace")).toBeInTheDocument();
     expect(screen.getByTestId("open-skills")).toBeInTheDocument();
     expect(screen.getByTestId("open-settings")).toBeInTheDocument();
   });
@@ -207,6 +208,8 @@ describe("workspaceNameFromPrompt", () => {
     ["I want a 4x4 array multiplier", "4x4_array_multiplier"],
     ["  ???  ", "untitled"],
     ["the", "untitled"],
+    ["I'd like a FIFO with flags", "fifo_with_flags"],
+    ["I'm building an SPI master", "spi_master"],
   ])("%s → %s", (prompt, name) => {
     expect(workspaceNameFromPrompt(prompt)).toBe(name);
   });

@@ -128,7 +128,7 @@ test("launcher boot: cards render, search filters, drawer hydrates, modal opens"
   await page.screenshot({ path: "e2e-artifacts/launcher-drawer.png", fullPage: true });
 
   // "New session" opens the create modal with the live slug preview.
-  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByTestId("launcher-empty-workspace").click();
   await expect(page.getByPlaceholder("Workspace name — e.g. sync_fifo")).toBeVisible();
   await expect(page.getByText("untitled")).toBeVisible(); // workspace/untitled/ preview
 });
@@ -138,7 +138,7 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
   await page.goto("/");
   await expect(page.getByTestId("session-card-sync_fifo")).toBeVisible();
 
-  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByTestId("launcher-empty-workspace").click();
   await page.getByPlaceholder("Workspace name — e.g. sync_fifo").fill("New Block");
   // Live slug preview follows the name.
   await expect(page.getByText("new_block")).toBeVisible();

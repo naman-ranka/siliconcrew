@@ -88,7 +88,7 @@ function readAuthIntent(kind: AuthIntent["kind"] | undefined, consume: boolean):
       (parsed.kind === "create" ||
         parsed.kind === "openCreate" ||
         parsed.kind === "fork" ||
-        parsed.kind === "startPrompt" ||
+        (parsed.kind === "startPrompt" && typeof parsed.prompt === "string") ||
         parsed.kind === "createGroup" ||
         parsed.kind === "surfaceCommand");
     if (!valid) {

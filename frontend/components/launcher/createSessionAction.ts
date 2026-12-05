@@ -67,6 +67,8 @@ export async function performCreate({ name, posture, group }: CreateSessionInput
   return session.id;
 }
 
+const randomSuffix = () => Math.random().toString(36).slice(2, 6);
+
 // A name collision (409) on a prompt-derived name retries with the next
 // suffix — the local list can be stale (another tab, another device).
 const PROMPT_NAME_ATTEMPTS = 5;
@@ -92,7 +94,10 @@ export async function performPromptStart(prompt: string): Promise<string> {
     if (s.name) taken.add(slugify(s.name));
   }
   for (let attempt = 0; ; attempt++) {
-    const name = uniqueName(base, taken);
+    // Workspace ids can be global (hosted: unique across all users), so the
+    // local list cannot see every clash. After two, stop counting and add a
+    // short random suffix.
+    const name = attempt < 2 ? uniqueName(base, taken) : `${base}_${randomSuffix()}`;
     try {
       const sessionId = await performCreate({ name, posture: "agent", group: "" });
       setPendingFirstPrompt(sessionId, text);

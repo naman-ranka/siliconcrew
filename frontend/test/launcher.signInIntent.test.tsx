@@ -76,7 +76,7 @@ beforeEach(() => {
 describe("Launcher — sign-in on intent", () => {
   it("signed-out New session gates BEFORE the modal: sign-in + openCreate stash, no form", () => {
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getByTestId("launcher-empty-workspace"));
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(KEY)).toContain("openCreate");
     expect(screen.queryByTestId("create-modal")).not.toBeInTheDocument();
@@ -114,7 +114,7 @@ describe("Launcher — sign-in on intent", () => {
   it("does not gate when auth is disabled (self-host): modal opens directly", () => {
     authState = { enabled: false, status: "anonymous", signIn };
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getByTestId("launcher-empty-workspace"));
     expect(signIn).not.toHaveBeenCalled();
     expect(screen.getByTestId("create-modal")).toBeInTheDocument();
   });

@@ -27,7 +27,8 @@ export const slugify = (x: string): string =>
 // trailing connectives a word cap can leave dangling ("fifo_with").
 const LEAD_FILLER = new Set([
   "a", "an", "the", "please", "i", "we", "want", "need", "would", "like", "to",
-  "can", "could", "you", "me", "us", "let", "lets", "s", "design", "build",
+  "can", "could", "you", "me", "us", "let", "lets", "s", "d", "m", "ll", "ve",
+  "re", "am", "building", "designing", "making", "design", "build",
   "create", "make", "write", "implement", "generate",
 ]);
 const TAIL_FILLER = new Set([

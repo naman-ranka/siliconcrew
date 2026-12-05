@@ -230,6 +230,7 @@ export function Launcher() {
     }
     const sessionId = await performPromptStart(prompt);
     openSession(router, sessionId, { chat: null, view: "agent" });
+    return "routed" as const;
   };
   const defaultModelLabel =
     (models ?? []).find((m) => m.id === defaultModel)?.label ?? null;
@@ -466,16 +467,6 @@ export function Launcher() {
             />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            {/* Outline, not filled: the composer's "Start design" is the page's
-                primary action; this stays as the quick empty-workspace door. */}
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 px-3.5"
-              onClick={() => startCreate(null)}
-            >
-              <Plus className="h-4 w-4 mr-1.5" /> New session
-            </Button>
             <AccountChip />
             <ThemeToggle />
             <Button

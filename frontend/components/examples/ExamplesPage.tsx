@@ -134,7 +134,7 @@ export function ExamplesPage() {
                         <tr
                           key={t.id}
                           data-testid={`example-row-${t.id}`}
-                          aria-selected={on}
+                          aria-current={on ? "true" : undefined}
                           onClick={() => setSelected(t)}
                           className={cn(
                             "border-b border-border/60 last:border-b-0 cursor-pointer align-top",

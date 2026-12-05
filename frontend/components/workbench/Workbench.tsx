@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { sessionLoadInFlight, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { replaceThreadUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
@@ -104,7 +104,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     void (async () => {
       if (useStore.getState().currentSession?.id === sessionId) {
         // Same session (remount or thread-only change) → refresh once per mount.
-        if (!booted.current) await loadWorkbench();
+        // If selectSession is still opening it (an overlapping effect run),
+        // wait for that load instead of starting a second hydration.
+        if (!booted.current) await (sessionLoadInFlight(sessionId) ?? loadWorkbench());
         if (!cancelled) setLoadFailure(null);
       } else {
         const res = await selectSessionById(sessionId);

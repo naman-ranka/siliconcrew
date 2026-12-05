@@ -5,8 +5,10 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export interface PromptComposerProps {
-  /** Create the workspace and route into it. May reject; the text is kept. */
-  onStart: (prompt: string) => Promise<void> | void;
+  /** Create the workspace and route into it. May reject; the text is kept.
+   * Resolve "routed" once navigation has started: the composer then stays
+   * busy so a held Enter or a second click cannot start a second workspace. */
+  onStart: (prompt: string) => Promise<"routed" | void> | "routed" | void;
   /** Label of the model the new workspace will use (the catalog default),
    * when known — stated, not chosen here: the model is a per-chat setting. */
   modelLabel?: string | null;
@@ -39,12 +41,11 @@ export function PromptComposer({ onStart, modelLabel, signInNote }: PromptCompos
     setBusy(true);
     setError(null);
     try {
-      await onStart(prompt);
+      // Routed: stay busy until this page unmounts. Anything else (a sign-in
+      // hand-off the user may dismiss) frees the composer again.
+      if ((await onStart(prompt)) !== "routed") setBusy(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't create the workspace.");
-    } finally {
-      // Success has already routed away; a sign-in hand-off the user
-      // dismissed (Google popup) must not leave the composer stuck busy.
       setBusy(false);
     }
   };
@@ -65,6 +66,7 @@ export function PromptComposer({ onStart, modelLabel, signInNote }: PromptCompos
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           rows={3}
+          autoFocus
           aria-label="Describe the block you want to build"
           placeholder="An 8-deep synchronous FIFO with full/empty flags, 100 MHz on sky130hd…"
           className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground/50"
