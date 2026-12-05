@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useMemo } from "react";
-import { User, Bot, Sparkles, ChevronDown, ChevronRight, GitCompare, Info } from "lucide-react";
+import { User, Bot, Sparkles, ChevronDown, ChevronRight, GitCompare, Info, Check, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -11,7 +11,7 @@ import { useStore } from "@/lib/store";
 import { Logo } from "@/components/branding/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ToolCallCard } from "./ToolCallCard";
+import { ToolCallCard, toolResultFailed } from "./ToolCallCard";
 import { useChatCompact } from "./density";
 import { cn } from "@/lib/utils";
 import type { Message, ContentBlock } from "@/types";
@@ -305,6 +305,83 @@ export function MessageContent({ message }: { message: Message }) {
       {message.blocks.map((block, idx) => (
         <BlockView key={_blockKey(block, idx)} block={block} />
       ))}
+    </div>
+  );
+}
+
+/**
+ * A finished turn, split around its work: what it said before the first tool
+ * call, the steps (first tool call through the last, with any prose between
+ * them), and what it said after — usually the conclusion. Null when there is
+ * nothing to fold: no tool calls, or a call with no result (a turn whose
+ * connection dropped mid-step keeps its cards, as before).
+ */
+export function splitFinishedTurn(blocks: ContentBlock[]): {
+  before: ContentBlock[];
+  steps: ContentBlock[];
+  after: ContentBlock[];
+  count: number;
+  failed: number;
+} | null {
+  const toolIdx = blocks.flatMap((b, i) => (b.type === "tool" ? [i] : []));
+  if (toolIdx.length === 0) return null;
+  const tools = toolIdx.map((i) => blocks[i] as Extract<ContentBlock, { type: "tool" }>);
+  if (tools.some((t) => !t.result)) return null;
+  const first = toolIdx[0];
+  const last = toolIdx[toolIdx.length - 1];
+  return {
+    before: blocks.slice(0, first),
+    steps: blocks.slice(first, last + 1),
+    after: blocks.slice(last + 1),
+    count: tools.length,
+    failed: tools.filter((t) => toolResultFailed(t.result)).length,
+  };
+}
+
+/** One finished assistant turn (a run of consecutive assistant messages): its
+ *  tool-call cards fold into "Ran N steps" that expands on click. */
+function FinishedTurn({ messages }: { messages: Message[] }) {
+  const [open, setOpen] = useState(false);
+  const blocks = useMemo(() => messages.flatMap((m) => m.blocks ?? []), [messages]);
+  const split = useMemo(() => splitFinishedTurn(blocks), [blocks]);
+  if (!split) {
+    return (
+      <>
+        {messages.map((msg) => (
+          <MessageContent key={msg.id} message={msg} />
+        ))}
+      </>
+    );
+  }
+  const render = (list: ContentBlock[], offset: number) =>
+    list.map((block, idx) => <BlockView key={_blockKey(block, offset + idx)} block={block} />);
+  const label = `Ran ${split.count} step${split.count === 1 ? "" : "s"}${
+    split.failed ? ` · ${split.failed} failed` : ""
+  }`;
+  return (
+    <div className="space-y-3">
+      {render(split.before, 0)}
+      <div>
+        <button
+          type="button"
+          data-testid="turn-steps"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex w-full items-center gap-1.5 rounded-md border border-border/50 bg-surface-1/60 px-2 py-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
+        >
+          {split.failed ? (
+            <X className="h-3 w-3 shrink-0 text-destructive/70" aria-hidden />
+          ) : (
+            <Check className="h-3 w-3 shrink-0 text-success/70" aria-hidden />
+          )}
+          <span>{label}</span>
+          <span className="ml-auto shrink-0">
+            {open ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronRight className="h-3 w-3" aria-hidden />}
+          </span>
+        </button>
+        {open && <div className="mt-2 space-y-3 pl-2">{render(split.steps, split.before.length)}</div>}
+      </div>
+      {render(split.after, split.before.length + split.steps.length)}
     </div>
   );
 }
@@ -639,9 +716,7 @@ export function MessageList() {
                 </Tooltip>
               )}
               <div className={cn("flex-1 min-w-0", compact ? "space-y-3" : "space-y-4")}>
-                {group.messages.map((msg) => (
-                  <MessageContent key={msg.id} message={msg} />
-                ))}
+                <FinishedTurn messages={group.messages} />
               </div>
             </div>
           )

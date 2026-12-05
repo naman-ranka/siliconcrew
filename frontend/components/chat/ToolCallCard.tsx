@@ -162,6 +162,13 @@ export function RecordSummaryLine({
   );
 }
 
+/** Whether a tool's reply reports a failure — the same reading the card's
+ *  ✕ mark uses, shared with the finished-turn "Ran N steps · 1 failed" line. */
+export function toolResultFailed(result?: ToolResult): boolean {
+  const s = result?.status?.toLowerCase() ?? "";
+  return s.includes("fail") || s.includes("error") || s === "compile_failed" || s === "sim_failed";
+}
+
 export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -201,11 +208,7 @@ export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps)
     [toolCall, result]
   );
   const isSuccess = ["success", "passed", "test_passed"].includes(normalizedStatus);
-  const isError =
-    normalizedStatus.includes("fail") ||
-    normalizedStatus.includes("error") ||
-    normalizedStatus === "compile_failed" ||
-    normalizedStatus === "sim_failed";
+  const isError = toolResultFailed(result);
 
   return (
     <div className="text-xs">
