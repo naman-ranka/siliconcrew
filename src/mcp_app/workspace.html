@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiliconCrew workspace</title>
+<!--
+  SiliconCrew workspace view, an MCP App (io.modelcontextprotocol/ui, spec
+  2026-01-26). One self-contained page: no CDN, no network, no build step.
+  It speaks the MCP Apps postMessage JSON-RPC protocol directly (about 60 lines
+  below) instead of bundling the SDK, so the server ships one static file.
+
+  It is a VIEWER (invariant 6): it shows what the design tools did and never
+  runs a design tool itself. Its data comes from three app-only read tools
+  (ui_workspace_snapshot, ui_waveform_data, ui_layout_svg) and read_file.
+-->
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0f1115);
+    --bg2: var(--color-background-secondary, #161a21);
+    --bg3: var(--color-background-tertiary, #1d222b);
+    --fg: var(--color-text-primary, #e6e8eb);
+    --fg2: var(--color-text-secondary, #9aa3ad);
+    --line: var(--color-border-primary, #2a303a);
+    --accent: var(--color-text-info, #6aa9ff);
+    --pass: var(--color-text-success, #3fb950);
+    --fail: var(--color-text-danger, #f85149);
+    --warn: var(--color-text-warning, #d29922);
+    --sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--sans); }
+  button { font: inherit; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .muted { color: var(--fg2); }
+  .mono { font-family: var(--mono); }
+  .chip { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; border: 1px solid var(--line); }
+  .s-passed, .s-succeeded, .s-completed, .s-ok { color: var(--pass); border-color: var(--pass); }
+  .s-failed, .s-error { color: var(--fail); border-color: var(--fail); }
+  .s-running, .s-queued, .s-pending { color: var(--warn); border-color: var(--warn); }
+
+  /* Inline (in the conversation): one compact card. */
+  #card { display: none; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
+  #card .title { font-weight: 600; }
+  body.inline #card { display: flex; }
+  body.inline #app { display: none; }
+
+  /* Full (side panel / full screen). */
+  #app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+  header .grow { flex: 1; }
+  main { display: grid; grid-template-columns: 240px 1fr; min-height: 0; }
+  body.compact main { grid-template-columns: 1fr; }
+  body.compact #side { display: none; }
+  #side { border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+  #side h3 { margin: 10px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg2); }
+  .item { padding: 3px 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item:hover, .item.sel { background: var(--bg3); }
+  .dir { color: var(--fg2); }
+  #center { display: grid; grid-template-rows: auto 1fr; min-height: 0; min-width: 0; }
+  nav { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); }
+  nav button { border-radius: 6px 6px 0 0; border-bottom: none; background: transparent; }
+  nav button.on { background: var(--bg3); border-color: var(--line); }
+  .pane { display: none; overflow: auto; min-height: 0; padding: 10px 12px; }
+  .pane.on { display: block; }
+  #pane-wave.on, #pane-layout.on { display: flex; flex-direction: column; padding: 0; }
+  .toolbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .toolbar > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .toolbar button { padding: 2px 7px; font-size: 12px; }
+  #wave-wrap { flex: 1; overflow: auto; position: relative; }
+  #wave { display: block; }
+  #layout-wrap { flex: 1; overflow: hidden; position: relative; background: #0b0e14; cursor: grab; }
+  #layout-img { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: pixelated; }
+  pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre; }
+  table { border-collapse: collapse; }
+  td, th { padding: 2px 10px 2px 0; text-align: left; vertical-align: top; }
+  .event { padding: 3px 0; border-bottom: 1px dashed var(--line); }
+  .empty { padding: 24px; color: var(--fg2); text-align: center; }
+  .err { color: var(--fail); }
+</style>
+</head>
+<body>
+<div id="card">
+  <div style="flex:1">
+    <div class="title">SiliconCrew workspace</div>
+    <div id="card-sub" class="muted">Connecting…</div>
+  </div>
+  <button id="card-open" hidden>Open workspace</button>
+</div>
+
+<div id="app">
+  <header>
+    <strong>SiliconCrew</strong>
+    <span id="hdr-session" class="mono muted"></span>
+    <span class="grow"></span>
+    <span id="hdr-fresh" class="muted"></span>
+    <button id="btn-refresh" title="Reload the workspace snapshot">Refresh</button>
+    <button id="btn-expand" hidden title="Open in the side panel">Expand</button>
+  </header>
+  <main>
+    <aside id="side">
+      <h3>Runs</h3><div id="runs"></div>
+      <h3>Files <span id="files-note" class="muted"></span></h3><div id="files"></div>
+    </aside>
+    <section id="center">
+      <nav>
+        <button data-tab="overview" class="on">Overview</button>
+        <button data-tab="wave">Waveform</button>
+        <button data-tab="layout">Layout</button>
+        <button data-tab="file">File</button>
+      </nav>
+      <div id="pane-overview" class="pane on"></div>
+      <div id="pane-wave" class="pane">
+        <div class="toolbar">
+          <span id="wave-name" class="mono"></span><span class="grow" style="flex:1"></span>
+          <button id="wave-in">Zoom in</button><button id="wave-out">Zoom out</button><button id="wave-fit">Fit</button>
+        </div>
+        <div id="wave-wrap"><canvas id="wave"></canvas></div>
+      </div>
+      <div id="pane-layout" class="pane">
+        <div class="toolbar"><span id="layout-name" class="mono"></span><span style="flex:1"></span><button id="layout-fit">Fit</button></div>
+        <div id="layout-wrap"><img id="layout-img" alt=""></div>
+      </div>
+      <div id="pane-file" class="pane"><div id="file-name" class="mono muted"></div><pre id="file-body"></pre></div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host (spec 2026-01-26).
+// ---------------------------------------------------------------------------
+const PROTOCOL_VERSION = "2026-01-26";
+let nextId = 1;
+const pending = new Map();
+const post = (msg) => window.parent.postMessage(msg, "*");
+function request(method, params) {
+  const id = nextId++;
+  post({ jsonrpc: "2.0", id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
+
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;          // only the host talks to us
+  const m = ev.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id !== undefined && !m.method) {             // a response to our request
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    m.error ? p.reject(new Error(m.error.message || "request failed")) : p.resolve(m.result);
+    return;
+  }
+  if (m.id !== undefined) {                          // a request from the host
+    if (m.method === "ui/resource-teardown") { state.closed = true; stopPolling(); }
+    post({ jsonrpc: "2.0", id: m.id, result: {} });  // ping, teardown: ack
+    return;
+  }
+  onNotification(m.method, m.params || {});
+});
+
+async function callTool(name, args) {
+  const res = await request("tools/call", { name, arguments: args || {} });
+  const text = (res.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  if (res.isError) throw new Error(text || `${name} failed`);
+  return { data: res.structuredContent, text };
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  host: {}, sessionId: null, snapshot: null, focusRunId: null, toolName: null,
+  closed: false, pollTimer: null, freshTimer: null, wave: null, layout: null,
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const RUN_ID = /\b((?:sim|synth)_\d{3,})\b/;
+
+function onNotification(method, params) {
+  switch (method) {
+    case "ui/notifications/tool-input":
+      state.toolName = state.host.toolInfo?.tool?.name || state.toolName;
+      if (params.arguments?.session_id) state.sessionId = params.arguments.session_id;
+      if (params.arguments?.run_id) state.focusRunId = params.arguments.run_id;
+      break;
+    case "ui/notifications/tool-result": {
+      // The session this call actually acted on, from the server: wins over the
+      // argument and over "whatever is active now".
+      const sid = params._meta?.["siliconcrew/sessionId"];
+      if (sid) state.sessionId = sid;
+      const text = (params.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      const m = text.match(RUN_ID);
+      if (m && !state.focusRunId) state.focusRunId = m[1];
+      setCard(params.isError ? "The tool reported an error." : summarize(text));
+      refresh().then(focusRun);
+      break;
+    }
+    case "ui/notifications/tool-cancelled":
+      setCard("Tool call cancelled.");
+      break;
+    case "ui/notifications/host-context-changed":
+      Object.assign(state.host, params);
+      applyHostContext();
+      break;
+  }
+}
+
+function summarize(text) {
+  const first = (text || "").split("\n").find((l) => l.trim()) || "Done.";
+  return first.length > 140 ? first.slice(0, 137) + "…" : first;
+}
+function setCard(text) { $("card-sub").textContent = text; }
+
+// ---------------------------------------------------------------------------
+// Layout: inline card vs full view, theme, size reporting
+// ---------------------------------------------------------------------------
+function applyHostContext() {
+  const h = state.host;
+  const vars = h.styles?.variables || {};
+  for (const [k, v] of Object.entries(vars)) if (v) document.documentElement.style.setProperty(k, v);
+  if (h.theme) document.documentElement.style.colorScheme = h.theme;
+  const full = h.displayMode === "fullscreen" || h.displayMode === "pip";
+  document.body.classList.toggle("inline", !full);
+  const canExpand = (h.availableDisplayModes || []).includes("fullscreen");
+  $("card-open").hidden = !canExpand;
+  $("btn-expand").hidden = !canExpand || full;
+  const w = h.containerDimensions?.width;
+  document.body.classList.toggle("compact", !!w && w < 560);
+  const wasInline = state.lastFull === false;
+  state.lastFull = full;
+  if (full) { renderAll(); maybePoll(); if (wasInline || !state.opened) { state.opened = true; focusRun(); } } else stopPolling();
+  reportSize();
+}
+
+function reportSize() {
+  if (!state.initialized) return;   // nothing goes to the host before the handshake
+  const el = document.body.classList.contains("inline") ? $("card") : document.documentElement;
+  const r = el.getBoundingClientRect();
+  notify("ui/notifications/size-changed", { width: Math.ceil(r.width), height: Math.ceil(r.height) });
+}
+new ResizeObserver(() => { reportSize(); if (state.wave) drawWave(); }).observe(document.body);
+
+async function expand() {
+  try {
+    const r = await request("ui/request-display-mode", { mode: "fullscreen" });
+    if (r?.mode) { state.host.displayMode = r.mode; applyHostContext(); }
+  } catch (e) { /* host refused: stay inline */ }
+}
+$("card-open").addEventListener("click", expand);
+$("btn-expand").addEventListener("click", expand);
+
+// ---------------------------------------------------------------------------
+// Data: the snapshot, and honest freshness (invariant 4)
+// ---------------------------------------------------------------------------
+async function refresh() {
+  const args = state.sessionId ? { session_id: state.sessionId } : {};
+  try {
+    const { data } = await callTool("ui_workspace_snapshot", args);
+    state.snapshot = data;
+    state.sessionId = data.sessionId;
+    const live = liveRuns();
+    if (!state.focusRunId && data.runs?.length) state.focusRunId = data.runs[0].id;
+    const run = data.runs.find((r) => r.id === state.focusRunId);
+    const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    setCard((run ? `${run.id} ${run.status} · ` : "") + `${plural(data.runs.length, "run")}, ${plural(data.fileCount, "file")}` + (live.length ? ` · ${live.length} running` : ""));
+  } catch (e) {
+    state.snapshot = state.snapshot || null;
+    $("pane-overview").innerHTML = `<div class="empty err">${esc(e.message)}</div>`;
+    setCard(e.message);
+  }
+  renderAll();
+  maybePoll();
+}
+$("btn-refresh").addEventListener("click", refresh);
+
+const liveRuns = () => (state.snapshot?.runs || []).filter((r) => ["running", "queued", "pending"].includes(r.status));
+
+// Slow watch ONLY while a run is live and the view is on screen; it stops by
+// itself when every run is terminal. Never a status poll of its own beyond that.
+function maybePoll() {
+  stopPolling();
+  if (state.closed || document.body.classList.contains("inline") || !liveRuns().length) return;
+  state.pollTimer = setTimeout(() => { if (!document.hidden) refresh(); else maybePoll(); }, 8000);
+}
+function stopPolling() { clearTimeout(state.pollTimer); state.pollTimer = null; }
+
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
+}
+state.freshTimer = setInterval(() => {
+  if (state.snapshot) $("hdr-fresh").textContent = `checked ${ago(state.snapshot.generatedAt)}`;
+}, 1000);
+
+// ---------------------------------------------------------------------------
+// Rendering: side bar, overview
+// ---------------------------------------------------------------------------
+function renderAll() {
+  const s = state.snapshot;
+  $("hdr-session").textContent = s ? s.sessionId : "";
+  if (!s) return;
+  $("runs").innerHTML = s.runs.length ? s.runs.map((r) =>
+    `<div class="item${r.id === state.focusRunId ? " sel" : ""}" data-run="${esc(r.id)}">
+      <span class="mono">${esc(r.id)}</span> <span class="chip s-${esc(r.status)}">${esc(r.status)}</span></div>`).join("")
+    : `<div class="item muted">No runs yet</div>`;
+  $("files-note").textContent = s.filesTruncated ? `(${s.files.length} of ${s.fileCount})` : "";
+  $("files").innerHTML = fileTree(s.files);
+  renderOverview();
+}
+
+function fileTree(files) {
+  // Group by directory; collapse run directories, which can hold thousands of files.
+  const out = []; let lastDir = null;
+  for (const f of files) {
+    const i = f.path.lastIndexOf("/");
+    const dir = i < 0 ? "" : f.path.slice(0, i);
+    if (dir !== lastDir) { if (dir) out.push(`<div class="item dir mono" title="${esc(dir)}">${esc(dir)}/</div>`); lastDir = dir; }
+    const pad = dir ? "padding-left:24px" : "";
+    out.push(`<div class="item mono" style="${pad}" data-file="${esc(f.path)}" title="${esc(f.path)}">${esc(f.path.slice(i + 1))}</div>`);
+  }
+  return out.join("") || `<div class="item muted">Empty workspace</div>`;
+}
+
+function renderOverview() {
+  const s = state.snapshot;
+  const run = s.runs.find((r) => r.id === state.focusRunId);
+  let html = "";
+  if (run) {
+    html += `<h3 style="margin:0 0 6px">${esc(run.id)} <span class="chip s-${esc(run.status)}">${esc(run.status)}</span></h3>`;
+    html += `<table>`;
+    const rows = [["Kind", run.kind], ["Top", run.top], ["Created", run.createdAt]];
+    if (run.kind === "sim") rows.push(["Waveform", run.vcdPath || "none"], ["Failure", run.failure ? `${run.failure.type}: ${run.failure.firstFailureLine || ""}` : ""]);
+    if (run.kind === "synth") {
+      rows.push(["Platform", run.platform], ["Stage", run.currentStage]);
+      const p = run.ppa || {};
+      rows.push(["Area (µm²)", p.areaUm2], ["Cells", p.cells], ["WNS (ns)", p.wnsNs], ["Fmax (MHz)", p.fmaxMhz], ["Power (mW)", p.powerMw]);
+    }
+    html += rows.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `<tr><th class="muted">${esc(k)}</th><td class="mono">${esc(v)}</td></tr>`).join("");
+    html += `</table><div style="margin:8px 0 14px;display:flex;gap:6px">`;
+    if (run.kind === "sim" && run.vcdPath) html += `<button data-open-wave="${esc(run.vcdPath)}">Open waveform</button>`;
+    const gds = run.kind === "synth" && gdsFor(run.id);
+    if (gds) html += `<button data-open-layout="${esc(gds)}">Open layout</button>`;
+    html += `<button data-ask="${esc(run.id)}">Ask about this run</button></div>`;
+  } else {
+    html += `<div class="empty">No run selected. Runs appear here as the assistant simulates and synthesizes.</div>`;
+  }
+  html += `<h3 style="margin:0 0 6px">Activity</h3>`;
+  html += (s.activity || []).map((e) =>
+    `<div class="event"><span class="muted">${esc(ago(e.startedAt || e.ts))}</span> <span class="chip">${esc(e.source || "")}</span> <span class="mono">${esc(e.tool || e.kind || "")}</span> <span class="chip s-${esc(e.status)}">${esc(e.status || "")}</span></div>`).join("")
+    || `<div class="muted">No activity yet.</div>`;
+  $("pane-overview").innerHTML = html;
+}
+
+const gdsFor = (runId) => (state.snapshot?.files || []).map((f) => f.path)
+  .find((p) => p.startsWith(`synth_runs/${runId}/`) && p.endsWith(".gds"));
+
+function focusRun() {
+  if (document.body.classList.contains("inline")) return;   // the card needs no waveform
+  const run = (state.snapshot?.runs || []).find((r) => r.id === state.focusRunId);
+  if (!run) return;
+  if (run.kind === "sim" && run.vcdPath && run.status !== "running") openWave(run.vcdPath);
+  else if (run.kind === "synth" && gdsFor(run.id)) openLayout(gdsFor(run.id));
+  else showTab("overview");
+}
+
+// Clicks (delegated)
+document.addEventListener("click", (ev) => {
+  const t = ev.target.closest("[data-run],[data-file],[data-tab],[data-open-wave],[data-open-layout],[data-ask]");
+  if (!t) return;
+  if (t.dataset.tab) return showTab(t.dataset.tab);
+  if (t.dataset.run) { state.focusRunId = t.dataset.run; renderAll(); return showTab("overview"); }
+  if (t.dataset.openWave) return openWave(t.dataset.openWave);
+  if (t.dataset.openLayout) return openLayout(t.dataset.openLayout);
+  if (t.dataset.ask) return ask(t.dataset.ask);
+  if (t.dataset.file) {
+    const p = t.dataset.file;
+    if (p.endsWith(".vcd")) return openWave(p);
+    if (p.endsWith(".gds")) return openLayout(p);
+    return openFile(p);
+  }
+});
+
+function showTab(name) {
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const p of document.querySelectorAll(".pane")) p.classList.toggle("on", p.id === `pane-${name}`);
+  if (name === "wave" && state.wave) drawWave();
+}
+
+// The one way the view talks to the model: a user message, sent only on a click.
+async function ask(runId) {
+  try {
+    await request("ui/message", { role: "user", content: [{ type: "text", text: `Look at SiliconCrew run ${runId} in session ${state.sessionId} and explain what happened.` }] });
+  } catch (e) { setCard(`Could not send: ${e.message}`); }
+}
+
+// ---------------------------------------------------------------------------
+// File viewer (read_file: the same tool the assistant uses)
+// ---------------------------------------------------------------------------
+async function openFile(path) {
+  showTab("file");
+  $("file-name").textContent = path;
+  $("file-body").textContent = "Loading…";
+  try {
+    const args = { filename: path }; if (state.sessionId) args.session_id = state.sessionId;
+    const { text } = await callTool("read_file", args);
+    $("file-body").textContent = text;
+  } catch (e) { $("file-body").textContent = e.message; }
+}
+
+// ---------------------------------------------------------------------------
+// Waveform viewer: canvas, one lane per signal, zoom + click cursor
+// ---------------------------------------------------------------------------
+const NAME_W = 200, ROW_H = 22, AXIS_H = 22;
+async function openWave(path) {
+  path = path.replace(/\\/g, "/");   // run records written on Windows use backslashes
+  showTab("wave");
+  $("wave-name").textContent = `${path} (loading…)`;
+  try {
+    const args = { path }; if (state.sessionId) args.session_id = state.sessionId;
+    const { data } = await callTool("ui_waveform_data", args);
+    if (data.tooLarge) { state.wave = null; $("wave-name").textContent = `${path}: ${data.message || "too large to view here"}`; clearWave(); return; }
+    const end = Number(data.endtime) || Math.max(1, ...data.signals.flatMap((s) => s.times.slice(-1)));
+    // Open on a readable window (about 60 edges of the busiest 1-bit signal,
+    // usually the clock); Fit shows the whole run.
+    const busiest = data.signals.filter((s) => !s.isBus).sort((a, b) => b.times.length - a.times.length)[0];
+    const t1 = busiest && busiest.times.length > 120 ? busiest.times[120] : end;
+    state.wave = { data, path, t0: 0, t1, end, cursor: null, unit: Number(data.unitSeconds) || null };
+    $("wave-name").textContent = `${path} · ${data.signalCount} signals · ${data.timescale || "ticks"}`;
+    drawWave();
+  } catch (e) { state.wave = null; $("wave-name").textContent = `${path}: ${e.message}`; clearWave(); }
+}
+function clearWave() { const c = $("wave"); c.width = c.height = 0; }
+
+function valueAt(sig, t) {
+  let lo = 0, hi = sig.times.length - 1, idx = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (sig.times[mid] <= t) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+  return idx < 0 ? null : idx;
+}
+function fmtVal(sig, i) {
+  if (i === null) return "";
+  if (sig.xFlags[i]) return sig.valuesStr[i];
+  return sig.isBus ? "0x" + sig.values[i].toString(16) : String(sig.values[i]);
+}
+
+// Ticks to a human time when the VCD declared its unit; raw ticks otherwise.
+function fmtTime(t) {
+  const u = state.wave?.unit;
+  if (!u) return String(Math.round(t));
+  const sec = t * u;
+  for (const [n, f] of [["s", 1], ["ms", 1e-3], ["us", 1e-6], ["ns", 1e-9], ["ps", 1e-12]])
+    if (Math.abs(sec) >= f || n === "ps") return `${+(sec / f).toFixed(sec / f < 10 ? 2 : 0)}${n}`;
+}
+// "dut.state" vs "tb.state": the leaf plus its innermost scope, so a testbench
+// signal and the DUT signal of the same name are told apart.
+function sigLabel(sig) {
+  const scope = (sig.scope || "").split(".").slice(1).pop();
+  return (scope ? scope + "." : "") + sig.name + (sig.isBus ? `[${sig.width - 1}:0]` : "");
+}
+
+function drawWave() {
+  const w = state.wave; if (!w) return;
+  const wrap = $("wave-wrap"), c = $("wave"), dpr = window.devicePixelRatio || 1;
+  const W = Math.max(400, wrap.clientWidth), H = AXIS_H + w.data.signals.length * ROW_H + 4;
+  c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue("--fg").trim() || "#e6e8eb", fg2 = css.getPropertyValue("--fg2").trim() || "#9aa3ad";
+  const line = css.getPropertyValue("--line").trim() || "#2a303a", acc = css.getPropertyValue("--pass").trim() || "#3fb950";
+  const bad = css.getPropertyValue("--fail").trim() || "#f85149", mono = css.getPropertyValue("--mono").trim() || "monospace";
+  const span = Math.max(1e-9, w.t1 - w.t0), plotW = W - NAME_W - 8;
+  const X = (t) => NAME_W + ((t - w.t0) / span) * plotW;
+  g.font = `11px ${mono}`; g.textBaseline = "middle";
+
+  // time axis
+  g.strokeStyle = line; g.fillStyle = fg2;
+  const ticks = Math.max(2, Math.floor(plotW / 110));
+  for (let k = 0; k < ticks; k++) {
+    const t = w.t0 + (span * k) / ticks, x = X(t);
+    g.beginPath(); g.moveTo(x, AXIS_H - 6); g.lineTo(x, H); g.globalAlpha = 0.35; g.stroke(); g.globalAlpha = 1;
+    g.fillText(fmtTime(t), x + 2, 9);
+  }
+  w.data.signals.forEach((sig, row) => {
+    const y = AXIS_H + row * ROW_H, mid = y + ROW_H / 2, hi = y + 4, lo = y + ROW_H - 4;
+    g.fillStyle = fg; g.fillText(sigLabel(sig), 6, mid);
+    const first = Math.max(0, (valueAt(sig, w.t0) ?? 0));
+    for (let i = first; i < sig.times.length; i++) {
+      const ta = Math.max(sig.times[i], w.t0), tb = i + 1 < sig.times.length ? sig.times[i + 1] : w.end;
+      if (ta > w.t1) break;
+      const xa = X(ta), xb = X(Math.min(tb, w.t1));
+      const isX = sig.xFlags[i];
+      g.strokeStyle = isX ? bad : acc; g.lineWidth = 1.2;
+      if (!sig.isBus) {
+        const yv = isX ? mid : (sig.values[i] ? hi : lo);
+        g.beginPath(); g.moveTo(xa, yv); g.lineTo(xb, yv); g.stroke();
+        if (i + 1 < sig.times.length && tb <= w.t1) {
+          const yn = sig.xFlags[i + 1] ? mid : (sig.values[i + 1] ? hi : lo);
+          g.beginPath(); g.moveTo(xb, yv); g.lineTo(xb, yn); g.stroke();
+        }
+      } else {
+        const e = Math.min(3, (xb - xa) / 2);
+        g.beginPath(); g.moveTo(xa, mid); g.lineTo(xa + e, hi); g.lineTo(xb - e, hi); g.lineTo(xb, mid); g.lineTo(xb - e, lo); g.lineTo(xa + e, lo); g.closePath(); g.stroke();
+        const label = fmtVal(sig, i);
+        if (xb - xa > label.length * 7 + 6) { g.fillStyle = isX ? bad : fg; g.fillText(label, xa + 5, mid); }
+      }
+    }
+  });
+  if (w.cursor !== null) {
+    const x = X(w.cursor);
+    g.strokeStyle = "#ffd33d"; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+    g.fillStyle = "#ffd33d"; g.fillText(fmtTime(w.cursor), x + 3, AXIS_H - 4);
+    w.data.signals.forEach((sig, row) => {
+      const v = fmtVal(sig, valueAt(sig, w.cursor));
+      g.fillStyle = fg2; g.fillText(v, NAME_W - 8 - v.length * 6.6, AXIS_H + row * ROW_H + ROW_H / 2);
+    });
+  }
+}
+function zoom(f, around) {
+  const w = state.wave; if (!w) return;
+  const c = around ?? (w.cursor ?? (w.t0 + w.t1) / 2), span = (w.t1 - w.t0) * f;
+  w.t0 = Math.max(0, c - (c - w.t0) * f); w.t1 = Math.min(w.end, w.t0 + span);
+  if (w.t1 - w.t0 < 1) w.t1 = w.t0 + 1;
+  drawWave();
+}
+$("wave-in").addEventListener("click", () => zoom(0.5));
+$("wave-out").addEventListener("click", () => zoom(2));
+$("wave-fit").addEventListener("click", () => { const w = state.wave; if (w) { w.t0 = 0; w.t1 = w.end; drawWave(); } });
+$("wave").addEventListener("click", (ev) => {
+  const w = state.wave; if (!w) return;
+  const x = ev.offsetX; if (x < NAME_W) return;
+  w.cursor = w.t0 + ((x - NAME_W) / ($("wave").clientWidth - NAME_W - 8)) * (w.t1 - w.t0);
+  drawWave();
+});
+$("wave").addEventListener("wheel", (ev) => {
+  const w = state.wave; if (!w || !(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault();
+  const t = w.t0 + ((ev.offsetX - NAME_W) / ($("wave").clientWidth - NAME_W - 8)) * (w.t1 - w.t0);
+  zoom(ev.deltaY > 0 ? 1.25 : 0.8, t);
+}, { passive: false });
+
+// ---------------------------------------------------------------------------
+// Layout viewer: the server-rendered SVG as an <img> (no script can run in it),
+// with drag to pan and wheel to zoom.
+// ---------------------------------------------------------------------------
+async function openLayout(path) {
+  path = path.replace(/\\/g, "/");
+  showTab("layout");
+  $("layout-name").textContent = `${path} (rendering…)`;
+  const img = $("layout-img"); img.removeAttribute("src");
+  try {
+    const args = { path }; if (state.sessionId) args.session_id = state.sessionId;
+    const { data } = await callTool("ui_layout_svg", args);
+    if (data.error || data.tooLarge) { $("layout-name").textContent = `${path}: ${data.message || data.error}`; return; }
+    img.onload = () => fitLayout();
+    img.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(data.svg)));
+    $("layout-name").textContent = `${path} · ${data.cell_name || ""}` + (data.polygon_count ? ` · ${data.polygon_count.toLocaleString()} polygons` : "");
+  } catch (e) { $("layout-name").textContent = `${path}: ${e.message}`; }
+}
+const lv = { s: 1, x: 0, y: 0, drag: null };
+function applyLayout() { $("layout-img").style.transform = `translate(${lv.x}px,${lv.y}px) scale(${lv.s})`; }
+function fitLayout() {
+  const img = $("layout-img"), wrap = $("layout-wrap");
+  const iw = img.naturalWidth || 1, ih = img.naturalHeight || 1;
+  lv.s = Math.min(wrap.clientWidth / iw, wrap.clientHeight / ih) * 0.95;
+  lv.x = (wrap.clientWidth - iw * lv.s) / 2; lv.y = (wrap.clientHeight - ih * lv.s) / 2;
+  applyLayout();
+}
+$("layout-fit").addEventListener("click", fitLayout);
+$("layout-wrap").addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const f = ev.deltaY > 0 ? 0.85 : 1.18, r = $("layout-wrap").getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  lv.x = mx - (mx - lv.x) * f; lv.y = my - (my - lv.y) * f; lv.s *= f; applyLayout();
+}, { passive: false });
+$("layout-wrap").addEventListener("pointerdown", (ev) => { lv.drag = { x: ev.clientX - lv.x, y: ev.clientY - lv.y }; });
+window.addEventListener("pointerup", () => { lv.drag = null; });
+window.addEventListener("pointermove", (ev) => { if (lv.drag) { lv.x = ev.clientX - lv.drag.x; lv.y = ev.clientY - lv.drag.y; applyLayout(); } });
+
+// ---------------------------------------------------------------------------
+// Start: handshake, then wait for the tool's input and result.
+// ---------------------------------------------------------------------------
+(async function start() {
+  document.body.classList.add("inline");
+  try {
+    const res = await request("ui/initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      appInfo: { name: "siliconcrew-workspace", version: "0.1.0" },
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    });
+    state.host = res?.hostContext || {};
+    state.toolName = state.host.toolInfo?.tool?.name || null;
+    notify("ui/notifications/initialized", {});
+    state.initialized = true;
+    applyHostContext();
+    setCard(state.toolName ? `Waiting for ${state.toolName}…` : "Loading workspace…");
+    if (!state.toolName) refresh();   // opened without a tool call (e.g. from a host's app launcher)
+  } catch (e) {
+    setCard(`Could not connect to the host: ${e.message}`);
+  }
+})();
+</script>
+</body>
+</html>
