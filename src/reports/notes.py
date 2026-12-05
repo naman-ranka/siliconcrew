@@ -244,7 +244,12 @@ class Evidence(BaseModel):
     size: Optional[int] = None          # files over HASH_CAP: size and mtime at write
     mtime_ns: Optional[int] = None
     state_at_write: str                 # current | stale | unverified (records); current (files)
-    row_holder_at_write: Optional[bool] = None  # check refs: held the design row at write
+    row_holder_at_write: Optional[bool] = None  # check refs: held the design row at write (old lines)
+    #: Set when the cited run was "of the current design" at write: the run
+    #: then holding that check row (check refs) or the design's metrics source
+    #: (metric refs), with the cited run in its lineage. A note is outdated when
+    #: the row / metrics move to a run outside that lineage. None: history.
+    holder_at_write: Optional[str] = None
 
 
 class NoteEntry(BaseModel):
@@ -356,6 +361,12 @@ class _Ctx:
         c = r.check(check_id)
         return self.state.row_holder(check_id, c.subject) if c is not None else None
 
+    def metrics_source(self) -> Optional[str]:
+        return self.state.metrics_source()
+
+    def lineage(self, rid: str) -> set:
+        return self.state.lineage(rid)
+
 
 def _record_or_fail(ctx: _Ctx, rid: str, token: str) -> Result:
     if not ID_RE.match(rid):
@@ -392,13 +403,16 @@ def _evidence_for(ctx: _Ctx, toks: List[Dict[str, str]], anchor: Optional[Dict[s
     """Validate every token and derive the evidence it implies, at write."""
     ev: Dict[Tuple, Evidence] = {}
 
-    def add_record(r: Result, check: Optional[str]):
-        key = ("ref", r.id, check)
+    def add_record(r: Result, check: Optional[str], metric: bool = False):
+        key = ("ref", r.id, check, metric)
         if key in ev:
             return
         state, _ = ctx.freshness(r)
+        holder = ctx.holder(r, check) if check else (ctx.metrics_source() if metric else None)
+        of_design = bool(holder) and r.id in ctx.lineage(holder)
         ev[key] = Evidence(ref=r.id, check=check, state_at_write=state,
-                           row_holder_at_write=(ctx.holder(r, check) == r.id) if check else None)
+                           row_holder_at_write=(holder == r.id) if check else None,
+                           holder_at_write=holder if of_design else None)
 
     def add_file(rel: str, line: Optional[int]):
         key = ("file", rel, line)
@@ -413,7 +427,7 @@ def _evidence_for(ctx: _Ctx, toks: List[Dict[str, str]], anchor: Optional[Dict[s
                 raise NoteError(f"'{{{{{t['token']}}}}}': record '{r.id}' has no metric '{t['item']}'")
             if t["type"] == "check" and r.check(t["item"]) is None:
                 raise NoteError(f"'{{{{{t['token']}}}}}': record '{r.id}' has no check '{t['item']}'")
-            add_record(r, t["item"] if t["type"] == "check" else None)
+            add_record(r, t["item"] if t["type"] == "check" else None, metric=t["type"] == "metric")
         elif t["type"] == "block":
             add_record(_record_or_fail(ctx, t["rid"], t["token"]), None)
         else:
@@ -551,10 +565,19 @@ def _judge(ctx: _Ctx, e: NoteEntry) -> Tuple[List[Dict[str, Any]], Optional[str]
             # make it outdated: a note about history stays a note about history.
             if state != "current":
                 reasons.append(f"{r.id} is now {state}" + (f" ({why})" if why else ""))
-            if ev.check and ev.row_holder_at_write:
-                holder = ctx.holder(r, ev.check)
-                if holder and holder != r.id:
-                    reasons.append(f"{holder} now holds the {ev.check} row, not {r.id}")
+        if ev.holder_at_write:
+            # The cited run was of the current design at write: outdated when
+            # the row (or the metrics) moved to a run outside that netlist's
+            # lineage, whether or not the cited run itself went stale.
+            now = ctx.holder(r, ev.check) if ev.check else ctx.metrics_source()
+            if now and now not in ctx.lineage(ev.holder_at_write):
+                reasons.append(f"{now} now holds the {ev.check} row, not {r.id}" if ev.check
+                               else f"the design's metrics now come from {now}, not {r.id}")
+        elif ev.state_at_write == "current" and ev.check and ev.row_holder_at_write:
+            # A line written before holder_at_write existed.
+            holder = ctx.holder(r, ev.check)
+            if holder and holder != r.id:
+                reasons.append(f"{holder} now holds the {ev.check} row, not {r.id}")
         out.append(item)
     return out, (reasons[0] if reasons else None)
 

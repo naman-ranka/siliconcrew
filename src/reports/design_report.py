@@ -205,10 +205,16 @@ def _newer_note(r: Result, c: Check) -> str:
     return f"{r.id}: {what}" + (f" ({c.detail})" if c.detail else "")
 
 
+def _metric_synths(results: List[Result]) -> List[Result]:
+    """Synthesis runs with metrics, newest first: the first is the design's
+    metrics source."""
+    return sorted((r for r in results if r.kind == "synth" and r.status in ("passed", "failed") and r.metrics),
+                  key=_when, reverse=True)
+
+
 def _metrics(results: List[Result], fresh: inputs_mod.Freshness,
              by_id: Dict[str, Result]) -> Optional[Dict[str, Any]]:
-    synths = sorted((r for r in results if r.kind == "synth" and r.status in ("passed", "failed") and r.metrics),
-                    key=_when, reverse=True)
+    synths = _metric_synths(results)
     if not synths:
         return None
     cur = synths[0]
@@ -283,6 +289,28 @@ class ReportState:
         if self._rows is None:
             self._rows = _rows(self.results, self.fresh, self.by_id)
         return self._rows
+
+    def metrics_source(self) -> Optional[str]:
+        """The run the design report's METRICS block is read from."""
+        synths = _metric_synths(self.results)
+        return synths[0].id if synths else None
+
+    def lineage(self, rid: str) -> set:
+        """Runs that describe the same netlist as ``rid``: a synthesis run, its
+        STA re-times and its parent (for an STA: its synthesis run, that run's
+        other re-times, and that run's parent)."""
+        r = self.by_id.get(rid)
+        if r is None:
+            return {rid}
+        base = r.parent_id if r.kind == "sta" and r.parent_id else r.id
+        out = {rid, base}
+        b = self.by_id.get(base)
+        if b is not None and b.parent_id:
+            out.add(b.parent_id)
+        if r.parent_id:
+            out.add(r.parent_id)
+        out.update(x.id for x in self.results if x.kind == "sta" and x.parent_id == base)
+        return out
 
     def row_holder(self, check_id: str, subject: Optional[str]) -> Optional[str]:
         """The run whose verdict the design report shows for this check."""

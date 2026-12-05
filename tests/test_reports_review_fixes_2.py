@@ -197,3 +197,75 @@ def test_failing_sta_of_the_newest_synth_holds_the_row(tmp_path):
     assert "not the newest synthesis run" not in json.dumps(rep["checks"]).replace(
         "earlier result", "")  # the false label is gone
     assert any(n.startswith("synth_0001: pass") for n in row["earlier"])
+
+
+# ---- finding 3: a note is outdated when the row leaves the cited run's lineage ----
+
+def _note(ws):
+    return design_report(ws)["notes"][0]
+
+
+def test_check_note_outdated_when_the_row_moves_out_of_the_netlists_lineage(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"timing": "pass"})
+    seed.seed_sta(ws, "synth_0001", "sta_0001", setup=0.4)  # the STA holds the row
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "summary", "summary", "Timing closes: {{synth_0001:check.timing}}.")
+    assert not _note(ws)["outdated"]
+    seed.seed_sta(ws, "synth_0001", "sta_0002", setup=0.3)  # same netlist: still not outdated
+    assert not _note(ws)["outdated"]
+    seed.seed_synth(ws, "synth_0002", inputs=["rtl/demo.v"], finished_at=seed.iso(9),
+                    finish=seed.VIOLATING_FINISH, auto_checks={"timing": "fail"})
+    n = _note(ws)
+    assert n["outdated"] and "synth_0002 now holds the timing row" in n["outdated_reason"]
+
+
+def test_metric_note_outdated_when_the_metrics_source_moves(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"timing": "pass"})
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "summary", "summary", "Area is {{synth_0001:metric.area}}.")
+    assert not _note(ws)["outdated"]
+    seed.seed_synth(ws, "synth_0002", inputs=["rtl/demo.v"], finished_at=seed.iso(9),
+                    stat="      900 9.9E+03 cells\nChip area for module '\\demo': 9999.000000\n",
+                    auto_checks={"timing": "pass"})
+    n = _note(ws)
+    assert n["outdated"] and "metrics now come from synth_0002" in n["outdated_reason"]
+
+
+def test_history_note_is_never_outdated_by_the_holder_rule(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"timing": "pass"})
+    seed.seed_synth(ws, "synth_0002", inputs=["rtl/demo.v"], finished_at=seed.iso(2),
+                    auto_checks={"timing": "pass"})
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "cmp", "analysis", "Old area {{synth_0001:metric.area}}, "
+                                            "old timing {{synth_0001:check.timing}}.")
+    assert all(e.holder_at_write is None for e in N.current_notes(ws)[0].evidence)
+    seed.seed_synth(ws, "synth_0003", inputs=["rtl/demo.v"], finished_at=seed.iso(3),
+                    auto_checks={"timing": "pass"})
+    assert not _note(ws)["outdated"]
+
+
+def test_old_note_lines_without_holder_at_write_still_read(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"timing": "pass"})
+    line = {"v": 1, "op": "put", "key": "old", "actor_kind": "agent", "kind": "analysis",
+            "body": "{{synth_0001:check.timing}}", "author": {"actor": "agent"},
+            "written_at": seed.iso(1),
+            "evidence": [{"ref": "synth_0001", "check": "timing", "state_at_write": "current",
+                          "row_holder_at_write": True}]}
+    with open(os.path.join(ws, N.NOTES_FILE), "w") as f:
+        f.write(json.dumps(line) + "\n")
+    assert not _note(ws)["outdated"]
+    seed.seed_synth(ws, "synth_0002", inputs=["rtl/demo.v"], finished_at=seed.iso(9),
+                    finish=seed.VIOLATING_FINISH, auto_checks={"timing": "fail"})
+    assert _note(ws)["outdated"]
