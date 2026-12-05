@@ -16,6 +16,8 @@ import {
   FlaskConical,
   Folder,
   FolderOpen,
+  Eye,
+  EyeOff,
   Layers,
   Loader2,
   Plus,
@@ -30,6 +32,7 @@ import { openArtifact, artifactKeyForFile } from "@/lib/openArtifact";
 import {
   dirPrefixesForPath,
   flattenTree,
+  isPlumbingEntry,
   isSimTopFile,
   isSynthTopFile,
   runIdForDirEntry,
@@ -92,11 +95,14 @@ function HeaderButton({
   label,
   onClick,
   disabled,
+  pressed,
   children,
 }: {
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  /** Set for a toggle button (aria-pressed). */
+  pressed?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -104,6 +110,7 @@ function HeaderButton({
       <button
         type="button"
         aria-label={label}
+        aria-pressed={pressed}
         disabled={disabled}
         onClick={onClick}
         className={cn(
@@ -242,9 +249,16 @@ export function FileExplorer() {
   const setNewFilePrefix = useWorkbenchUiStore((s) => s.setNewFilePrefix);
 
   const sessionId = currentSession?.id ?? null;
-  const { expandedDirs, activeTab, toggleDir } = useSessionUi(sessionId);
+  const { expandedDirs, activeTab, toggleDir, showAllFiles, setShowAllFiles } =
+    useSessionUi(sessionId);
 
-  const rows = useMemo(() => flattenTree(dirCache, expandedDirs), [dirCache, expandedDirs]);
+  // Platform plumbing (event log, manifest.json, run dirs) and dotfiles stay
+  // out of the tree unless "Show all files" is on; manifest files always show.
+  const rows = useMemo(() => {
+    if (showAllFiles) return flattenTree(dirCache, expandedDirs);
+    const listed = new Set((manifest?.files ?? []).map((f) => f.path));
+    return flattenTree(dirCache, expandedDirs, (e) => isPlumbingEntry(e, listed));
+  }, [dirCache, expandedDirs, showAllFiles, manifest]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowEls = useRef(new Map<number, HTMLDivElement>());
@@ -490,6 +504,10 @@ export function FileExplorer() {
     !!rootSlice &&
     (rootSlice.status === "ready" || rootSlice.status === "revalidating") &&
     rootSlice.entries.length === 0;
+  // Root has entries, but all of them are hidden plumbing: say so instead of
+  // showing an empty tree.
+  const onlyHidden =
+    !rootLoading && !rootError && !rootEmpty && !showAllFiles && rows.length === 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -537,6 +555,14 @@ export function FileExplorer() {
               void startUpload(files, dir);
             }}
           />
+          <HeaderButton
+            label={showAllFiles ? "Hide platform files" : "Show all files"}
+            pressed={showAllFiles}
+            onClick={() => setShowAllFiles(!showAllFiles)}
+            disabled={!sessionId}
+          >
+            {showAllFiles ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+          </HeaderButton>
           <HeaderButton label="Refresh" onClick={refresh} disabled={!sessionId}>
             <RefreshCw className="h-3 w-3" />
           </HeaderButton>
@@ -614,6 +640,19 @@ export function FileExplorer() {
               No files yet — ask the assistant to scaffold a design.
               <div className="mt-1 text-[11px]">
                 Or drop files here to upload them into the workspace root.
+              </div>
+            </div>
+          ) : onlyHidden ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+              No design files yet — only platform files, which are hidden.
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAllFiles(true)}
+                  className="rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
+                >
+                  Show all files
+                </button>
               </div>
             </div>
           ) : (

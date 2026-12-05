@@ -7,6 +7,7 @@ import {
   moduleNameForFile,
   isSynthTopFile,
   isSimTopFile,
+  isPlumbingEntry,
   validateNewFilePath,
   type DirSliceLike,
 } from "@/lib/fileTree";
@@ -189,5 +190,40 @@ describe("dirPrefixesForPath", () => {
   });
   it("nested file → root plus every ancestor dir", () => {
     expect(dirPrefixesForPath("rtl/core/alu.v")).toEqual(["", "rtl", "rtl/core"]);
+  });
+});
+
+describe("isPlumbingEntry — what the explorer hides by default", () => {
+  const none = new Set<string>();
+  it("hides the platform's own root files and run dirs, and dotfiles anywhere", () => {
+    for (const e of [
+      file("attempt_events.jsonl"),
+      file("attempt_log.json"),
+      file("report_notes.jsonl"),
+      file("manifest.json"),
+      dir("sim_runs"),
+      dir("synth_runs"),
+      file(".sc_binaries.json"),
+      file("rtl/.gitkeep"),
+      dir(".git"),
+    ]) {
+      expect(isPlumbingEntry(e, none)).toBe(true);
+    }
+  });
+  it("never hides design files, nested look-alikes, or anything the manifest lists", () => {
+    for (const e of [file("uart_tx.v"), file("spec.md"), dir("rtl"), file("rtl/manifest.json"), dir("tb/sim_runs")]) {
+      expect(isPlumbingEntry(e, none)).toBe(false);
+    }
+    expect(isPlumbingEntry(file(".hidden_tb.v"), new Set([".hidden_tb.v"]))).toBe(false);
+    // A folder holding a manifest file stays visible so the file is reachable.
+    expect(isPlumbingEntry(dir("sim_runs"), new Set(["sim_runs/golden.v"]))).toBe(false);
+  });
+  it("flattenTree drops hidden entries with their subtrees", () => {
+    const cache = {
+      "": ready([dir("sim_runs"), file("attempt_log.json"), file("alu.v")]),
+      sim_runs: ready([dir("sim_runs/sim_0001")]),
+    };
+    const rows = flattenTree(cache, ["sim_runs"], (e) => isPlumbingEntry(e, none));
+    expect(rows.map((r) => r.entry.path)).toEqual(["alu.v"]);
   });
 });

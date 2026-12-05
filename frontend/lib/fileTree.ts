@@ -32,7 +32,9 @@ export interface FlatNode {
  */
 export function flattenTree(
   dirCache: Record<string, DirSliceLike | undefined>,
-  expandedDirs: string[]
+  expandedDirs: string[],
+  /** Entries to leave out, with everything under them (see isPlumbingEntry). */
+  hide?: (entry: DirEntry) => boolean
 ): FlatNode[] {
   const expanded = new Set(expandedDirs);
   const out: FlatNode[] = [];
@@ -41,6 +43,7 @@ export function flattenTree(
     const slice = dirCache[dirPath];
     if (!slice) return;
     for (const entry of slice.entries) {
+      if (hide?.(entry)) continue;
       const isExpandedDir = entry.kind === "dir" && expanded.has(entry.path);
       if (!isExpandedDir) {
         out.push({ entry, depth, expanded: false, loading: false });
@@ -64,6 +67,34 @@ export function flattenTree(
 
   walk("", 0);
   return out;
+}
+
+/** Workspace-root entries the platform writes for itself: the event log and
+ *  its summary, the report notes, the manifest file, and the run directories
+ *  (whose contents the Runs panel already shows). */
+const PLATFORM_ROOT_ENTRIES = new Set([
+  "attempt_events.jsonl",
+  "attempt_log.json",
+  "report_notes.jsonl",
+  "manifest.json",
+  "sim_runs",
+  "synth_runs",
+]);
+
+/**
+ * Whether the explorer hides this entry by default: platform plumbing at the
+ * workspace root, and dotfiles anywhere. Never a file the manifest lists (or
+ * a folder holding one) — design files always show. "Show all files" turns
+ * the rule off; ⌘P and run/activity links open hidden files regardless.
+ */
+export function isPlumbingEntry(entry: DirEntry, manifestPaths: ReadonlySet<string>): boolean {
+  const path = entry.path;
+  if (manifestPaths.has(path)) return false;
+  if (entry.kind === "dir") {
+    for (const p of Array.from(manifestPaths)) if (p.startsWith(`${path}/`)) return false;
+  }
+  const isRoot = !path.includes("/");
+  return (isRoot && PLATFORM_ROOT_ENTRIES.has(entry.name)) || entry.name.startsWith(".");
 }
 
 const RUN_DIR_RE = /^(sim_runs|synth_runs)\/((sim|synth)_\d+)$/;
