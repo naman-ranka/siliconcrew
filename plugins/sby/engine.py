@@ -204,6 +204,24 @@ def _normalize_sby(text: str, workdir: str, sby_dir: str):
     return "\n".join(out) + "\n", missing, notes
 
 
+def _files_section(norm: str) -> list:
+    """The workdir-relative sources a NORMALIZED .sby copies: after
+    ``_normalize_sby`` every ``[files]`` line ends in the path the engine
+    resolved (basename fallback included), so this is what the proof read."""
+    out, section = [], ""
+    for raw in norm.splitlines():
+        s = raw.strip()
+        head = re.match(r"^\[(\w+)\]", s)
+        if head:
+            section = head.group(1).lower()
+            continue
+        if section == "files" and s and not s.startswith("#"):
+            rel = s.split()[-1]
+            if rel not in out:
+                out.append(rel)
+    return out
+
+
 def _lower_sva_files(norm: str, workdir: str):
     """Point every [files] source that carries SVA open Yosys cannot read at a
     lowered copy (src/tools/sva_lower.py), same basename, in a scratch dir
@@ -291,6 +309,8 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
             "(e.g. 'rtl/dut.sv', 'verif/dut_formal.sv')."
         )
 
+    # Recorded BEFORE SVA lowering repoints sources at scratch copies.
+    resolved_files = _files_section(norm)
     sva_dir = None
     try:
         norm, sva_dir, sva_notes = _lower_sva_files(norm, workdir)
@@ -361,6 +381,9 @@ def run_sby(sby_file, cwd=None, timeout=DEFAULT_TIMEOUT, image=DEFAULT_SBY_IMAGE
         "counter_example": cex[0] if cex else None,
         "command": res.get("command", command),
         "notes": notes,
+        # Workdir-relative sources the engine resolved and copied: the inputs
+        # the verdict is about (src/reports freshness).
+        "files": resolved_files,
     }
 
 

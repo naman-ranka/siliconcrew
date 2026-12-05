@@ -42,7 +42,8 @@ export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "cocotb_tool",
   "delete_file",
   "edit_file",
-  "generate_report_tool",
+  // Notes live in report_notes.jsonl in the workspace.
+  "remove_report_note",
   "retry_pd",
   "run_simulation",
   "run_python_analysis",
@@ -53,6 +54,7 @@ export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "start_synthesis",
   "update_manifest",
   "write_file",
+  "write_report_note",
   "write_spec",
 ]);
 

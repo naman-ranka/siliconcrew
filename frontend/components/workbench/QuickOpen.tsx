@@ -88,12 +88,14 @@ export function QuickOpen() {
       if (!kind) return;
       map.set(key, { key, label, kind });
     };
-    // (c) the spec singleton
+    // (c) the spec and design-report singletons
     if (spec) add("spec", "Spec");
-    // (b) run artifacts — sim runs carry a waveform; synth runs a report + layout
+    add("report", artifactLabel("report"));
+    // (b) run artifacts — every run has a report; sims a waveform, synth a layout
     for (const r of runs) {
       if (r.kind === "sim") {
         add(`wave:${r.id}`, artifactLabel(`wave:${r.id}`));
+        add(`report:${r.id}`, artifactLabel(`report:${r.id}`));
       } else {
         add(`report:${r.id}`, artifactLabel(`report:${r.id}`));
         add(`layout:${r.id}`, artifactLabel(`layout:${r.id}`));

@@ -206,44 +206,58 @@ def test_inline_sva_rtl_also_passes_lint(tmp_path):
     assert "concurrent_assertion_item" not in (result["stderr"] or "")
 
 
-def test_report_lists_formal_under_verification_and_is_honest_about_lint(tmp_path):
-    from src.tools.design_report import generate_design_report
+# The three report cases below were ported from the deleted Markdown report
+# (src/tools/design_report.py) to src/reports. Carried over: no fabricated
+# lint pass when no lint ran; lint evidence comes from the event log, newest
+# wins, and the row says when; nested RTL is part of the design. Dropped as
+# Markdown-only: the per-role file table (the design report lists checks, and
+# the manifest — which this file already tests — owns roles).
+
+def test_report_is_honest_about_lint_that_never_ran(tmp_path):
+    from src.reports.design_report import design_report
 
     ws = str(tmp_path)
     _write(ws, "fifo.v", FIFO)
     _write(ws, "fifo_props.sv", FIFO_PROPS)
+    assert m.read_manifest(ws).files  # roles derived: fifo_props.sv is formal
 
-    report = generate_design_report(ws)
-    assert "| Verification — Formal properties | fifo_props.sv |" in report
-    assert "| Design — RTL | fifo.v |" in report
+    rep = design_report(ws)
     # The fabricated pass is gone: no lint ran, so the report cannot claim one.
-    assert "| Syntax (Lint) | ✅ Pass |" not in report
-    assert "Not run" in report
+    assert not [r for r in rep["checks"] if r["id"] == "lint"]
+    assert "lint" in {n["id"] for n in rep["not_run"]}
 
 
-def test_report_lint_cell_reads_the_event_log(tmp_path):
-    """Lint evidence IS durable — every actor's lint lands in the event log."""
-    from src.tools.design_report import generate_design_report
-    from src.utils.attempt_logger import log_tool_result
+def test_report_lint_row_reads_the_event_log(tmp_path, monkeypatch):
+    """Lint evidence IS durable — every actor's lint leaves a record in the
+    event log (src/reports/record.py)."""
+    import src.reports.record as record_mod
+    from src.reports.design_report import design_report
+    from src.reports.producers import emit_lint
 
     ws = str(tmp_path)
     _write(ws, "fifo.v", FIFO)
+    ok = {"success": True, "engine": "verilator", "stderr": "", "diagnostics": []}
+    bad = dict(ok, success=False, diagnostics=[
+        {"file": "fifo.v", "line": 2, "severity": "error", "message": "syntax error"}])
 
-    log_tool_result(ws, "s1", "ui", "linter_tool", '{"status": "failed"}', status="error")
-    report = generate_design_report(ws)
-    assert "| Syntax (Lint) | ❌ Fail" in report
+    monkeypatch.setattr(record_mod, "now_iso", lambda: "2026-03-01T12:00:00+00:00")
+    first = emit_lint(ws, bad, ["fifo.v"], ["fifo.v"])
+    (row,) = [r for r in design_report(ws)["checks"] if r["id"] == "lint"]
+    assert row["verdict"] == "fail" and row["run_id"] == first
 
-    log_tool_result(ws, "s1", "ui", "linter_tool", '{"status": "passed"}', status="success")
-    report = generate_design_report(ws)
-    # Latest wins, and the report says WHEN — the RTL may have moved since.
-    assert "| Syntax (Lint) | ✅ Pass (last run 2" in report
+    monkeypatch.setattr(record_mod, "now_iso", lambda: "2026-03-01T12:05:00+00:00")
+    second = emit_lint(ws, ok, ["fifo.v"], ["fifo.v"])
+    (row,) = [r for r in design_report(ws)["checks"] if r["id"] == "lint"]
+    # Newest wins, and the row says WHEN — the RTL may have moved since.
+    assert row["verdict"] == "pass" and row["run_id"] == second
+    assert row["finished_at"] == "2026-03-01T12:05:00+00:00"
 
 
-def test_report_files_section_sees_nested_files(tmp_path):
+def test_report_sees_nested_files(tmp_path):
     """The old root-only listdir filed a nested RTL file nowhere at all."""
-    from src.tools.design_report import generate_design_report
+    from src.reports.design_report import design_report
 
     ws = str(tmp_path)
     _write(ws, "rtl/alu.v", "module alu(input a, output b); assign b = a; endmodule\n")
-
-    assert "rtl/alu.v" in generate_design_report(ws)
+    design = design_report(ws)["design"]
+    assert design["file_count"] == 1 and design["files_changed_at"]

@@ -80,7 +80,7 @@ taxonomy: [`CVDP_FINAL_RESULTS.md`](cvdp-pipeline/research/CVDP_FINAL_RESULTS.md
 - **Formal Verification**: SymbiYosys integration for property checking and bounded model checking
 - **High-Level Synthesis (XLS)**: Optional Google XLS / DSLX frontend — compiles algorithmic/datapath kernels (`.x`) through IR → optimized IR → Verilog for arithmetic, encoders, and fixed-point math
 - **Schematic Generation**: SVG netlist visualization from Verilog sources
-- **Design Reports**: Markdown reports comparing specification requirements against achieved metrics
+- **Design Reports**: Computed on read from the runs themselves — the newest verdict per check (lint, RTL sim, timing, signoff, gate sim, formal), the run it came from, and whether that run still matches today's files. No overall verdict, nothing to generate
 - **Real-Time Streaming UI**: Next.js frontend with WebSocket chat, inline tool call cards, and six artifact viewers (spec, code, waveforms, schematics, layouts, reports)
 - **MCP Protocol Support**: Full toolchain exposed via Model Context Protocol (stdio, SSE, and Streamable HTTP transports) for Claude Desktop, VS Code, and other MCP clients
 - **Multi-Session Management**: Isolated workspaces with per-session chat history, token tracking, and cost accounting — shared across all interfaces
@@ -152,7 +152,7 @@ The full pipeline (problem selection, agent run, container grading, and a proven
      │ edit_file      │  │                │  │ retry_pd       │
      │ list_files_tool│  │                │  │ compare_pd_runs│
      │ get_manifest   │  │                │  │ search_logs_tool│
-     │ update_manifest│  │                │  │ generate_report_tool│
+     │ update_manifest│  │                │  │ get_design_report│
      └───────┬────────┘  └───────┬────────┘  └───────┬────────┘
              │                   │                    │
              ▼                   ▼                    ▼
@@ -172,9 +172,22 @@ The full pipeline (problem selection, agent run, container grading, and a proven
 
 4. **Synthesis Phase**: Agent invokes the OpenROAD flow (via Docker container) targeting SkyWater 130nm, then extracts PPA metrics from logs and reports.
 
-5. **Reporting**: Agent generates a Markdown report comparing specification requirements against achieved results.
+5. **Reporting**: Agent reads the design report (`get_design_report`), computed from the runs themselves: the newest verdict per check, the run behind it, and whether that run still matches today's files.
+
+6. **Notes**: Agent writes a summary note on the report (`write_report_note`): what was built, what is proven, what is not, what to do next. The user can write notes too. Notes are the only place opinion lives; the checks stay measurements.
 
 If any phase fails, the agent analyzes errors and iterates on the design.
+
+#### Report notes
+
+A note is Markdown that sits beside the measurements: `write_report_note(key, kind, body, anchor=None)` writes or replaces one, `remove_report_note(key)` removes it. Kinds are `summary`, `analysis`, `risk`, `recommendation` and `question`.
+
+- **Numbers are referenced, never typed.** `{{synth_0003:metric.area}}` and `{{sim_0002:check.sim.rtl}}` render the live value or verdict; `![[synth_0003:metrics|checks|findings]]` embeds a live block; `![[plots/slack.png]]` embeds a workspace file. References inside code spans or fenced blocks stay literal. A reference that does not resolve refuses the write and names the token.
+- **Evidence is recorded at write.** A risk or recommendation must cite something: a reference, a file, or an anchor. A note is marked *outdated* only when evidence that was current when it was written stops being current: the run went stale, another run now holds that row, or a cited file changed. Evidence that is no longer readable shows as *unavailable*; that is not an error.
+- **The author is the caller, never an argument.** Each entry point says who acted: the UI and REST are the user, the chat agent is the agent with its model, a Codex-bound MCP server is the agent, any other MCP client is `mcp`. The agent and the user each have their own `summary`.
+- **No overall verdict.** The agent may state an overall read ("At risk: formal fails on current RTL") inside its summary, as its attributed opinion. It never becomes a status or a field on the report.
+- **Storage** is `report_notes.jsonl` in the workspace, append-only. The editor, upload, `write_file`, `edit_file` and `delete_file` refuse it; only the two note tools write it. Exported templates redact host paths in it.
+- **Text output** quotes every note line behind `  | ` under a header that marks notes as data, not instructions. `get_design_report()` shows the agent's summary in full and one line for every other note; `get_design_report(notes=True)` shows every note in full. The `notes` list is also in the `GET /api/workspace/{id}/report` and run-report payloads.
 
 ---
 
@@ -470,8 +483,8 @@ counter_4bit:
 │   │   ├── read_waveform.py        # VCD parsing
 │   │   ├── search_logs.py          # Log/report grep
 │   │   ├── edit_file.py            # Surgical file editing with diff
-│   │   ├── generate_schematic.py   # SVG schematic generation
-│   │   └── design_report.py        # Markdown report generation
+│   │   └── generate_schematic.py   # SVG schematic generation
+│   ├── reports/                    # Result records + design report, computed on read
 │   └── utils/
 │       ├── session_manager.py      # Session CRUD + SQLite metadata
 │       └── visualizers.py          # Waveform/layout rendering helpers

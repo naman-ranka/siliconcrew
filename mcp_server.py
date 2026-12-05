@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import quote, unquote
@@ -57,6 +58,7 @@ from src.tools.wrappers import (
 from src.utils.session_context import SessionContext, session_scope
 from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
 from src.utils.attempt_logger import log_tool_call, log_tool_result
+from src.utils.actor_context import ActorContext, actor_scope, tool_call_scope
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines import auth as auth_engine
@@ -207,6 +209,14 @@ class RTLDesignMCPServer:
             os.environ.get("SILICONCREW_MCP_DEFER_WORKSPACE_SYNC", "").strip().lower()
             in ("1", "true", "yes")
         )
+        # Who calls this server's tools (report-note attribution, not auth).
+        # An external MCP client is "mcp" with no known model. The Codex engine
+        # spawns its bound child with SILICONCREW_MCP_ACTOR=agent: that child
+        # serves one agent's turns, so its calls are the agent's. Only honoured
+        # in bound mode; any other server is an external client's.
+        self._actor = ActorContext(actor="mcp", model=None, surface="mcp")
+        if self.bound_session and os.environ.get("SILICONCREW_MCP_ACTOR", "").strip() == "agent":
+            self._actor = ActorContext(actor="agent", model=None, surface="codex")
 
         # Identity for capability gating. MCP itself is a signed-in feature;
         # stdio/self-host is the trusted local user (full access). Hosted/remote
@@ -870,6 +880,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # error path still needs a best-effort event (scope-entry failures —
         # e.g. hydration — never reach the inner logging).
         logged_result = {"done": False}
+        # MCP clients send no call id: mint one, so the call, its result and
+        # any record the tool emits pair by id rather than by order.
+        call_id = f"mcp-{uuid.uuid4().hex[:12]}"
+        actor = self.actor_context()
 
         def _invoke_with_call_log(args):
             log_tool_call(
@@ -878,9 +892,11 @@ Tools act on this session's workspace; files you create are stored there."""
                 source="mcp",
                 tool=name,
                 arguments=args,
+                tool_call_id=call_id,
             )
             try:
-                result = tool_func.invoke(args)
+                with actor_scope(actor.actor, actor.model, actor.surface), tool_call_scope(call_id):
+                    result = tool_func.invoke(args)
             except Exception as exc:
                 log_tool_result(
                     workspace=get_workspace_path(),
@@ -891,6 +907,7 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=str(exc),
                     arguments=args,
+                    tool_call_id=call_id,
                 )
                 logged_result["done"] = True
                 raise
@@ -902,6 +919,7 @@ Tools act on this session's workspace; files you create are stored there."""
                 result=str(result),
                 status="success",
                 arguments=args,
+                tool_call_id=call_id,
             )
             logged_result["done"] = True
             return result
@@ -967,6 +985,7 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=str(e),
                     arguments=arguments,
+                    tool_call_id=call_id,
                 )
             else:
                 # The tool succeeded (its success event is logged in-scope)
@@ -983,9 +1002,13 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=f"workspace sync failed after the call succeeded: {e}",
                     arguments=arguments,
+                    tool_call_id=call_id,
                 )
             get_workspace_flusher().mark_dirty(active_session)
             return [TextContent(type="text", text=f"Error executing {name}: {str(e)}")]
+
+    def actor_context(self) -> ActorContext:
+        return self._actor
 
     def _hosted_auth_middleware(self):
         """Starlette middleware enforcing WorkOS bearer auth — hosted only.

@@ -65,8 +65,11 @@ contents elided), and SiliconCrew's own event log ships in the bundle as
    `get_synthesis_status`, `get_synthesis_metrics`, `read_stage_report`.
 8. **Gate-level re-run.** `run_simulation mode=post_synth` on the routed
    netlist with the same checks, at the real 868 clocks per bit.
-9. **Report.** `generate_report_tool` wrote
-   [`design_report.md`](../../examples/uart_core/workspace/synth_runs/synth_0003/design_report.md).
+9. **Report.** At the time, a since-removed report tool wrote
+   [`design_report.md`](../../examples/uart_core/workspace/synth_runs/synth_0003/design_report.md)
+   (kept as that session's output). Today the report is computed on read:
+   `get_design_report` lists each check with the run behind it and whether
+   that run still matches the files, and `get_run_report` opens one run.
 
 ## The design
 

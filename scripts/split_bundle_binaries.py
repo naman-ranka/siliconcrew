@@ -46,8 +46,8 @@ SC_BINARIES_VERSION = 1
 # they live under so a same-extension file elsewhere in the workspace (e.g. an
 # RTL ``.v`` under ``inputs/`` or the repo source) is never touched. The line is
 # principled: KEEP whatever some on-instance reader consumes (stage markers
-# ``.sdc``/``.odb``, ``get_synthesis_metrics`` on ``.rpt``/logs, ``design_report`` on
-# ``design_metrics.json``/``run_meta``), MOVE unread heavy blobs. That is why
+# ``.sdc``/``.odb``, ``get_synthesis_metrics`` and the report adapters
+# (src/reports) on ``.rpt``/logs/``run_meta``), MOVE unread heavy blobs. That is why
 # ``mem.json`` (the OpenROAD macro/mem placement dump, ~1.7 MB in aes — no
 # reader) and ``route.guide`` (~MB routing guides — no reader) move despite
 # being ``.json``/``.guide``; a bare ``.json``/``.guide`` filter would wrongly

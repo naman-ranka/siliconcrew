@@ -136,6 +136,48 @@ database URLs reach the binary. The result is JSON with a machine verdict
 output tails. It is JSON rather than prose because a passing tool log
 routinely contains the word "Error".
 
+**What a run means for the report (optional `report:` key).** Every command
+tool run leaves a report record (status, command, output tail), and its reply
+carries the record id as `"record"` so `get_run_report(<id>)` can open it. On
+its own an exit code is not a statement about the design, so without a
+`report:` key the run adds no check, metric or finding to the design report.
+To say more, declare it:
+
+```yaml
+    report:
+      # Only if this tool judges the design. The row id is namespaced as
+      # "plugin.<plugin name>.<id>" ("plugin.yosys-stat.stat"), a namespace no
+      # core check uses, so a plugin cannot write "lint", "timing" or "sim.rtl".
+      check: {id: stat, label: Yosys stat}
+      metrics:
+        - {id: cells, label: Cells, regex: 'Number of cells:\s+(\d+)', pick: last, better: lower}
+        - {id: wires, label: Wires, regex: 'Number of wires:\s+(\d+)', pick: last}
+      findings:
+        regex: '^(?P<severity>Warning|ERROR): (?P<message>.*)$'
+```
+
+- With `check`, the verdict is `pass` when the run's status is `ok` and
+  `fail` otherwise (including a timeout).
+- Regexes run one line at a time over the **full** output (not the tail in the
+  reply). A metric regex needs one capture group around the number; `pick`
+  is required and says which match counts when there are several (`first`,
+  `last`, `sum`, `max`, `min`; `yosys stat` prints a count per module).
+- The findings regex needs a `(?P<message>...)` group and may also name
+  `severity`, `file`, `line` and `code`.
+- Ids match `^[a-z][a-z0-9_.-]{0,39}$`; each regex is at most 300 characters
+  and is compiled when the manifest loads, so a bad one fails the load.
+- The regexes run in a short-lived child process with a hard deadline (5 s,
+  never more than the tool's own `timeout`), because a regex that backtracks
+  catastrophically cannot be stopped inside the server. If the deadline hits,
+  the tool's own result is unchanged and its record carries the note "report
+  parsing timed out" and no metrics.
+- A user plugin may not be named after a core check namespace (`lint`,
+  `syntax`, `sim`, `timing`, `signoff`, `equiv`, `constraints`, `drc`, `sby`,
+  `formal`, `cocotb`, `xls`, `plugin`); such a plugin is refused at load.
+
+`plugins/yosys-stat/siliconcrew-plugin.yaml` declares metrics and findings
+and no `check`: stat counts rank designs, they do not pass or fail one.
+
 ### Kind 3: MCP servers
 
 ```json

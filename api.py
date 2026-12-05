@@ -61,7 +61,7 @@ from src.platform_engines.llm_keys import (
 )
 from src.platform_engines.settings import get_settings
 from src.utils.attempt_logger import log_tool_call, log_tool_result
-from src.tools.design_report import save_design_report
+from src.utils.actor_context import set_actor
 from src.tools.synthesis_manager import get_run_dir, list_synthesis_runs
 from src.tools import manifest as manifest_mod
 from src.api.actions import build_actions_router
@@ -332,14 +332,6 @@ class SynthesisRunResponse(BaseModel):
     auto_checks: Optional[Dict[str, Any]] = None
     current_stage: Optional[str] = None
     check_notes: Optional[str] = None
-    report_available: bool = False
-    report_filename: Optional[str] = None
-
-
-class ReportResponse(BaseModel):
-    filename: str
-    content: str
-    run_id: Optional[str] = None
 
 
 # =============================================================================
@@ -417,33 +409,6 @@ def classify_result_status(result: dict) -> str:
     if status in {"timeout", "cancelled", "rejected", "denied"}:
         return "error"
     return "success"
-
-
-def resolve_report_path(workspace: str, run_id: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
-    if run_id:
-        run_dir = get_run_dir(workspace, run_id)
-        if run_dir:
-            report_path = os.path.join(run_dir, "design_report.md")
-            if os.path.exists(report_path):
-                return report_path, run_id
-            return None, run_id
-        return None, None
-
-    latest_run_dir = get_run_dir(workspace, None)
-    if latest_run_dir:
-        report_path = os.path.join(latest_run_dir, "design_report.md")
-        if os.path.exists(report_path):
-            return report_path, os.path.basename(latest_run_dir)
-
-    report_files = sorted(
-        [f for f in os.listdir(workspace) if f.endswith("_report.md")],
-        key=lambda x: os.path.getmtime(os.path.join(workspace, x)),
-        reverse=True
-    )
-    if report_files:
-        return os.path.join(workspace, report_files[0]), None
-
-    return None, None
 
 
 # Engine-selected checkpointer (Wave 10): SQLite per-call on self-host, a
@@ -2042,6 +2007,10 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
             if _turn_prov_token is not None:
                 reset_agent_provenance(_turn_prov_token)
                 _turn_prov_token = None
+            # Same for the actor: an extension turn's tools run in its own MCP
+            # child (which says who it is), never under the previous native
+            # turn's model.
+            set_actor("unknown")
 
             # --- Runtime dispatch seam (plans/codex-runtime-extension.md) ------
             # Extensions (e.g. Codex) register a handler + own a per-thread
@@ -2257,6 +2226,12 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
                 # key and the model agree, and downstream cost accounting matches.
                 if llm_key.model:
                     model_name = normalize_model_name(llm_key.model)
+
+                # Who is calling the tools of this turn, beside the "api_ws"
+                # source the logger gets: report notes read the author from
+                # here, never from a tool argument. This socket's task context
+                # is the turn's, and the stream task below copies it.
+                set_actor("agent", model_name, "chat")
 
                 agent_graph = create_architect_agent(
                     checkpointer=memory, model_name=model_name, api_key=llm_key.api_key,
@@ -3022,58 +2997,8 @@ async def get_synthesis_runs(session_id: str, _acl: Optional[str] = Depends(veri
     return await asyncio.to_thread(work)
 
 
-@app.get("/api/workspace/{session_id:path}/report", response_model=ReportResponse)
-async def get_report(session_id: str, run_id: Optional[str] = Query(default=None), _acl: Optional[str] = Depends(verify_session_access)) -> ReportResponse:
-    """Get the latest available report or a report for a specific synthesis run."""
-    def work() -> ReportResponse:  # F6: hydration + report read off-thread
-        workspace = _resolve_workspace(session_id)
-        if not os.path.exists(workspace):
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        report_path, resolved_run_id = resolve_report_path(workspace, run_id=run_id)
-        if not report_path:
-            raise HTTPException(status_code=404, detail="No report found")
-
-        with open(report_path, "r", encoding="utf-8") as f:
-            content = f.read()
-
-        return ReportResponse(filename=os.path.basename(report_path), content=content, run_id=resolved_run_id)
-
-    return await asyncio.to_thread(work)
-
-
-@app.post("/api/workspace/{session_id:path}/report/generate", response_model=ReportResponse)
-async def generate_report(session_id: str, run_id: Optional[str] = Query(default=None), _acl: Optional[str] = Depends(verify_session_access)) -> ReportResponse:
-    """Generate a design report for the selected synthesis run or latest available run."""
-    # F6: report generation (+ the hosted sync it triggers) is blocking — off the loop.
-    def work() -> ReportResponse:
-        workspace = _resolve_workspace(session_id)
-        if not os.path.exists(workspace):
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        try:
-            report_path = save_design_report(workspace, run_id=run_id)
-            with open(report_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
-            # Persist the freshly-written report back to object storage so a later
-            # read on a different/cold instance can see it (hosted only; self-host
-            # writes are already in-place). Mirrors the action router's sync.
-            if get_settings().hosted:
-                get_workspace_provider().sync(session_id)
-
-            resolved_run_id = None
-            report_dir = os.path.dirname(report_path)
-            if os.path.basename(report_path) == "design_report.md" and os.path.realpath(report_dir) != os.path.realpath(workspace):
-                resolved_run_id = os.path.basename(report_dir)
-
-            return ReportResponse(filename=os.path.basename(report_path), content=content, run_id=resolved_run_id)
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
-
-    return await asyncio.to_thread(work)
+# The report routes live in the actions router (src/api/actions.py): the
+# greedy ``{session_id:path}`` here would swallow ``/runs/{id}/report``.
 
 
 @app.get("/api/workspace/{session_id:path}/layouts")

@@ -278,6 +278,12 @@ def load_registry(
                 errors.append(msg)
                 continue
             seen[manifest.name] = source
+            if source == USER and manifest.name in _reserved_plugin_names():
+                # A user plugin named after a core check namespace ("sim",
+                # "lint", "sby") would read as the platform's own work.
+                errors.append(f"plugin '{manifest.name}' in {directory}: the name is reserved "
+                              "for the platform's own checks; ignored")
+                continue
             if manifest.name in state["disabled"]:
                 enabled, reason = False, f"disabled in {ENABLED_FILENAME}"
             elif source == BUNDLED:
@@ -312,6 +318,12 @@ def load_registry(
     for w in warnings:
         log.info("%s", w)
     return PluginRegistry(plugins=plugins, errors=errors, warnings=warnings)
+
+
+def _reserved_plugin_names() -> frozenset:
+    from src.reports.model import CORE_CHECK_ROOTS
+
+    return CORE_CHECK_ROOTS
 
 
 _REGISTRY: Optional[PluginRegistry] = None

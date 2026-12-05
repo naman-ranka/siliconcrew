@@ -33,7 +33,7 @@ async def _run_mcp_server_test():
         "write_file", "read_file", "edit_file", "list_files_tool",
         "linter_tool", "run_simulation", "waveform_tool",
         "start_synthesis", "get_synthesis_status", "get_synthesis_metrics", "search_logs_tool",
-        "generate_report_tool"
+        "get_design_report", "get_run_report",
     ]
     
     for expected in expected_tools:

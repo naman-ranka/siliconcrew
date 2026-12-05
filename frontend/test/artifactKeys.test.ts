@@ -3,6 +3,13 @@ import { describe, it, expect } from "vitest";
 import { makeArtifactKey, parseArtifactKey } from "@/lib/artifactKeys";
 
 describe("artifactKeys: make/parse round-trip", () => {
+  it("`report` is a singleton like `spec` (the design report); `report:<id>` is one record", () => {
+    expect(makeArtifactKey("report")).toBe("report");
+    expect(parseArtifactKey("report")).toEqual({ kind: "report", ref: null });
+    expect(makeArtifactKey("report", "lint-d52bf43d")).toBe("report:lint-d52bf43d");
+    expect(parseArtifactKey("report:synth_0003.sta_0001")).toEqual({ kind: "report", ref: "synth_0003.sta_0001" });
+  });
+
   it("round-trips every ref-carrying kind", () => {
     const cases = [
       ["code", "counter.v"],
