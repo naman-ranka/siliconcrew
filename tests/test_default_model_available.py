@@ -144,3 +144,27 @@ def test_create_session_without_a_model_uses_the_env_default(tmp_path, monkeypat
     monkeypatch.setenv("DEFAULT_MODEL", "no-such-model-9")
     sid = mgr.create_session("unknowndefault")
     assert mgr.get_session_metadata(sid)["model_name"] == DEFAULT_MODEL
+
+
+def test_fork_resolves_the_default_model_off_the_event_loop(monkeypatch):
+    """Hosted _usable_providers reads the key vault synchronously: the fork must
+    resolve its default model inside the worker thread, not on the loop."""
+    import threading
+
+    loop_thread = {}
+    seen = {}
+
+    def usable(identity):
+        seen["thread"] = threading.get_ident()
+        return {"anthropic"}
+
+    monkeypatch.setattr(api, "_usable_providers", usable)
+    monkeypatch.setattr(api, "_free_tier_models", lambda: set())
+    monkeypatch.setattr(api.templates_mod, "fork_from_template", lambda *a, **k: "forked-2")
+
+    async def run():
+        loop_thread["id"] = threading.get_ident()
+        return await api.fork_template("uart_core", identity=Identity(user_id="u1"))
+
+    assert asyncio.run(run()).sessionId == "forked-2"
+    assert seen["thread"] != loop_thread["id"]

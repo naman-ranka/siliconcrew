@@ -874,11 +874,16 @@ async def fork_template(template_id: str, identity: Identity = Depends(require_s
     uid = _uid(identity)
     try:
         # The fork's chat starts on a model this user can actually run (the
-        # same default /api/models advertises), not a needs-key literal.
-        session_id = await asyncio.to_thread(
-            templates_mod.fork_from_template, session_manager, template_id, user_id=uid,
-            model_name=_default_model_for(identity),
-        )
+        # same default /api/models advertises), not a needs-key literal. The
+        # default is resolved inside the worker thread: on hosted it reads the
+        # key vault synchronously, which must not block the event loop.
+        def work() -> str:
+            return templates_mod.fork_from_template(
+                session_manager, template_id, user_id=uid,
+                model_name=_default_model_for(identity),
+            )
+
+        session_id = await asyncio.to_thread(work)
     except templates_mod.TemplateNotFound:
         raise HTTPException(status_code=404, detail="Template not found")
     except template_source_mod.TemplateStoreUnavailable:
