@@ -40,10 +40,11 @@ export function PromptComposer({ onStart, modelLabel, signInNote }: PromptCompos
     setError(null);
     try {
       await onStart(prompt);
-      // Success routes away (or hands off to sign-in); keep the busy state so
-      // a second Enter can't create a second workspace meanwhile.
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't create the workspace.");
+    } finally {
+      // Success has already routed away; a sign-in hand-off the user
+      // dismissed (Google popup) must not leave the composer stuck busy.
       setBusy(false);
     }
   };

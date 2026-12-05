@@ -134,6 +134,8 @@ describe("Launcher — prompt-first start behind sign-in", () => {
     expect(stashed.intent).toEqual({ kind: "startPrompt", prompt: "A 4-bit counter with enable" });
     expect(createSession).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
+    // A dismissed sign-in (Google popup, no navigation) leaves the composer usable.
+    await waitFor(() => expect(screen.getByTestId("prompt-start")).not.toBeDisabled());
   });
 
   it("replays a stashed startPrompt after sign-in: creates the workspace and opens it in the Agent view", async () => {
