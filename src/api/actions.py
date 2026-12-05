@@ -593,6 +593,7 @@ def build_actions_router(
             if not is_within(workspace, dest):
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
             try:
+                file_ops.refuse_unsafe_name(name)
                 file_ops.refuse_platform_file(workspace, os.path.relpath(dest, workspace))
             except ValueError as exc:
                 _err("protected_file", str(exc), status=400)

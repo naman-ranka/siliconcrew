@@ -39,8 +39,9 @@ def _validate_workspace_paths(workspace: str, rel_paths: List[str]) -> Dict[str,
         if not target.startswith(w + os.sep) and target != w:
             return {"ok": False, "error": f"Patch path escapes workspace: {rel}"}
         try:
-            from src.tools.file_ops import refuse_platform_file
+            from src.tools.file_ops import refuse_platform_file, refuse_unsafe_name
 
+            refuse_unsafe_name(rel)
             refuse_platform_file(w, norm)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}

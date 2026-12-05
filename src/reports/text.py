@@ -1,7 +1,23 @@
 """Plain-text renderings of the report, for the agent and MCP clients."""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
+
+#: What must never reach a text report raw: every character ``str.splitlines``
+#: breaks on, the other C0/C1 controls (tab kept), and the bidi embedding /
+#: override / isolate controls that reorder what a reader sees. A file name or
+#: an anchor holding a CR would otherwise forge a line, e.g. an attributed note
+#: header (RB8).
+UNSAFE_RE = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+BIDI_RE = re.compile("[\u202a-\u202e\u2066-\u2069]")
+
+
+def one_line(text: str) -> str:
+    """``text`` with every unsafe character shown as an escape (``\\x0d``)."""
+    return UNSAFE_RE.sub(lambda m: (f"\\x{ord(m.group()):02x}" if ord(m.group()) < 0x100
+                                    else f"\\u{ord(m.group()):04x}"), text)
+
 
 _MARK = {"pass": "pass", "fail": "FAIL", "warn": "warn", "none": "none"}
 
@@ -77,7 +93,7 @@ def design_report_text(rep: Dict[str, Any], full_notes: bool = False) -> str:
     from src.reports.notes import notes_text
 
     lines += notes_text(rep.get("notes") or [], full=full_notes)
-    return "\n".join(lines)
+    return "\n".join(one_line(x) for x in lines)
 
 
 def run_report_text(payload: Dict[str, Any]) -> str:
@@ -124,8 +140,9 @@ def run_report_text(payload: Dict[str, Any]) -> str:
     if r.get("artifacts"):
         lines += ["", "ARTIFACTS  " + ", ".join(f"{a['role']}:{a['path']}" for a in r["artifacts"])]
     if r.get("output_tail") and not r.get("checks") and not f.get("items"):
-        lines += ["", "OUTPUT (tail)", r["output_tail"][-1500:]]
+        lines += ["", "OUTPUT (tail)", *r["output_tail"][-1500:].splitlines()]
     from src.reports.notes import notes_text
 
     lines += notes_text(payload.get("notes") or [], full=True)
+    lines = [one_line(x) for x in lines]
     return "\n".join(lines)

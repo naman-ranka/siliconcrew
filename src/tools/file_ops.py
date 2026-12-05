@@ -9,6 +9,7 @@ either caller.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, Optional
 
 from src.utils.paths import is_within
@@ -113,12 +114,28 @@ def refuse_platform_file(workspace: str, path: str) -> None:
         )
 
 
+#: Never in a file name written through the platform: line separators (all
+#: that ``str.splitlines`` breaks on), other C0/C1 controls, bidi overrides.
+#: A name is echoed into reports, events and agent text; a CR in one forges a line.
+_NAME_CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+
+
+def refuse_unsafe_name(path: str) -> None:
+    m = _NAME_CONTROL_RE.search(path or "")
+    if m:
+        raise ValueError(
+            f"Refusing file name {path!r}: it holds a control or line-separator character "
+            f"(U+{ord(m.group()):04X})."
+        )
+
+
 def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     """Write ``content`` to ``path`` (workspace-relative) and reconcile roles.
 
     Returns a small dict describing the write. Used by the REST save action and
     the agent ``write_file`` tool alike.
     """
+    refuse_unsafe_name(path)
     abspath = _safe_join(workspace, path)
     refuse_platform_file(workspace, path)
     os.makedirs(os.path.dirname(abspath) or workspace, exist_ok=True)
