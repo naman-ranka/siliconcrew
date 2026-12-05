@@ -1,0 +1,98 @@
+"""Regression tests for the second adversarial review of PR 145 (report notes).
+
+Each test names the finding it pins and fails on the code before its fix.
+"""
+import json
+import os
+
+import pytest
+
+from src.reports import notes as N
+from src.reports.design_report import design_report
+from src.tools import file_ops
+from src.tools.file_patch import apply_unified_patch
+from src.utils.actor_context import actor_scope
+from tests.support import report_seed as seed
+
+_LINE = '{"v":1,"op":"put","key":"k","actor_kind":"agent","kind":"analysis","body":"orig"}'
+_FORGED = '{"v":1,"op":"put","key":"summary","actor_kind":"user","kind":"summary","body":"forged"}'
+
+
+def _row(rep, cid, subject=None):
+    rows = [r for r in rep["checks"] if r["id"] == cid and r["subject"] == subject]
+    assert len(rows) == 1, rep["checks"]
+    return rows[0]
+
+
+# ---- finding 1: edit_file(unified_diff) judged the paths git writes ----
+
+@pytest.mark.parametrize("patch", [
+    # git's -p1 strips ANY first component, not only a/ and b/
+    f"--- x/report_notes.jsonl\n+++ x/report_notes.jsonl\n@@ -1 +1,2 @@\n {_LINE}\n+{_FORGED}\n",
+    # git C-unquotes: \156 is 'n'
+    (f'diff --git "a/report_\\156otes.jsonl" "b/report_\\156otes.jsonl"\n'
+     f'--- "a/report_\\156otes.jsonl"\n+++ "b/report_\\156otes.jsonl"\n'
+     f"@@ -1 +1,2 @@\n {_LINE}\n+{_FORGED}\n"),
+], ids=["any-prefix", "c-quoted"])
+def test_patch_cannot_reach_a_platform_file_through_gits_own_path_rules(tmp_path, patch):
+    ws = str(tmp_path)
+    (tmp_path / "report_notes.jsonl").write_text(_LINE + "\n")
+    out = apply_unified_patch(ws, patch)
+    assert out["success"] is False and "Refusing to change report_notes.jsonl" in out["message"]
+    assert (tmp_path / "report_notes.jsonl").read_text() == _LINE + "\n"
+
+
+def test_patch_cannot_rename_the_event_log_away(tmp_path):
+    ws = str(tmp_path)
+    (tmp_path / "attempt_events.jsonl").write_text("{}\n")
+    patch = ("diff --git a/attempt_events.jsonl b/old.jsonl\nsimilarity index 100%\n"
+             "rename from attempt_events.jsonl\nrename to old.jsonl\n")
+    out = apply_unified_patch(ws, patch)
+    assert out["success"] is False and "attempt_events.jsonl" in out["message"]
+    assert (tmp_path / "attempt_events.jsonl").exists()
+
+
+def test_patch_cannot_create_a_symlink(tmp_path):
+    ws = str(tmp_path)
+    patch = ("diff --git a/plots/a.txt b/plots/a.txt\nnew file mode 120000\n--- /dev/null\n"
+             "+++ b/plots/a.txt\n@@ -0,0 +1 @@\n+/dev/zero\n\\ No newline at end of file\n")
+    out = apply_unified_patch(ws, patch)
+    assert out["success"] is False and "symbolic link" in out["message"]
+    assert not os.path.lexists(tmp_path / "plots" / "a.txt")
+
+
+def test_ordinary_patch_still_applies_and_reports_gits_paths(tmp_path):
+    ws = str(tmp_path)
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl" / "a.v").write_text("module a; endmodule\n")
+    patch = "--- a/rtl/a.v\n+++ b/rtl/a.v\n@@ -1 +1,2 @@\n module a; endmodule\n+// x\n"
+    out = apply_unified_patch(ws, patch)
+    assert out["success"] is True and out["files_changed"] == ["rtl/a.v"]
+
+
+# ---- finding 6: the platform-file refusal compares identity, not spelling ----
+
+@pytest.mark.parametrize("name", ["REPORT_NOTES.jsonl", "Attempt_Events.JSONL",
+                                  "report_notes.jsonl.", "report_notes.jsonl ",
+                                  "report_notes.jsonl:stream"])
+def test_refusal_covers_spellings_a_forgiving_filesystem_resolves(tmp_path, name):
+    with pytest.raises(ValueError, match="Refusing to change"):
+        file_ops.refuse_platform_file(str(tmp_path), name)
+
+
+def test_refusal_covers_a_hardlink_to_a_platform_file(tmp_path):
+    ws = str(tmp_path)
+    (tmp_path / "report_notes.jsonl").write_text(_LINE + "\n")
+    (tmp_path / "rtl").mkdir()
+    os.link(tmp_path / "report_notes.jsonl", tmp_path / "rtl" / "notes_copy.txt")
+    with pytest.raises(ValueError, match="report_notes.jsonl"):
+        file_ops.write_file(ws, "rtl/notes_copy.txt", "forged\n")
+    assert (tmp_path / "report_notes.jsonl").read_text() == _LINE + "\n"
+
+
+def test_nested_file_with_a_platform_name_is_an_ordinary_file(tmp_path):
+    # Platform files live only at the root: a different file deeper down is
+    # the user's own (decided in review 2, finding 6).
+    ws = str(tmp_path)
+    file_ops.write_file(ws, "sub/report_notes.jsonl", "mine\n")
+    assert (tmp_path / "sub" / "report_notes.jsonl").read_text() == "mine\n"

@@ -9,7 +9,7 @@ either caller.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from src.utils.paths import is_within
 
@@ -57,24 +57,60 @@ def reconcile_roles(workspace: str, rel_paths: Any) -> None:
 PLATFORM_LOG_FILES = frozenset({"attempt_events.jsonl", "attempt_log.json", "report_notes.jsonl"})
 
 
-def _ws_rel(workspace: str, abspath: str, real: bool = False) -> str:
-    base = os.path.realpath(workspace) if real else os.path.normpath(os.path.abspath(workspace))
-    target = os.path.realpath(abspath) if real else abspath
-    return os.path.relpath(target, base).replace(os.sep, "/")
+_PLATFORM_FOLDED = {n.casefold(): n for n in PLATFORM_LOG_FILES}
+
+
+def _platform_name(name: str) -> Optional[str]:
+    """The platform file ``name`` would open on a forgiving filesystem: case
+    folded (macOS/Windows default volumes), trailing dots and spaces dropped
+    (Win32 strips them), an NTFS stream suffix (``name:stream``) ignored."""
+    return _PLATFORM_FOLDED.get(name.split(":", 1)[0].rstrip(". ").casefold())
+
+
+def platform_file_at(workspace: str, abspath: str) -> Optional[str]:
+    """The platform file ``abspath`` is, or would write to, else ``None``.
+
+    Platform files live only at the workspace ROOT; a ``sub/report_notes.jsonl``
+    that is a different file is an ordinary file. Two rules:
+
+    * identity: an existing path that IS a platform file (``os.path.samefile``:
+      a symlink, a hardlink, an 8.3 short name or another case of the name);
+    * name: a path whose directory is the root (as spelled or resolved) and
+      whose name folds to a platform name (catches not-yet-existing spellings
+      such as ``REPORT_NOTES.jsonl`` or ``report_notes.jsonl.`` that a
+      case-insensitive or Win32 filesystem would open as the real file).
+    """
+    root = os.path.normpath(os.path.abspath(workspace))
+    real_root = os.path.realpath(workspace)
+    for cand, base in ((abspath, root), (os.path.realpath(abspath), real_root)):
+        parent = os.path.dirname(cand)
+        if parent == base or os.path.realpath(parent) == real_root:
+            hit = _platform_name(os.path.basename(cand))
+            if hit:
+                return hit
+    if os.path.exists(abspath):
+        for name in PLATFORM_LOG_FILES:
+            try:
+                if os.path.samefile(abspath, os.path.join(root, name)):
+                    return name
+            except OSError:
+                continue
+    return None
 
 
 def refuse_platform_file(workspace: str, path: str) -> None:
     """Raise ``ValueError`` when ``path`` names a platform-written file, as
-    spelled or through a symlink. Every write path calls this: ``write_file``
-    (agent, MCP, REST editor save), ``edit_file`` (both forms), uploads and
-    ``delete_file``."""
+    spelled, through a symlink or hardlink, or as another spelling the
+    filesystem would resolve to it (:func:`platform_file_at`). Every write path
+    calls this: ``write_file`` (agent, MCP, REST editor save), ``edit_file``
+    (both forms), uploads and ``delete_file``."""
     abspath = _safe_join(workspace, path)
-    for rel in {_ws_rel(workspace, abspath), _ws_rel(workspace, abspath, real=True)}:
-        if rel in PLATFORM_LOG_FILES:
-            raise ValueError(
-                f"Refusing to change {rel}: the platform writes this file itself (the tool-run "
-                "record, or report notes: use write_report_note / remove_report_note)."
-            )
+    hit = platform_file_at(workspace, abspath)
+    if hit:
+        raise ValueError(
+            f"Refusing to change {hit}: the platform writes this file itself (the tool-run "
+            "record, or report notes: use write_report_note / remove_report_note)."
+        )
 
 
 def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:

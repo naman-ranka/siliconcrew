@@ -40,7 +40,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.reports.model import ID_RE, Result
-from src.tools.file_ops import PLATFORM_LOG_FILES
+from src.tools.file_ops import PLATFORM_LOG_FILES, platform_file_at
 from src.utils.actor_context import ACTORS, current_actor
 from src.utils.attempt_logger import _append_jsonl, _read_events
 from src.utils.paths import is_within
@@ -176,7 +176,7 @@ def check_path(workspace: str, path: str) -> str:
     if not is_within(workspace, abs_path):
         raise NoteError(f"'{path}' leads outside the workspace")
     real_rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(workspace)).replace(os.sep, "/")
-    if _protected(norm) or _protected(real_rel):
+    if _protected(norm) or _protected(real_rel) or platform_file_at(workspace, abs_path):
         raise NoteError(f"'{path}' is a platform file and cannot be cited")
     if not os.path.isfile(abs_path):
         raise NoteError(f"'{path}' does not exist in the workspace")
