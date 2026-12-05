@@ -248,14 +248,46 @@ def _spec_rows(metrics: Optional[Dict[str, Any]], by_id: Dict[str, Result]) -> L
     }]
 
 
+class ReportState:
+    """One read of the workspace: every result, its freshness and the design
+    rows, computed once and shared by the report and the notes on it."""
+
+    def __init__(self, workspace: str, detail_id: Optional[str] = None):
+        self.workspace = workspace
+        self.results = collect_results(workspace, detail_id=detail_id)
+        self.by_id = {r.id: r for r in self.results}
+        self.fresh = inputs_mod.Freshness(workspace)
+        self._rows: Optional[List[Dict[str, Any]]] = None
+        self._states: Dict[str, Tuple[str, str]] = {}
+
+    def freshness(self, r: Result) -> Tuple[str, str]:
+        if r.id not in self._states:
+            self._states[r.id] = self.fresh.of(r, self.by_id)
+        return self._states[r.id]
+
+    @property
+    def rows(self) -> List[Dict[str, Any]]:
+        if self._rows is None:
+            self._rows = _rows(self.results, self.fresh, self.by_id)
+        return self._rows
+
+    def row_holder(self, check_id: str, subject: Optional[str]) -> Optional[str]:
+        """The run whose verdict the design report shows for this check."""
+        for row in self.rows:
+            if row["id"] == check_id and row["subject"] == subject:
+                return row["run_id"]
+        return None
+
+
 def design_report(workspace: str) -> Dict[str, Any]:
-    results = collect_results(workspace)
-    by_id = {r.id: r for r in results}
-    fresh = inputs_mod.Freshness(workspace)
-    rows = _rows(results, fresh, by_id)
+    st = ReportState(workspace)
+    results, by_id, fresh = st.results, st.by_id, st.fresh
+    rows = st.rows
     have = {row["id"] for row in rows}
     metrics = _metrics(results, fresh, by_id)
     records = sorted(results, key=_when, reverse=True)
+    from src.reports import notes as notes_mod
+
     return {
         "schema_version": 1,
         "design": _design_info(workspace),
@@ -266,21 +298,27 @@ def design_report(workspace: str) -> Dict[str, Any]:
         "metrics": metrics,
         "records": [_brief(r) for r in records[:MAX_RECORDS]],
         "record_count": len(records),
+        # The second voice (L5c): what agents and people wrote about the
+        # measurements above. Computed apart from them; nothing above reads it.
+        "notes": notes_mod.notes_payload(workspace, st),
     }
 
 
 def run_report(workspace: str, result_id: str) -> Optional[Dict[str, Any]]:
     """One result plus its freshness and, for a synthesis run, deltas against
     its parent (else the previous synthesis run)."""
-    results = collect_results(workspace, detail_id=result_id)
-    by_id = {r.id: r for r in results}
+    st = ReportState(workspace, detail_id=result_id)
+    results, by_id = st.results, st.by_id
     r = by_id.get(result_id)
     if r is None:
         return None
-    fresh = inputs_mod.Freshness(workspace)
-    state, reason = fresh.of(r, by_id)
+    state, reason = st.freshness(r)
+    from src.reports import notes as notes_mod
+
     payload: Dict[str, Any] = {"result": r.model_dump(), "freshness": state,
-                               "freshness_reason": reason, "baseline_run_id": None}
+                               "freshness_reason": reason, "baseline_run_id": None,
+                               # Notes anchored to this record (or a check of it).
+                               "notes": notes_mod.notes_payload(workspace, st, anchored_to=r.id)}
     if r.kind == "synth" and r.metrics:
         base = by_id.get(r.parent_id) if r.parent_id else None
         if base is None or not base.metrics:

@@ -35,7 +35,7 @@ def _table(rows: List[List[str]]) -> List[str]:
     return ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows]
 
 
-def design_report_text(rep: Dict[str, Any]) -> str:
+def design_report_text(rep: Dict[str, Any], full_notes: bool = False) -> str:
     d = rep.get("design") or {}
     head = " · ".join(x for x in [
         d.get("top") or "(no top set)", d.get("platform") or "",
@@ -72,6 +72,9 @@ def design_report_text(rep: Dict[str, Any]) -> str:
         lines += ["", f"METRICS  {m['run_id']}{fresh}{against}",
                   "  ".join(_metric(x) for x in m["items"])]
     lines += ["", "There is no overall verdict: read the rows. Detail: get_run_report(run_id)."]
+    from src.reports.notes import notes_text
+
+    lines += notes_text(rep.get("notes") or [], full=full_notes)
     return "\n".join(lines)
 
 
@@ -120,4 +123,7 @@ def run_report_text(payload: Dict[str, Any]) -> str:
         lines += ["", "ARTIFACTS  " + ", ".join(f"{a['role']}:{a['path']}" for a in r["artifacts"])]
     if r.get("output_tail") and not r.get("checks") and not f.get("items"):
         lines += ["", "OUTPUT (tail)", r["output_tail"][-1500:]]
+    from src.reports.notes import notes_text
+
+    lines += notes_text(payload.get("notes") or [], full=True)
     return "\n".join(lines)

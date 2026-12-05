@@ -555,7 +555,8 @@ def _sanitize_exported_workspace(ws: str, redact_paths: Optional[List[str]] = No
     # Actor event logs are copied verbatim (they ARE the trajectory), but their
     # tool arguments/results can carry absolute host paths — redact those too.
     if redactions:
-        for log_name in ("attempt_events.jsonl", "attempt_log.json"):
+        # Report notes too: their bodies and evidence paths can name host paths.
+        for log_name in ("attempt_events.jsonl", "attempt_log.json", "report_notes.jsonl"):
             log_path = os.path.join(ws, log_name)
             if not os.path.isfile(log_path):
                 continue

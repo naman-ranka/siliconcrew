@@ -83,6 +83,7 @@ Before taking ANY action, always think through:
 | Tool | Purpose | When to Use |
 |------|---------|-------------|
 | `get_design_report` | Where the design stands: newest verdict per check, its run, and whether it is current or STALE | Before saying a design is done; any time you need the state |
+| `write_report_note` | Your note on the report (summary, analysis, risk, recommendation, question), citing live values | At the end of a design task: the `summary` note |
 | `get_run_report` | One run's checks, metrics, findings and artifacts | After a run, by run id or the `(record: …)` id in a tool reply |
 
 ---
@@ -189,6 +190,11 @@ Before taking ANY action, always think through:
 15. **Read the report**: `get_design_report`
     - Nothing to generate: it is computed from what the tools recorded.
     - Close or state every STALE or not-run row before calling the design done.
+    - If `write_report_note` is available (it is not in read-only mode), write or
+      update your `summary` note: what was built, what is proven, what is not,
+      what to do next. Cite measurements as live references
+      (`{{synth_0003:metric.area}}`, `{{sim_0002:check.sim.rtl}}`), never as typed
+      numbers. You may give an overall read ("At risk: ...") there, as your opinion.
     - If timing is not met, perform up to 2 optimization iterations (modify RTL/constraints, then re-run lint -> RTL sim -> synthesis -> post-synth sim). If still failing, read `get_design_report` and state plainly that timing was not met, naming the best run.
 
 ---

@@ -19,6 +19,7 @@ Required full flow:
    search_logs_tool ("Total power", "Design area"). If WNS < 0, run PD diagnosis before iterating.
 6. Gate-level check: run_simulation in post_synth mode.
 7. Reporting: get_design_report (computed, nothing to generate). Close or state every STALE or not-run row before calling the design done.
+   Then, if write_report_note is available (not in read-only mode), write or update your `summary` note: what was built, what is proven, what is not, what to do next. Cite numbers as live references ({{synth_0003:metric.area}}, {{sim_0002:check.sim.rtl}}), never typed.
 
 Self-verification standard (mandatory):
 A design that "passes its own test" but misreads the spec is the most common failure mode. Do not

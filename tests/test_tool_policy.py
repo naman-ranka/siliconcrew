@@ -219,6 +219,9 @@ EXPECTED_TOOL_ACTIONS = {
     "build_interactive_sim": "save",
     "run_python_analysis": "save",
     "run_xls_flow": "save",
+    # Report notes write an attributed file: a signed-in capability.
+    "write_report_note": "save",
+    "remove_report_note": "save",
 }
 
 

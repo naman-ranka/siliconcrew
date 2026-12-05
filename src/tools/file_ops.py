@@ -50,10 +50,11 @@ def reconcile_roles(workspace: str, rel_paths: Any) -> None:
 
 
 #: Files the platform writes and no actor may write, edit or delete: the event
-#: log is the record of who ran what (report records ride on it), and its
-#: summary is derived from it. A file write there would forge a verdict or an
-#: author. They are written only through their own appenders.
-PLATFORM_LOG_FILES = frozenset({"attempt_events.jsonl", "attempt_log.json"})
+#: log is the record of who ran what (report records ride on it), its summary
+#: is derived from it, and the report notes carry an author the platform set.
+#: A file write there would forge a verdict or an author. They are written
+#: only through their own appenders (notes: write_report_note / remove_report_note).
+PLATFORM_LOG_FILES = frozenset({"attempt_events.jsonl", "attempt_log.json", "report_notes.jsonl"})
 
 
 def _ws_rel(workspace: str, abspath: str, real: bool = False) -> str:
@@ -71,8 +72,8 @@ def refuse_platform_file(workspace: str, path: str) -> None:
     for rel in {_ws_rel(workspace, abspath), _ws_rel(workspace, abspath, real=True)}:
         if rel in PLATFORM_LOG_FILES:
             raise ValueError(
-                f"Refusing to change {rel}: it is the platform's own record of tool runs, "
-                "written only by the platform."
+                f"Refusing to change {rel}: the platform writes this file itself (the tool-run "
+                "record, or report notes: use write_report_note / remove_report_note)."
             )
 
 
