@@ -66,3 +66,34 @@ def test_sta_run_status_is_failed_when_its_timing_check_fails(tmp_path):
     assert run_report(ws, "synth_0001.sta_0001")["result"]["status"] == "failed"
     seed.seed_sta(ws, "synth_0001", "sta_0002", setup=1.0, hold=0.2)
     assert run_report(ws, "synth_0001.sta_0002")["result"]["status"] == "passed"
+
+
+# ---- finding 2: an iverilog syntax-only run is never a lint pass ----
+
+def test_syntax_only_run_is_its_own_check_and_never_hides_the_lint_row(tmp_path, monkeypatch):
+    import src.reports.record as record_mod
+    from src.reports.producers import emit_lint
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    monkeypatch.setattr(record_mod, "now_iso", lambda: seed.iso(1))
+    v = seed.lint_result(passed=False, engine="verilator", files_read=["rtl/demo.v"])
+    emit_lint(ws, v, ["rtl/demo.v"], ["rtl/demo.v"])
+    monkeypatch.setattr(record_mod, "now_iso", lambda: seed.iso(2))
+    emit_lint(ws, seed.lint_result(passed=True, engine="iverilog"), ["rtl/demo.v"], ["rtl/demo.v"])
+    rep = design_report(ws)
+    lint = _row(rep, "lint")
+    assert lint["verdict"] == "fail" and lint["source"] == "verilator"
+    syntax = _row(rep, "syntax")
+    assert syntax["verdict"] == "pass" and syntax["label"] == "Syntax"
+    assert "syntax" not in {n["id"] for n in rep["not_run"]}
+
+
+def test_lint_detail_does_not_repeat_the_engine(tmp_path):
+    from src.reports.producers import emit_lint
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    emit_lint(ws, seed.lint_result(passed=True, engine="verilator"), ["rtl/demo.v"], ["rtl/demo.v"])
+    row = _row(design_report(ws), "lint")
+    assert "verilator" not in row["detail"] and row["source"] == "verilator"

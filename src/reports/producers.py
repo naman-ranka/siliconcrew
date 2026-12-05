@@ -35,8 +35,9 @@ def emit_lint(workspace: str, result: Dict[str, Any], rel_files: List[str],
     passed = bool(result.get("success"))
     compiled = set(result.get("filesRead") or ()) | set(rel_files)
     dropped = [f for f in (manifest_files or []) if f not in compiled]
+    # The engine is the check's ``source``; it is not repeated in the detail.
     bits = [f"{len(errors)} error{'s' if len(errors) != 1 else ''}",
-            f"{len(warnings)} warning{'s' if len(warnings) != 1 else ''}", engine]
+            f"{len(warnings)} warning{'s' if len(warnings) != 1 else ''}"]
     if syntax_only:
         bits.append("syntax and elaboration only, no lint rules ran")
     if dropped:
@@ -55,8 +56,13 @@ def emit_lint(workspace: str, result: Dict[str, Any], rel_files: List[str],
         status="passed" if passed else "failed",
         started_at=started_at or now, finished_at=now,
         inputs=Inputs(files=_files(workspace, sorted(compiled)), params={"engine": engine}),
+        # A syntax-only engine (iverilog) answers "does it parse and
+        # elaborate", not "is it lint-clean": its own check, never ``lint``,
+        # so it can neither pass nor hide the real lint row.
         checks=[Check(
-            id="lint", label="Lint", verdict="pass" if passed else "fail",
+            id="syntax" if syntax_only else "lint",
+            label="Syntax" if syntax_only else "Lint",
+            verdict="pass" if passed else "fail",
             # A lint that left design files out is about the files it read.
             scope="partial" if dropped else "design",
             detail=" · ".join(bits), source=engine,
