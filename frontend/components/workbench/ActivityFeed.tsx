@@ -28,6 +28,7 @@ import {
 } from "@/lib/activityFilters";
 import { relativeTime } from "./runStatus";
 import { recordIdFromText } from "@/lib/toolArtifacts";
+import { activitySummary } from "@/lib/activitySummary";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ActivityEvent } from "@/types";
 
@@ -226,6 +227,7 @@ export function ActivityFeed() {
             // "subagent" here its rows were attributed to "You".
             const isAgent =
               e.source === "agent" || e.source === "mcp" || e.source === "subagent";
+            const summary = activitySummary(e, run);
             const showLintDiags =
               isOpen && e.tool === TOOL.linter && !!lintResult && e.id === latestLintId;
             return (
@@ -244,7 +246,15 @@ export function ActivityFeed() {
                   className="flex min-h-8 cursor-pointer items-center gap-2 px-2 outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
                 >
                   <StatusMark status={e.status} />
-                  <span className="shrink-0 font-mono text-xs">{e.tool}</span>
+                  <span
+                    data-testid="activity-summary"
+                    className={cn(
+                      "min-w-0 truncate text-xs",
+                      summary.failed ? "text-status-fail" : "text-foreground"
+                    )}
+                  >
+                    {summary.text}
+                  </span>
                   {e.runId ? (
                     <button
                       type="button"
@@ -258,15 +268,7 @@ export function ActivityFeed() {
                       {e.runId}
                     </button>
                   ) : null}
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate text-[11px]",
-                      e.status === "error" ? "text-status-fail" : "text-muted-foreground"
-                    )}
-                  >
-                    {e.resultSummary}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2 text-[10px] text-muted-foreground">
+                  <span className="ml-auto flex shrink-0 items-center gap-2 text-[10px] text-muted-foreground">
                     {isAgent ? (
                       <span
                         className="flex items-center gap-1"
@@ -302,6 +304,8 @@ export function ActivityFeed() {
 
                 {isOpen && (
                   <div className="space-y-2 px-8 pb-2 pt-1">
+                    {/* The raw call, one click deeper: tool name, args, reply. */}
+                    <div className="font-mono text-[11px] text-muted-foreground">{e.tool}</div>
                     <pre className="max-h-40 overflow-auto thin-scrollbar rounded bg-surface-2 p-2 font-mono text-[11px]">
                       {JSON.stringify(e.args, null, 2)}
                     </pre>

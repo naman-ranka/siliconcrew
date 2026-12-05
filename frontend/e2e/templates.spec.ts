@@ -152,8 +152,8 @@ test("examples → preview → fork → lands in the forked workbench with the t
   await expect(page.getByText("sync_fifo.v")).toBeVisible();
   // …the Activity dock shows the copied tool trajectory…
   const dock = page.getByTestId("bottom-dock");
-  await expect(dock.getByText("linter_tool").first()).toBeVisible();
-  await expect(dock.getByText("run_simulation").first()).toBeVisible();
+  await expect(dock.getByText("Lint passed (iverilog)").first()).toBeVisible();
+  await expect(dock.getByText("Simulation failed").first()).toBeVisible();
   // …and the breadcrumb carries the "forked from" provenance chip.
   await expect(page.getByTestId("forked-from-chip")).toContainText("forked from Synchronous FIFO");
   await page.screenshot({ path: "e2e-artifacts/templates-fork.png", fullPage: true });
