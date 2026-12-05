@@ -98,3 +98,49 @@ def test_fork_from_template_persists_the_given_model(tmp_path):
         examples_dir=os.path.join(repo, "examples"),
     )
     assert mgr.get_session_metadata(sid)["model_name"] == "claude-sonnet-5-5"
+
+
+# ---- the operator's DEFAULT_MODEL env is "the configured default" ----------
+
+def test_env_default_model_wins_when_runnable(monkeypatch):
+    """.env.example / README tell users to set DEFAULT_MODEL; /api/models must
+    honour it (it used to read the hardcoded catalog constant)."""
+    monkeypatch.setenv("DEFAULT_MODEL", "claude-opus-5-5")
+    body = _list(monkeypatch, {"gemini", "anthropic"})
+    assert body["default"] == "claude-opus-5-5"
+
+
+def test_env_default_model_unavailable_falls_back_to_balanced(monkeypatch):
+    monkeypatch.setenv("DEFAULT_MODEL", "claude-opus-5-5")
+    body = _list(monkeypatch, {"openai"})
+    assert body["default"] == "gpt-5.6-terra"
+
+
+def test_env_default_model_hosted_keyless_still_gets_the_free_model(monkeypatch):
+    monkeypatch.setenv("DEFAULT_MODEL", "claude-opus-5-5")
+    body = _list(monkeypatch, set(), free={DEFAULT_MODEL})
+    assert body["default"] == DEFAULT_MODEL
+
+
+def test_env_default_model_unknown_to_the_catalog_is_ignored(monkeypatch, caplog):
+    monkeypatch.setenv("DEFAULT_MODEL", "no-such-model-9")
+    with caplog.at_level("WARNING"):
+        body = _list(monkeypatch, set())
+    # Nothing runnable: the catalog default, never an id the picker can't show.
+    assert body["default"] == DEFAULT_MODEL
+    assert any("no-such-model-9" in r.getMessage() for r in caplog.records)
+    body = _list(monkeypatch, {"gemini"})
+    assert body["default"] == DEFAULT_MODEL
+
+
+def test_create_session_without_a_model_uses_the_env_default(tmp_path, monkeypatch):
+    from src.utils.session_manager import SessionManager
+
+    monkeypatch.setenv("DEFAULT_MODEL", "claude-sonnet-5-5")
+    mgr = SessionManager(base_dir=str(tmp_path / "ws"), db_path=str(tmp_path / "meta.db"))
+    sid = mgr.create_session("envdefault")
+    assert mgr.get_session_metadata(sid)["model_name"] == "claude-sonnet-5-5"
+
+    monkeypatch.setenv("DEFAULT_MODEL", "no-such-model-9")
+    sid = mgr.create_session("unknowndefault")
+    assert mgr.get_session_metadata(sid)["model_name"] == DEFAULT_MODEL

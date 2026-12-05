@@ -38,6 +38,7 @@ from src.model_catalog import (
     DEFAULT_MODEL,
     PRICING,
     codex_catalog_entries,
+    configured_default_model,
     normalize_model_name,
     model_catalog_entries,
 )
@@ -1309,13 +1310,14 @@ def _pick_default_model(models: list) -> str:
     request can run it; else the first runnable everyday ("balanced") model in
     catalog order; else the first runnable model. With nothing runnable it
     stays the configured default (the picker already says no key is set)."""
+    configured = configured_default_model()  # DEFAULT_MODEL env, catalog-checked
     available = [m for m in models if m.get("available")]
-    if any(m["id"] == DEFAULT_MODEL for m in available):
-        return DEFAULT_MODEL
+    if any(m["id"] == configured for m in available):
+        return configured
     for m in available:
         if m.get("tier") == "balanced":
             return m["id"]
-    return available[0]["id"] if available else DEFAULT_MODEL
+    return available[0]["id"] if available else configured
 
 
 def _default_model_for(identity: Identity) -> str:
