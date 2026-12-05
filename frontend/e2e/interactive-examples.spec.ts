@@ -82,7 +82,7 @@ async function openDashboard(
   dashboardName: string
 ): Promise<FrameLocator> {
   await installMocks(page, files);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText(Object.keys(files).find((n) => n.endsWith(".v"))!)).toBeVisible();
 
   // quick-open loads its artifact list asynchronously — pressing Enter before

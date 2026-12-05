@@ -12,6 +12,7 @@ import { REPO_URL } from "@/components/branding/links";
 const push = vi.fn();
 let storeState: Record<string, unknown>;
 const setShell = vi.fn();
+let perSession: Record<string, { shell?: "agent" | "ide" }> = {};
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
 vi.mock("@/lib/auth", () => ({
@@ -25,7 +26,7 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@/lib/workbenchUiStore", () => ({
   useWorkbenchUiStore: Object.assign(() => ({}), {
-    getState: () => ({ perSession: {}, setShell }),
+    getState: () => ({ perSession, setShell }),
   }),
 }));
 vi.mock("@/components/auth/AccountChip", () => ({ AccountChip: () => <div /> }));
@@ -81,6 +82,7 @@ function typeAndStart(text: string, viaEnter = false) {
 beforeEach(() => {
   push.mockReset();
   setShell.mockReset();
+  perSession = {};
   clearPendingFirstPrompt();
   storeState = { ...BASE, createSession: vi.fn() };
 });
@@ -184,6 +186,18 @@ describe("Launcher — no pitch, no gallery", () => {
     expect(screen.queryByTestId("launcher-empty")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Grouped/ }));
     expect(screen.getByText("Ungrouped")).toBeInTheDocument();
+  });
+
+  it("opening a workspace with no stored view lands in the Agent view; a stored IDE preference wins", () => {
+    storeState = { ...BASE, sessions: [SESSION] };
+    const { unmount } = render(<Launcher />);
+    fireEvent.doubleClick(screen.getByText("sync_fifo_8x8"));
+    expect(push).toHaveBeenLastCalledWith("/w/sync_fifo_8x8?view=agent");
+    unmount();
+    perSession = { sync_fifo_8x8: { shell: "ide" } };
+    render(<Launcher />);
+    fireEvent.doubleClick(screen.getByText("sync_fifo_8x8"));
+    expect(push).toHaveBeenLastCalledWith("/w/sync_fifo_8x8?view=ide");
   });
 
   it("GitHub and Issues live in the footer, not the header", () => {

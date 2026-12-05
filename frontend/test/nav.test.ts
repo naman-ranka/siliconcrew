@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { openSession, sessionUrl } from "@/lib/nav";
+import { DEFAULT_VIEW, openSession, sessionUrl, viewFromParam } from "@/lib/nav";
 
 // S1 URL contract: /w/{sessionId}?chat={threadId}&view=agent|ide, with each
 // path segment encoded individually so project-scoped ids (containing `/`)
@@ -29,5 +29,16 @@ describe("openSession", () => {
     const pushed: string[] = [];
     openSession({ push: (href) => void pushed.push(href) }, "demo", { chat: "t1" });
     expect(pushed).toEqual(["/w/demo?chat=t1"]);
+  });
+});
+
+describe("default view", () => {
+  it("is the Agent view; ?view= picks agent or ide, anything else is the default", () => {
+    expect(DEFAULT_VIEW).toBe("agent");
+    expect(viewFromParam(null)).toBe("agent");
+    expect(viewFromParam(undefined)).toBe("agent");
+    expect(viewFromParam("garbage")).toBe("agent");
+    expect(viewFromParam("agent")).toBe("agent");
+    expect(viewFromParam("ide")).toBe("ide");
   });
 });

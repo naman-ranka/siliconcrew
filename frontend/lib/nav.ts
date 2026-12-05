@@ -11,6 +11,17 @@
 
 export type ViewMode = "agent" | "ide";
 
+/** The view a workspace opens in when nothing chose one — no `?view=` in the
+ *  URL and no stored per-session shell preference. One workspace view by
+ *  default: the Agent view; the IDE is one click away (top-bar toggle). */
+export const DEFAULT_VIEW: ViewMode = "agent";
+
+/** The view a `?view=` value names: "agent" or "ide" as written; anything
+ *  else (absent, garbage) is the default view. */
+export function viewFromParam(param: string | null | undefined): ViewMode {
+  return param === "agent" || param === "ide" ? param : DEFAULT_VIEW;
+}
+
 export interface SessionUrlOpts {
   /** Thread id for the `?chat=` param. */
   chat?: string | null;

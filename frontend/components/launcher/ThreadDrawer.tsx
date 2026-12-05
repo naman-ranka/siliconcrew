@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { threadsApi, workbenchApi } from "@/lib/api";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
-import type { ViewMode } from "@/lib/nav";
+import { DEFAULT_VIEW, type ViewMode } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -243,9 +243,8 @@ function OpenSplit({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  // S4 resolved: both shells are real; "ide" stays the unstored-preference
-  // fallback ("Open in Chat" opens the agent shell when chosen/stored).
-  const shell = useWorkbenchUiStore((s) => s.perSession[sessionId]?.shell) ?? "ide";
+  // No stored preference → the default view (Agent).
+  const shell = useWorkbenchUiStore((s) => s.perSession[sessionId]?.shell) ?? DEFAULT_VIEW;
 
   useEffect(() => {
     if (!open) return;

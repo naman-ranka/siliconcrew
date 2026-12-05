@@ -4,19 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  Check,
-  Columns2,
   Folder,
   Layers,
-  MessageSquare,
   Plus,
   X,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { stashAuthIntent, takeAuthIntent } from "@/lib/authIntent";
-import { sessionUrl, type ViewMode } from "@/lib/nav";
-import { cn } from "@/lib/utils";
+import { DEFAULT_VIEW, sessionUrl } from "@/lib/nav";
 import { Button } from "@/components/ui/button";
 import { slugify } from "./util";
 import { performCreate } from "./createSessionAction";
@@ -24,28 +20,21 @@ import { performCreate } from "./createSessionAction";
 export interface CreateSessionModalProps {
   /** Pre-filled group NAME (opened from a group's "+ Add"). */
   presetGroup?: string | null;
-  /** Pre-selected "Start in" shell — the agent shell's nav rail passes
-   * "agent" so creating from there doesn't bounce the user into the IDE
-   * (Wave 8); the Launcher keeps the IDE default. */
-  defaultStartIn?: ViewMode;
   onClose: () => void;
 }
 
 /**
- * New-workspace modal: name with a live `workspace/<slug>/` preview, a
- * "Start in" Chat|IDE choice (persisted as the session's shell), and an
- * optional group (a tag — created on the fly if the name is new). No model
+ * New-workspace modal: name with a live `workspace/<slug>/` preview and an
+ * optional group. A new workspace opens in the default view (Agent); the IDE
+ * is one click away in its top bar. Optional group (a tag — created on the fly if the name is new). No model
  * picker: the model is a per-chat choice; creation uses the catalog default.
  */
-export function CreateSessionModal({ presetGroup, defaultStartIn, onClose }: CreateSessionModalProps) {
+export function CreateSessionModal({ presetGroup, onClose }: CreateSessionModalProps) {
   const router = useRouter();
   const { projects, loadProjects, loadModels } = useStore();
   const { enabled: authEnabled, status: authStatus, signIn } = useAuth();
 
   const [name, setName] = useState("");
-  // S4 resolved: both shells are real; IDE stays the default pre-selection
-  // (the stored per-session shell preference takes over after first open).
-  const [startIn, setStartIn] = useState<ViewMode>(defaultStartIn ?? "ide");
   const [showGroup, setShowGroup] = useState(!!presetGroup);
   const [group, setGroup] = useState(presetGroup ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -128,53 +117,20 @@ export function CreateSessionModal({ presetGroup, defaultStartIn, onClose }: Cre
     // specifically: "loading" means the token restore is still in flight and
     // must not bounce a signed-in user into a redundant sign-in.
     if (authEnabled && authStatus === "anonymous") {
-      stashAuthIntent({ kind: "create", name, posture: startIn, group: group.trim() });
+      stashAuthIntent({ kind: "create", name, posture: DEFAULT_VIEW, group: group.trim() });
       void signIn();
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const sessionId = await performCreate({ name, posture: startIn, group });
-      router.push(sessionUrl(sessionId, { view: startIn }));
+      const sessionId = await performCreate({ name, posture: DEFAULT_VIEW, group });
+      router.push(sessionUrl(sessionId, { view: DEFAULT_VIEW }));
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create the workspace");
       setBusy(false);
     }
-  };
-
-  const StartCard = ({
-    id,
-    icon: Icon,
-    label,
-    hint,
-  }: {
-    id: ViewMode;
-    icon: typeof MessageSquare;
-    label: string;
-    hint: string;
-  }) => {
-    const on = startIn === id;
-    return (
-      <button
-        type="button"
-        onClick={() => setStartIn(id)}
-        className={cn(
-          "flex-1 flex items-center gap-2.5 h-[52px] px-3 rounded-md border text-left transition-colors",
-          on ? "border-primary/60 bg-primary/10" : "border-border bg-surface-2 hover:bg-surface-3"
-        )}
-      >
-        <Icon className={cn("h-4 w-4 shrink-0", on ? "text-primary" : "text-muted-foreground")} />
-        <div className="min-w-0">
-          <div className={cn("text-[12.5px] font-medium", on ? "text-foreground" : "text-foreground/85")}>
-            {label}
-          </div>
-          <div className="text-[10px] text-muted-foreground truncate">{hint}</div>
-        </div>
-        {on && <Check className="h-3.5 w-3.5 text-primary ml-auto shrink-0" />}
-      </button>
-    );
   };
 
   return (
@@ -212,14 +168,6 @@ export function CreateSessionModal({ presetGroup, defaultStartIn, onClose }: Cre
             />
             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/70 font-mono pl-0.5">
               <Folder className="h-3 w-3" /> workspace/<span className="text-foreground/70">{slug}</span>/
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-muted-foreground">Start in</label>
-            <div className="flex gap-2">
-              <StartCard id="agent" icon={MessageSquare} label="Chat" hint="Agent-led" />
-              <StartCard id="ide" icon={Columns2} label="IDE" hint="Editor + tools" />
             </div>
           </div>
 

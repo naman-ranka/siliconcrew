@@ -124,7 +124,8 @@ test("launcher boot: cards render, search filters, drawer hydrates, modal opens"
   await expect(drawer.getByText("sync_fifo.v")).toBeVisible(); // file chip
   await expect(drawer.getByText("+1")).toBeVisible(); // 4 files → 3 chips + overflow
   await expect(drawer.getByText("FIFO signoff")).toBeVisible();
-  await expect(drawer.getByRole("button", { name: /Open in IDE/ })).toBeVisible();
+  // No stored view preference → the drawer opens in the default (Agent) view.
+  await expect(drawer.getByRole("button", { name: /Open in Chat/ })).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/launcher-drawer.png", fullPage: true });
 
   // "New session" opens the create modal with the live slug preview.
@@ -149,8 +150,9 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
   ]);
   expect(req.postDataJSON()).toMatchObject({ name: "new_block" });
 
+  // No "Chat or IDE" question any more: a new workspace opens in the Agent view.
   await page.waitForURL((u) => u.pathname === "/w/new_block");
-  expect(new URL(page.url()).pathname).toBe("/w/new_block");
+  expect(new URL(page.url()).searchParams.get("view")).toBe("agent");
 });
 
 // Phase 2 A.1: the launcher is start-first. The composer creates a workspace
@@ -633,7 +635,7 @@ const openPalette = async (page: Page) => {
 
 test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrome", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
 
   await expect(page.getByTestId("workbench-v2")).toBeVisible();
   // Left rail: real tree from the snapshot rootDir, with a role badge.
@@ -686,7 +688,7 @@ test("a workspace with runs opens on the design report; a closed report stays cl
     return json(route, []);
   });
 
-  await page.goto(`/w/${SID}`);
+  await page.goto(`/w/${SID}?view=ide`);
   await expect(page.getByTestId("workbench-v2")).toBeVisible();
   const reportTab = page.getByRole("tab", { name: /Design report/ });
   await expect(reportTab).toBeVisible();
@@ -707,7 +709,7 @@ test("a workspace with runs opens on the design report; a closed report stays cl
 
 test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   // ⌘K → Lint (manifest defaults, no modal). The toast names the engine the
@@ -786,7 +788,7 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
 
 test("sim options: TB combobox suggests manifest testbenches; POST carries simTop", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   // ⌘K → gear on Simulate opens the param modal instead of running.
@@ -820,7 +822,7 @@ test("sim options: TB combobox suggests manifest testbenches; POST carries simTo
 
 test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   await page.getByText("alu.v").click();
@@ -842,7 +844,7 @@ test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
 
 test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+p");
@@ -857,7 +859,7 @@ test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
 // the shell choice and the lazily-fetched chat list; Esc closes.
 test("quick switch (⌘O): current session, detail pane, empty state, esc closes", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+o");
@@ -882,6 +884,18 @@ test("quick switch (⌘O): current session, detail pane, empty state, esc closes
 
   await page.keyboard.press("Escape");
   await expect(qs).toHaveCount(0);
+});
+
+// One workspace view by default: a bare /w/{sid} (no ?view=) renders the
+// Agent view, and the IDE is one click away on the top-bar toggle.
+test("bare /w/{sid} opens the Agent view; the toggle reaches the IDE", async ({ page }) => {
+  await installMocks(page);
+  await page.goto("/w/demo");
+  await expect(page.getByTestId("workbench-agent")).toBeVisible();
+  await expect(page.getByTestId("bottom-dock")).toHaveCount(0);
+  await page.getByTestId("mode-toggle-ide").click();
+  await page.waitForURL((u) => u.searchParams.get("view") === "ide");
+  await expect(page.getByTestId("bottom-dock")).toBeVisible();
 });
 
 // Wave 8: the agent-first shell (`?view=agent`) — prompt + view only
@@ -953,7 +967,7 @@ test("agent shell: header + Index panel + nav rail, no ⌘K palette, file→tab,
 
 test("command surface: browse → Metrics → live payload → invoke → inline result", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("alu.v")).toBeVisible();
 
   // The Metrics run_id param needs a synth run — dispatch Synthesize first,

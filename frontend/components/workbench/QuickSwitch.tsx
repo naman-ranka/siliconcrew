@@ -16,7 +16,7 @@ import {
 import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { threadsApi } from "@/lib/api";
-import { openSession, type ViewMode } from "@/lib/nav";
+import { DEFAULT_VIEW, openSession, type ViewMode } from "@/lib/nav";
 import {
   filterSessions,
   flattenSections,
@@ -105,12 +105,11 @@ export function QuickSwitch() {
 
   // Navigate with the same shell semantics as the Launcher: explicit view
   // persists the preference; absent view falls back to the stored shell.
-  // S4 resolved: "Open in Chat" genuinely opens the agent shell now; "ide"
-  // stays the fallback when no shell preference is stored.
+  // No stored preference → the default view (Agent).
   const navigate = (sessionId: string, opts?: { chat?: string | null; view?: ViewMode }) => {
     const ui = useWorkbenchUiStore.getState();
     if (opts?.view) ui.setShell(sessionId, opts.view);
-    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? "ide";
+    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? DEFAULT_VIEW;
     setOpen(false);
     openSession(router, sessionId, { chat: opts?.chat ?? null, view });
   };
@@ -155,8 +154,8 @@ export function QuickSwitch() {
   const indexOf = new Map(flat.map((s, i) => [s.id, i]));
   const detailThreads = highlightedId ? threadMap[highlightedId] : undefined;
   const detailShell: ViewMode = highlighted
-    ? perSession[highlighted.id]?.shell ?? "ide"
-    : "ide";
+    ? perSession[highlighted.id]?.shell ?? DEFAULT_VIEW
+    : DEFAULT_VIEW;
   const detailGroup = highlighted?.project_id
     ? projects.find((p) => p.id === highlighted.project_id) ?? null
     : null;

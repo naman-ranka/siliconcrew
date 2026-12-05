@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Workbench } from "@/components/workbench/Workbench";
-import type { ViewMode } from "@/lib/nav";
+import { viewFromParam } from "@/lib/nav";
 
 /**
  * `/w/[...sid]` — the workbench, addressed by URL (S1).
@@ -11,7 +11,7 @@ import type { ViewMode } from "@/lib/nav";
  * Catch-all segment because session ids may contain `/` (project-scoped ids):
  * sessionId = the decoded segments re-joined with `/`. Query params:
  *   chat — thread id to open
- *   view — "agent" (prompt+view AgentShell, S4) | "ide" (default)
+ *   view — "agent" (prompt+view AgentShell, the default) | "ide"
  *
  * This page is a thin parser — Workbench itself follows the props.
  */
@@ -35,10 +35,10 @@ function WorkbenchRoute() {
   const sessionId = segments.map(decodeSegment).join("/");
 
   const chat = search?.get("chat") ?? null;
-  const viewParam = search?.get("view");
-  // Anything that isn't explicitly "agent" (absent, "ide", garbage) is the
-  // IDE — the honest default posture.
-  const view: ViewMode = viewParam === "agent" ? "agent" : "ide";
+  // Absent or unrecognised → the default view (Agent). The URL is not
+  // rewritten: a bare /w/{sid} means "the default view", as sessionUrl omits
+  // a null view.
+  const view = viewFromParam(search?.get("view"));
 
   return <Workbench sessionId={sessionId} threadId={chat} view={view} />;
 }

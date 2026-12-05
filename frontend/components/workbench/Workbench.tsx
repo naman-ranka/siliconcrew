@@ -7,7 +7,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { sessionLoadInFlight, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { replaceThreadUrl } from "@/lib/nav";
+import { DEFAULT_VIEW, replaceThreadUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
@@ -35,7 +35,7 @@ export interface WorkbenchProps {
   /** Thread id from the `?chat=` param, if any. */
   threadId?: string | null;
   /** `?view=` posture (S4): "agent" mounts the prompt+view AgentShell,
-   * "ide" (default) the full IDE layout. Same stores either way. */
+   * "ide" the full IDE layout. Same stores either way. Default: DEFAULT_VIEW. */
   view?: "agent" | "ide";
 }
 
@@ -51,7 +51,7 @@ export interface WorkbenchProps {
  * Selection is URL-driven (S1): the store follows the sessionId/threadId
  * props, never the other way — refresh, share, and back/forward just work.
  */
-export function Workbench({ sessionId, threadId = null, view = "ide" }: WorkbenchProps) {
+export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: WorkbenchProps) {
   const { currentSession, selectSessionById, selectThread, loadWorkbench, workspaceError } =
     useStore();
   const router = useRouter();

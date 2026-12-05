@@ -23,8 +23,8 @@ export interface SessionUiState {
    * and pre-Wave-8 persisted state needs no migration. */
   artifactsWide?: boolean;
   /** Preferred shell posture ("Open in Chat" vs "Open in IDE") — a viewing
-   * preference, so it lives client-side. Absent = never chosen; "ide" stays
-   * the fallback everywhere ("Open in Chat" opens the agent shell, S4). */
+   * preference, so it lives client-side. Absent = never chosen; the
+   * fallback everywhere is DEFAULT_VIEW (lib/nav: the Agent view). */
   shell?: "agent" | "ide";
   /** File explorer shows platform plumbing and dotfiles too (lib/fileTree
    *  isPlumbingEntry). Absent = false: hidden by default. */
