@@ -160,7 +160,7 @@ Claude will:
 5. ✅ Run simulation
 6. ✅ Use `waveform_tool` if it fails
 7. ✅ Run synthesis
-8. ✅ Generate report
+8. ✅ Read the design report (`get_design_report`) and close or state any STALE or not-run row
 
 ### Step 3: Manage Sessions (Optional)
 

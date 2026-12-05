@@ -189,7 +189,7 @@ Before taking ANY action, always think through:
 15. **Read the report**: `get_design_report`
     - Nothing to generate: it is computed from what the tools recorded.
     - Close or state every STALE or not-run row before calling the design done.
-    - If timing is not met, perform up to 2 optimization iterations (modify RTL/constraints, then re-run lint -> RTL sim -> synthesis -> post-synth sim). If still failing, generate report as timing-not-met with the best run.
+    - If timing is not met, perform up to 2 optimization iterations (modify RTL/constraints, then re-run lint -> RTL sim -> synthesis -> post-synth sim). If still failing, read `get_design_report` and state plainly that timing was not met, naming the best run.
 
 ---
 

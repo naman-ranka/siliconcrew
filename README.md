@@ -80,7 +80,7 @@ taxonomy: [`CVDP_FINAL_RESULTS.md`](cvdp-pipeline/research/CVDP_FINAL_RESULTS.md
 - **Formal Verification**: SymbiYosys integration for property checking and bounded model checking
 - **High-Level Synthesis (XLS)**: Optional Google XLS / DSLX frontend — compiles algorithmic/datapath kernels (`.x`) through IR → optimized IR → Verilog for arithmetic, encoders, and fixed-point math
 - **Schematic Generation**: SVG netlist visualization from Verilog sources
-- **Design Reports**: Markdown reports comparing specification requirements against achieved metrics
+- **Design Reports**: Computed on read from the runs themselves — the newest verdict per check (lint, RTL sim, timing, signoff, gate sim, formal), the run it came from, and whether that run still matches today's files. No overall verdict, nothing to generate
 - **Real-Time Streaming UI**: Next.js frontend with WebSocket chat, inline tool call cards, and six artifact viewers (spec, code, waveforms, schematics, layouts, reports)
 - **MCP Protocol Support**: Full toolchain exposed via Model Context Protocol (stdio, SSE, and Streamable HTTP transports) for Claude Desktop, VS Code, and other MCP clients
 - **Multi-Session Management**: Isolated workspaces with per-session chat history, token tracking, and cost accounting — shared across all interfaces
@@ -172,7 +172,7 @@ The full pipeline (problem selection, agent run, container grading, and a proven
 
 4. **Synthesis Phase**: Agent invokes the OpenROAD flow (via Docker container) targeting SkyWater 130nm, then extracts PPA metrics from logs and reports.
 
-5. **Reporting**: Agent generates a Markdown report comparing specification requirements against achieved results.
+5. **Reporting**: Agent reads the design report (`get_design_report`), computed from the runs themselves: the newest verdict per check, the run behind it, and whether that run still matches today's files.
 
 If any phase fails, the agent analyzes errors and iterates on the design.
 
@@ -470,8 +470,8 @@ counter_4bit:
 │   │   ├── read_waveform.py        # VCD parsing
 │   │   ├── search_logs.py          # Log/report grep
 │   │   ├── edit_file.py            # Surgical file editing with diff
-│   │   ├── generate_schematic.py   # SVG schematic generation
-│   │   └── design_report.py        # Markdown report generation
+│   │   └── generate_schematic.py   # SVG schematic generation
+│   ├── reports/                    # Result records + design report, computed on read
 │   └── utils/
 │       ├── session_manager.py      # Session CRUD + SQLite metadata
 │       └── visualizers.py          # Waveform/layout rendering helpers
