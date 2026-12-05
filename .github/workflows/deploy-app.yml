@@ -5,16 +5,19 @@ name: Deploy App
 # two services have lifecycle.ignore_changes on their image so Terraform won't
 # revert these rollouts. See deploy/CICD.md.
 #
-# Runs ONLY after the CI workflow succeeds on `main` (so untested code is never
-# deployed). The ORFS image is NOT built here — it's the 6.5 GB heavyweight and
+# Manual only for now: the hosted app is not deployed, so the automatic
+# after-CI-on-main trigger failed or was cancelled on every merge. To restore
+# auto-deploy, add back under `on:`:
+#   workflow_run:
+#     workflows: ["CI"]
+#     types: [completed]
+#     branches: [main]
+# The job's `if:` below still guards that path (CI success on a pushed main).
+# The ORFS image is NOT built here — it's the 6.5 GB heavyweight and
 # rarely changes; rebuild it via Terraform / a dedicated manual step.
 
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
 
 permissions:
   contents: read

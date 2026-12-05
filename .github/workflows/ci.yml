@@ -1,8 +1,21 @@
 name: CI
 
+# Runs once per PR commit (pull_request) and once on main after a merge (push).
+# Pushes to other branches don't trigger it: a branch with an open PR is already
+# covered by pull_request, so the old bare `push:` ran every PR commit twice.
+# To run CI on a branch with no PR, use "Run workflow" (workflow_dispatch).
+# Before merging you can also run the same checks locally: scripts/premerge.sh.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer commit on the same PR cancels the older, now-stale run. Runs on main
+# are never cancelled: Deploy App reads their result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
