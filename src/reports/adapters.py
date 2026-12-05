@@ -360,8 +360,12 @@ def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
     if isinstance(snap, dict) and isinstance(snap.get("files"), list):
         files = [InputFile(**f) for f in snap["files"] if isinstance(f, dict) and f.get("path")]
     artifacts: List[Artifact] = []
-    if run.get("vcdPath"):
-        artifacts.append(Artifact(role="waveform", label=os.path.basename(run["vcdPath"]), path=run["vcdPath"]))
+    # Listed only when the VCD is on disk, like the synth artifacts: a forked
+    # example's record names a VCD the bundle never ships, and an "Open" that
+    # lands on "File not found" is a dead end.
+    vcd = run.get("vcdPath")
+    if vcd and os.path.isfile(os.path.join(workspace, vcd)):
+        artifacts.append(Artifact(role="waveform", label=os.path.basename(vcd), path=vcd))
     if run.get("logFile"):
         artifacts.append(Artifact(role="log", label=os.path.basename(run["logFile"]), path=run["logFile"]))
     tail = (run.get("stdoutTail") or "") + (("\n" + run["stderrTail"]) if run.get("stderrTail") else "")
