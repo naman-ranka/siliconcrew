@@ -47,6 +47,22 @@ This project investigates the following research questions:
 
 ## Results
 
+### One agent run, spec to layout
+
+Full-duplex UART (8N1/8E1, parameterised clock divider), designed and verified by the agent from a written spec:
+
+| Stage | Result |
+|---|---|
+| Simulation | 3 independent testbenches green (546 checks in Verilog, 498 in a cocotb Python model, CLK_DIV = 1/4/7/16) |
+| Coverage (Verilator) | branch 22/22, line 14/15 (the miss is an unreachable `default:`), toggle 92/94 |
+| Mutation testing | agent broke its own RTL 6 ways; 5 were caught, the 6th exposed a gap, the agent added a test, and it was then caught |
+| Layout (sky130hd, 10 ns target) | RTL to GDS in 54 s; +7.85 ns worst slack, 2770 µm², 305 cells, routing DRC clean |
+| Gate-level sim | the 546-check testbench re-run on the final netlist, 0 errors |
+
+What it did not verify, and said so: logical equivalence (the flow skipped it), back-annotated timing (zero-delay GLS only), metastability.
+
+### CVDP benchmark
+
 On **CVDP** (NVIDIA's 92 agentic `no_commercial` problems), every verdict is graded in the **official
 reference container** (`ghcr.io/hdl/sim/osvb`, digest-pinned), not self-reported:
 
