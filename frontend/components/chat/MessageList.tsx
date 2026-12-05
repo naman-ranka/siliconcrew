@@ -11,7 +11,8 @@ import { useStore } from "@/lib/store";
 import { Logo } from "@/components/branding/Logo";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ToolCallCard, toolResultFailed } from "./ToolCallCard";
+import { OpenArtifactButton, ToolCallCard, toolResultFailed } from "./ToolCallCard";
+import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
 import { useChatCompact } from "./density";
 import { cn } from "@/lib/utils";
 import type { Message, ContentBlock } from "@/types";
@@ -309,17 +310,25 @@ export function MessageContent({ message }: { message: Message }) {
   );
 }
 
+/** Most "Open …" buttons a folded turn shows beside its summary line. */
+const MAX_FOLDED_OPEN = 4;
+
 /**
  * A finished turn, split around its work: what it said before the first tool
  * call, the steps (first tool call through the last, with any prose between
  * them), and what it said after — usually the conclusion. Null when there is
  * nothing to fold: no tool calls, or a call with no result (a turn whose
  * connection dropped mid-step keeps its cards, as before).
+ *
+ * Folding hides the plumbing, never the evidence: each distinct artifact the
+ * steps produced keeps its one-click Open as `openKeys` (deduped, first-seen
+ * order, capped).
  */
 export function splitFinishedTurn(blocks: ContentBlock[]): {
   before: ContentBlock[];
   steps: ContentBlock[];
   after: ContentBlock[];
+  openKeys: string[];
   count: number;
   failed: number;
 } | null {
@@ -329,10 +338,16 @@ export function splitFinishedTurn(blocks: ContentBlock[]): {
   if (tools.some((t) => !t.result)) return null;
   const first = toolIdx[0];
   const last = toolIdx[toolIdx.length - 1];
+  const openKeys: string[] = [];
+  for (const t of tools) {
+    const key = artifactKeyForToolCall(t.toolCall.name, t.toolCall.args, t.result?.content);
+    if (key && !openKeys.includes(key)) openKeys.push(key);
+  }
   return {
     before: blocks.slice(0, first),
     steps: blocks.slice(first, last + 1),
     after: blocks.slice(last + 1),
+    openKeys: openKeys.slice(0, MAX_FOLDED_OPEN),
     count: tools.length,
     failed: tools.filter((t) => toolResultFailed(t.result)).length,
   };
@@ -353,14 +368,14 @@ function FinishedTurn({ messages }: { messages: Message[] }) {
       </>
     );
   }
-  const render = (list: ContentBlock[], offset: number) =>
-    list.map((block, idx) => <BlockView key={_blockKey(block, offset + idx)} block={block} />);
+  const render = (list: ContentBlock[], prefix: string) =>
+    list.map((block, idx) => <BlockView key={`${prefix}${_blockKey(block, idx)}`} block={block} />);
   const label = `Ran ${split.count} step${split.count === 1 ? "" : "s"}${
     split.failed ? ` · ${split.failed} failed` : ""
   }`;
   return (
     <div className="space-y-3">
-      {render(split.before, 0)}
+      {render(split.before, "b")}
       <div>
         <button
           type="button"
@@ -379,9 +394,18 @@ function FinishedTurn({ messages }: { messages: Message[] }) {
             {open ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronRight className="h-3 w-3" aria-hidden />}
           </span>
         </button>
-        {open && <div className="mt-2 space-y-3 pl-2">{render(split.steps, split.before.length)}</div>}
+        {/* Evidence stays one click away while the steps are folded; open,
+            each step card carries its own button again. */}
+        {!open && split.openKeys.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="turn-steps-open">
+            {split.openKeys.map((key) => (
+              <OpenArtifactButton key={key} artifactKey={key} className="" />
+            ))}
+          </div>
+        )}
+        {open && <div className="mt-2 space-y-3 pl-2">{render(split.steps, "s")}</div>}
       </div>
-      {render(split.after, split.before.length + split.steps.length)}
+      {render(split.after, "a")}
     </div>
   );
 }

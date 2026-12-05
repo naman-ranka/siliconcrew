@@ -17,6 +17,12 @@ const tool = (id: string, status?: string): ContentBlock => ({
   ...(status ? { result: { tool_call_id: id, status, content: `${id} reply` } as never } : {}),
 });
 const text = (content: string): ContentBlock => ({ type: "text", content });
+/** A finished call with real arguments and reply, so it maps to an artifact. */
+const call = (id: string, name: string, args: Record<string, unknown>, content: string): ContentBlock => ({
+  type: "tool",
+  toolCall: { id, name, args } as never,
+  result: { tool_call_id: id, status: "success", content } as never,
+});
 
 const USER: Message = { id: "u1", role: "user", content: "Build a FIFO", blocks: [] };
 const asst = (id: string, blocks: ContentBlock[]): Message => ({ id, role: "assistant", content: "", blocks });
@@ -41,6 +47,36 @@ describe("splitFinishedTurn", () => {
   it("leaves a turn alone when it has no tools, or a call never got its result", () => {
     expect(splitFinishedTurn([text("just prose")])).toBeNull();
     expect(splitFinishedTurn([tool("t1", "success"), tool("t2")])).toBeNull();
+  });
+});
+
+describe("the fold keeps evidence outside it", () => {
+  const steps = [
+    call("w1", "write_file", { filename: "fifo.v" }, "Wrote fifo.v"),
+    call("s1", "run_simulation", {}, '{"status": "test_passed", "run_id": "sim_0001", "vcdPath": "sim_0001/dump.vcd"}'),
+    call("w2", "write_file", { filename: "fifo.v" }, "Wrote fifo.v"),
+  ];
+
+  it("lists each distinct open target once, first-seen order, at most four", () => {
+    expect(splitFinishedTurn(steps)!.openKeys).toEqual(["code:fifo.v", "wave:sim_0001"]);
+    const many = ["a", "b", "c", "d", "e"].map((f) => call(f, "write_file", { filename: `${f}.v` }, "ok"));
+    expect(splitFinishedTurn(many)!.openKeys).toEqual(["code:a.v", "code:b.v", "code:c.v", "code:d.v"]);
+  });
+
+  it("renders the open buttons beside the folded summary line", () => {
+    cleanup();
+    useStore.setState({
+      currentSession: { id: "s1" } as never,
+      runs: [],
+      isStreaming: false,
+      streamingMessage: null,
+      chatError: null,
+      messages: [USER, asst("a1", [...steps, text("Done.")])],
+    } as never);
+    render(<MessageList />);
+    expect(screen.getByTestId("turn-steps")).toHaveAttribute("aria-expanded", "false");
+    const opens = screen.getAllByTestId("tool-open-artifact");
+    expect(opens.map((b) => b.textContent)).toEqual(["Open file", "Open waveform"]);
   });
 });
 
