@@ -556,7 +556,9 @@ export function FileExplorer() {
             }}
           />
           <HeaderButton
-            label={showAllFiles ? "Hide platform files" : "Show all files"}
+            // One constant name; aria-pressed carries the state (a toggle
+            // whose label flips reads as two different buttons).
+            label="Show all files"
             pressed={showAllFiles}
             onClick={() => setShowAllFiles(!showAllFiles)}
             disabled={!sessionId}

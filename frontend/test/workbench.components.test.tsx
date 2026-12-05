@@ -107,7 +107,9 @@ describe("FileExplorer — platform files hidden by default", () => {
     for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json"]) {
       expect(screen.getByText(n)).toBeInTheDocument();
     }
-    expect(screen.getByRole("button", { name: "Hide platform files" })).toHaveAttribute("aria-pressed", "true");
+    // Same button, same name: the pressed state is the only change.
+    expect(screen.getByRole("button", { name: "Show all files" })).toBe(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(useWorkbenchUiStore.getState().perSession.s1?.showAllFiles).toBe(true);
     hSpy.mockRestore();
     wSpy.mockRestore();
