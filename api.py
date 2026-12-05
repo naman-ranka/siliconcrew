@@ -38,6 +38,7 @@ from src.model_catalog import (
     DEFAULT_MODEL,
     PRICING,
     codex_catalog_entries,
+    configured_default_model,
     normalize_model_name,
     model_catalog_entries,
 )
@@ -64,7 +65,7 @@ from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.actor_context import set_actor
 from src.tools.synthesis_manager import get_run_dir, list_synthesis_runs
 from src.tools import manifest as manifest_mod
-from src.api.actions import build_actions_router
+from src.api.actions import build_actions_router, is_gds_path
 from src.api import workspace_fs
 from src.utils import skills as skills_mod
 from src.utils import templates as templates_mod
@@ -872,9 +873,17 @@ async def fork_template(template_id: str, identity: Identity = Depends(require_s
     """
     uid = _uid(identity)
     try:
-        session_id = await asyncio.to_thread(
-            templates_mod.fork_from_template, session_manager, template_id, user_id=uid
-        )
+        # The fork's chat starts on a model this user can actually run (the
+        # same default /api/models advertises), not a needs-key literal. The
+        # default is resolved inside the worker thread: on hosted it reads the
+        # key vault synchronously, which must not block the event loop.
+        def work() -> str:
+            return templates_mod.fork_from_template(
+                session_manager, template_id, user_id=uid,
+                model_name=_default_model_for(identity),
+            )
+
+        session_id = await asyncio.to_thread(work)
     except templates_mod.TemplateNotFound:
         raise HTTPException(status_code=404, detail="Template not found")
     except template_source_mod.TemplateStoreUnavailable:
@@ -1285,6 +1294,42 @@ def _free_tier_models() -> set:
     }
 
 
+def _models_with_availability(usable: set) -> list:
+    """The native catalog with per-request availability. Availability is
+    per-MODEL: a provider key (BYOK/env) unlocks the whole provider; the
+    platform key unlocks only the allowlisted free models — never offer a
+    model that would fail at send time."""
+    free = _free_tier_models()
+    return [
+        {
+            **e,
+            "available": e["provider"] in usable or e["id"] in free,
+            "free": e["id"] in free,
+        }
+        for e in model_catalog_entries()
+    ]
+
+
+def _pick_default_model(models: list) -> str:
+    """The default a NEW chat starts on: the configured default when this
+    request can run it; else the first runnable everyday ("balanced") model in
+    catalog order; else the first runnable model. With nothing runnable it
+    stays the configured default (the picker already says no key is set)."""
+    configured = configured_default_model()  # DEFAULT_MODEL env, catalog-checked
+    available = [m for m in models if m.get("available")]
+    if any(m["id"] == configured for m in available):
+        return configured
+    for m in available:
+        if m.get("tier") == "balanced":
+            return m["id"]
+    return available[0]["id"] if available else configured
+
+
+def _default_model_for(identity: Identity) -> str:
+    """``_pick_default_model`` for this caller — what /api/models advertises."""
+    return _pick_default_model(_models_with_availability(_usable_providers(identity)))
+
+
 @app.get("/api/models")
 async def list_models(identity: Identity = Depends(get_identity)):
     """Model registry for the pickers, with per-request availability.
@@ -1296,25 +1341,14 @@ async def list_models(identity: Identity = Depends(get_identity)):
     (the account state lives in the Codex auth endpoints, not here).
     """
     usable = _usable_providers(identity)
-    free = _free_tier_models()
-    # Availability is per-MODEL: a provider key (BYOK/env) unlocks the whole
-    # provider; the platform key unlocks only the allowlisted free models —
-    # never offer a model that would fail at send time.
-    models = [
-        {
-            **e,
-            "available": e["provider"] in usable or e["id"] in free,
-            "free": e["id"] in free,
-        }
-        for e in model_catalog_entries()
-    ]
+    models = _models_with_availability(usable)
     codex_models = [
         {**e, "available": e["provider"] in usable}
         for e in codex_catalog_entries()
     ]
     return {
         "models": models,
-        "default": DEFAULT_MODEL,
+        "default": _pick_default_model(models),
         "codex_models": codex_models,
         "codex_default": CODEX_DEFAULT_MODEL,
     }
@@ -2999,7 +3033,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
         gds_files = []
         for root, dirs, files in os.walk(workspace):
             for f in files:
-                if f.endswith(".gds"):
+                if is_gds_path(f):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)
                     gds_files.append(rel_path)
 
@@ -3012,7 +3046,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
                     manifest = json.load(mf)
                 for entry in (manifest.get("files") or []):
                     rel = entry.get("path") or ""
-                    if not rel.lower().endswith(".gds"):
+                    if not is_gds_path(rel):
                         continue
                     if not os.path.isfile(os.path.join(workspace, rel.replace("/", os.sep))):
                         missing_binaries.append(rel)

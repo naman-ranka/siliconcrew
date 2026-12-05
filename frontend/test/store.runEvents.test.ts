@@ -294,6 +294,36 @@ describe("applyRunStatus", () => {
     expect(useStore.getState().synthJob).toBeNull(); // cleared on terminal
   });
 
+  it("a status change drops the stale read-time artifact availability", () => {
+    // Stamped while the run was running: no GDS yet. After a Refresh says it
+    // completed, that verdict is stale — it must not keep "Open layout" dead.
+    useStore.setState({
+      runs: [
+        {
+          ...synthRun("synth_0001", "running"),
+          layout: { available: false, reason: "not_produced" },
+          waveform: { available: false, reason: "not_recorded" },
+        },
+      ],
+      refreshSynthArtifacts: vi.fn().mockResolvedValue(undefined),
+      invalidateDirs: vi.fn(),
+    } as never);
+
+    useStore.getState().applyRunStatus({ run_id: "synth_0001", status: "completed" });
+
+    const row = useStore.getState().runs[0];
+    expect(row.status).toBe("passed");
+    expect(row.layout).toBeUndefined();
+    expect(row.waveform).toBeUndefined();
+  });
+
+  it("an unchanged status keeps the row's availability as read", () => {
+    const layout = { available: false, reason: "not_produced" } as const;
+    useStore.setState({ runs: [{ ...synthRun("synth_0001", "running"), layout }] });
+    useStore.getState().applyRunStatus({ run_id: "synth_0001", status: "running" });
+    expect(useStore.getState().runs[0].layout).toEqual(layout);
+  });
+
   it("ignores unknown_run and payloads without a run_id", () => {
     useStore.setState({ runs: [synthRun("synth_0001", "running")] });
     useStore.getState().applyRunStatus({ error: "unknown_run" });
