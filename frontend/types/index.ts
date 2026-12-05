@@ -313,6 +313,8 @@ export interface DesignReportSpecRow {
   unit: string;
   /** true = target - slack, not read from a report. */
   derived: boolean;
+  /** What `measured` is ("min period" / "target minus slack"); newer backends. */
+  measured_label?: string | null;
   qualifier: string | null;
   verdict: Verdict;
   run_id: string;

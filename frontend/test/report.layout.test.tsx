@@ -160,6 +160,16 @@ describe("design report rows (live spi_master payload)", () => {
     expect(screen.getByTestId("report-metrics-aside")).toHaveTextContent("no earlier synthesis to compare");
   });
 
+  it("uses the backend's measured_label when it sends one", () => {
+    const r = spi();
+    r.spec[0].derived = true;
+    r.spec[0].measured_label = "target minus slack";
+    renderDesign(r);
+    const row = screen.getByTestId("report-spec-clock_period");
+    expect(row).toHaveTextContent("target 10 ns · target minus slack 2.07 ns");
+    expect(row).not.toHaveTextContent("(target − slack)");
+  });
+
   it("deltas name the run they compare to", () => {
     const r = spi();
     r.metrics!.baseline_run_id = "synth_0000";

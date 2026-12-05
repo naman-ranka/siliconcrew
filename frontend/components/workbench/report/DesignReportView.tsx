@@ -321,9 +321,9 @@ export function DesignReportView({
                           {s.label}
                         </span>
                         <span className={cn("min-w-[10rem] flex-1", isStale ? "text-muted-foreground/70" : "text-muted-foreground")}>
-                          target <Qty value={s.target} unit={s.unit} id="clock_period" /> · min period{" "}
-                          <Qty value={s.measured} unit={s.unit} id="min_period" />
-                          {s.derived ? " (target − slack)" : ""}
+                          target <Qty value={s.target} unit={s.unit} id="clock_period" /> ·{" "}
+                          {s.measured_label ?? "min period"} <Qty value={s.measured} unit={s.unit} id="min_period" />
+                          {s.derived && !s.measured_label ? " (target − slack)" : ""}
                           {q ? <span className="text-muted-foreground/70"> · {q}</span> : null}
                         </span>
                         {inline ? (
