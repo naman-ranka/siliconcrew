@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { fitBoxSize, fitSvgToBox, readViewBox, ZoomableSvg } from "@/components/artifacts/LayoutViewer";
+import { fitBoxSize, fitSvgMarkup, ZoomableSvg } from "@/components/artifacts/LayoutViewer";
 
 // UI review P0 #4: the layout opened zoomed into one corner because gdstk's SVG
 // carries fixed pixel width/height (the die at 10 px/µm). The fix lets the
@@ -16,23 +16,34 @@ function svgOf(markup: string): SVGSVGElement {
   return host.querySelector("svg")!;
 }
 
-describe("fitSvgToBox", () => {
+describe("fitSvgMarkup", () => {
+  const fit = (markup: string) => {
+    const out = fitSvgMarkup(markup);
+    return { el: svgOf(out.markup), viewBox: out.viewBox };
+  };
   it("drops the fixed pixel size and fits the viewBox into the box", () => {
-    const el = svgOf(GDSTK_SVG);
-    fitSvgToBox(el);
+    const { el, viewBox } = fit('<?xml version="1.0"?>\n' + GDSTK_SVG);
     expect(el.getAttribute("width")).toBeNull();
     expect(el.getAttribute("height")).toBeNull();
     expect(el.getAttribute("viewBox")).toBe("-75 -1275 1650 1350"); // the die, untouched
     expect(el.getAttribute("preserveAspectRatio")).toBe("xMidYMid meet");
     expect(el.style.width).toBe("100%");
     expect(el.style.height).toBe("100%");
+    expect(viewBox).toEqual({ w: 1650, h: 1350 });
+    // Only the ROOT tag is rewritten: the die's own rect keeps its size.
+    expect(el.querySelector("rect")!.getAttribute("width")).toBe("1650");
   });
 
   it("derives a viewBox when the SVG has only a pixel size", () => {
-    const el = svgOf('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"></svg>');
-    fitSvgToBox(el);
+    const { el, viewBox } = fit('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"></svg>');
     expect(el.getAttribute("viewBox")).toBe("0 0 800 600");
     expect(el.getAttribute("width")).toBeNull();
+    expect(viewBox).toEqual({ w: 800, h: 600 });
+  });
+
+  it("leaves non-SVG markup alone and reports no extent", () => {
+    expect(fitSvgMarkup("<p>no</p>")).toEqual({ markup: "<p>no</p>", viewBox: null });
+    expect(fitSvgMarkup('<svg xmlns="http://www.w3.org/2000/svg"></svg>').viewBox).toBeNull();
   });
 });
 
@@ -52,10 +63,6 @@ describe("fitBoxSize — the zoom box has the DIE's aspect, not the pane's", () 
     expect(fitBoxSize(SQUARE, { w: 0, h: 368 }, 1)).toBeNull();
     expect(fitBoxSize(null, { w: 768, h: 368 }, 1)).toBeNull();
   });
-  it("reads the die extent from the viewBox", () => {
-    expect(readViewBox(svgOf(GDSTK_SVG))).toEqual({ w: 1650, h: 1350 });
-    expect(readViewBox(svgOf('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBeNull();
-  });
 });
 
 describe("ZoomableSvg", () => {
@@ -66,5 +73,14 @@ describe("ZoomableSvg", () => {
     expect(box.style.height).toBe("100%");
     expect(box.style.transform).toBe("");
     expect(box.querySelector("svg")!.getAttribute("width")).toBeNull();
+  });
+
+  it("keeps the fit across re-renders (React re-applies innerHTML)", () => {
+    const { rerender } = render(<ZoomableSvg svg={GDSTK_SVG} zoom={1} />);
+    rerender(<ZoomableSvg svg={GDSTK_SVG} zoom={2} />);
+    rerender(<ZoomableSvg svg={GDSTK_SVG} zoom={1} />);
+    const el = screen.getByTestId("layout-svg-box").querySelector("svg")!;
+    expect(el.getAttribute("width")).toBeNull();
+    expect(el.getAttribute("preserveAspectRatio")).toBe("xMidYMid meet");
   });
 });

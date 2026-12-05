@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout as LayoutIcon, Loader2, CheckCircle2, Download, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { workspaceApi } from "@/lib/api";
@@ -274,38 +274,41 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
 }
 
 /**
- * Make a rendered GDS SVG fit its box: gdstk writes fixed pixel width/height
- * (the die at 10 px/µm, usually far larger than the pane), which opened the
- * layout zoomed into one corner. Dropping them and sizing the element to its
- * box lets the viewBox scale the WHOLE die in, aspect preserved and centred
- * ("meet") — the same fit OpenROAD's GUI opens with.
+ * String form of the fit, applied to the root <svg> tag before injection:
+ * drops the fixed pixel width/height, guarantees a viewBox, and sizes the
+ * element to its box with "meet". Returns the die extent for the zoom box.
  */
-export function fitSvgToBox(svgEl: SVGSVGElement): void {
-  if (!svgEl.getAttribute("viewBox")) {
-    // Without a viewBox the browser can't scale; derive it from the size.
-    const w = parseFloat(svgEl.getAttribute("width") ?? "");
-    const h = parseFloat(svgEl.getAttribute("height") ?? "");
-    if (w > 0 && h > 0) svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  }
-  svgEl.removeAttribute("width");
-  svgEl.removeAttribute("height");
-  svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
-  svgEl.style.width = "100%";
-  svgEl.style.height = "100%";
-  svgEl.style.display = "block";
+export function fitSvgMarkup(svg: string): { markup: string; viewBox: Size | null } {
+  const m = /<svg\b[^>]*>/i.exec(svg);
+  if (!m) return { markup: svg, viewBox: null };
+  let tag = m[0];
+  const attr = (name: string) => {
+    const a = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(tag);
+    return a ? (a[2] ?? a[3] ?? "") : null;
+  };
+  const strip = (name: string) => {
+    tag = tag.replace(new RegExp(`\\s${name}\\s*=\\s*("[^"]*"|'[^']*')`, "gi"), "");
+  };
+  const w = parseFloat(attr("width") ?? "");
+  const h = parseFloat(attr("height") ?? "");
+  let vb = attr("viewBox");
+  if (!vb && w > 0 && h > 0) vb = `0 0 ${w} ${h}`;
+  for (const n of ["width", "height", "viewBox", "preserveAspectRatio", "style"]) strip(n);
+  const add =
+    (vb ? ` viewBox="${vb}"` : "") +
+    ' preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block"';
+  tag = tag.replace(/\/?>$/, (end) => add + end);
+  const parts = (vb ?? "").trim().split(/[\s,]+/).map(Number);
+  const viewBox =
+    parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0
+      ? { w: parts[2], h: parts[3] }
+      : null;
+  return { markup: svg.slice(0, m.index) + tag + svg.slice(m.index + m[0].length), viewBox };
 }
 
 interface Size {
   w: number;
   h: number;
-}
-
-/** The die's extent from the SVG's viewBox (attribute parse: works in jsdom). */
-export function readViewBox(svgEl: SVGSVGElement): Size | null {
-  const parts = (svgEl.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
-  if (parts.length !== 4 || !parts.every(Number.isFinite)) return null;
-  const [, , w, h] = parts;
-  return w > 0 && h > 0 ? { w, h } : null;
 }
 
 /** Pixel size of the zoom box: the die fitted inside the pane at 100%
@@ -329,18 +332,18 @@ const PANE_PAD = 16; // px around the die (the old p-4)
 export function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const [viewBox, setViewBox] = useState<Size | null>(null);
   const [pane, setPane] = useState<Size>({ w: 0, h: 0 });
   // The point of the die at the centre of the view, as fractions of the
   // scroll extent; kept across zoom/resize so the view never jumps away.
   const centre = useRef({ fx: 0.5, fy: 0.5 });
 
-  useLayoutEffect(() => {
-    const svgEl = boxRef.current?.querySelector("svg");
-    if (!svgEl) return;
-    fitSvgToBox(svgEl);
-    setViewBox(readViewBox(svgEl));
-  }, [svg]);
+  // Fit the MARKUP, not the injected DOM: React re-applies
+  // dangerouslySetInnerHTML on later renders (seen live: three sets in a
+  // second), which silently wiped a DOM-side fit and re-opened the layout
+  // zoomed into a corner. A memoised string + a stable prop object survive.
+  const fitted = useMemo(() => fitSvgMarkup(svg), [svg]);
+  const html = useMemo(() => ({ __html: fitted.markup }), [fitted]);
+  const viewBox = fitted.viewBox;
 
   // Measure the pane (border box, so scrollbars appearing on zoom don't feed
   // back into the fit). Re-measures when a width-0 keep-alive panel opens.
@@ -407,7 +410,7 @@ export function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
               ? { width: box.w, height: box.h, flex: "none", margin: "auto" }
               : { width: "100%", height: "100%", flex: "none" }
           }
-          dangerouslySetInnerHTML={{ __html: svg }}
+          dangerouslySetInnerHTML={html}
         />
       </div>
     </div>
