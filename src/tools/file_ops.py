@@ -9,7 +9,8 @@ either caller.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional
 
 from src.utils.paths import is_within
 
@@ -49,13 +50,94 @@ def reconcile_roles(workspace: str, rel_paths: Any) -> None:
         pass
 
 
+#: Files the platform writes and no actor may write, edit or delete: the event
+#: log is the record of who ran what (report records ride on it), its summary
+#: is derived from it, and the report notes carry an author the platform set.
+#: A file write there would forge a verdict or an author. They are written
+#: only through their own appenders (notes: write_report_note / remove_report_note).
+PLATFORM_LOG_FILES = frozenset({"attempt_events.jsonl", "attempt_log.json", "report_notes.jsonl"})
+
+
+_PLATFORM_FOLDED = {n.casefold(): n for n in PLATFORM_LOG_FILES}
+
+
+def _platform_name(name: str) -> Optional[str]:
+    """The platform file ``name`` would open on a forgiving filesystem: case
+    folded (macOS/Windows default volumes), trailing dots and spaces dropped
+    (Win32 strips them), an NTFS stream suffix (``name:stream``) ignored."""
+    return _PLATFORM_FOLDED.get(name.split(":", 1)[0].rstrip(". ").casefold())
+
+
+def platform_file_at(workspace: str, abspath: str) -> Optional[str]:
+    """The platform file ``abspath`` is, or would write to, else ``None``.
+
+    Platform files live only at the workspace ROOT; a ``sub/report_notes.jsonl``
+    that is a different file is an ordinary file. Two rules:
+
+    * identity: an existing path that IS a platform file (``os.path.samefile``:
+      a symlink, a hardlink, an 8.3 short name or another case of the name);
+    * name: a path whose directory is the root (as spelled or resolved) and
+      whose name folds to a platform name (catches not-yet-existing spellings
+      such as ``REPORT_NOTES.jsonl`` or ``report_notes.jsonl.`` that a
+      case-insensitive or Win32 filesystem would open as the real file).
+    """
+    root = os.path.normpath(os.path.abspath(workspace))
+    real_root = os.path.realpath(workspace)
+    for cand, base in ((abspath, root), (os.path.realpath(abspath), real_root)):
+        parent = os.path.dirname(cand)
+        if parent == base or os.path.realpath(parent) == real_root:
+            hit = _platform_name(os.path.basename(cand))
+            if hit:
+                return hit
+    if os.path.exists(abspath):
+        for name in PLATFORM_LOG_FILES:
+            try:
+                if os.path.samefile(abspath, os.path.join(root, name)):
+                    return name
+            except OSError:
+                continue
+    return None
+
+
+def refuse_platform_file(workspace: str, path: str) -> None:
+    """Raise ``ValueError`` when ``path`` names a platform-written file, as
+    spelled, through a symlink or hardlink, or as another spelling the
+    filesystem would resolve to it (:func:`platform_file_at`). Every write path
+    calls this: ``write_file`` (agent, MCP, REST editor save), ``edit_file``
+    (both forms), uploads and ``delete_file``."""
+    abspath = _safe_join(workspace, path)
+    hit = platform_file_at(workspace, abspath)
+    if hit:
+        raise ValueError(
+            f"Refusing to change {hit}: the platform writes this file itself (the tool-run "
+            "record, or report notes: use write_report_note / remove_report_note)."
+        )
+
+
+#: Never in a file name written through the platform: line separators (all
+#: that ``str.splitlines`` breaks on), other C0/C1 controls, bidi overrides.
+#: A name is echoed into reports, events and agent text; a CR in one forges a line.
+_NAME_CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+
+
+def refuse_unsafe_name(path: str) -> None:
+    m = _NAME_CONTROL_RE.search(path or "")
+    if m:
+        raise ValueError(
+            f"Refusing file name {path!r}: it holds a control or line-separator character "
+            f"(U+{ord(m.group()):04X})."
+        )
+
+
 def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     """Write ``content`` to ``path`` (workspace-relative) and reconcile roles.
 
     Returns a small dict describing the write. Used by the REST save action and
     the agent ``write_file`` tool alike.
     """
+    refuse_unsafe_name(path)
     abspath = _safe_join(workspace, path)
+    refuse_platform_file(workspace, path)
     os.makedirs(os.path.dirname(abspath) or workspace, exist_ok=True)
     with open(abspath, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)
@@ -122,6 +204,7 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
         raise ValueError(f"Refusing to delete outside the workspace: {path}")
 
     rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
+    refuse_platform_file(workspace, path)
     _refuse_protected(rel)
     # The same refusals on the RESOLVED location: a symlinked directory inside
     # the workspace ("runs -> sim_runs", "root -> .") must not turn a

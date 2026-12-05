@@ -42,7 +42,7 @@ describe("toolKind", () => {
   });
 
   it("unknown tools are 'other'", () => {
-    expect(toolKind("generate_report_tool")).toBe("other");
+    expect(toolKind("get_design_report")).toBe("other");
     expect(toolKind("")).toBe("other");
     // Deliberately fake names shaped like synthesis tools. The old prefix rule
     // answered "synth" for ANY get_synthesis_* string, registered or not; the
@@ -58,7 +58,7 @@ describe("filterActivity", () => {
     ev({ id: "2", tool: "run_simulation", source: "user", status: "error", runId: "sim_0003", resultSummary: "sim_0003 failed @ 120ns" }),
     ev({ id: "3", tool: "start_synthesis", source: "mcp", status: "running", runId: "synth_0001", resultSummary: "" }),
     ev({ id: "4", tool: "write_file", source: "agent", status: "ok", resultSummary: "wrote counter.v" }),
-    ev({ id: "5", tool: "generate_report_tool", source: "user", status: "error", resultSummary: "boom" }),
+    ev({ id: "5", tool: "get_design_report", source: "user", status: "error", resultSummary: "boom" }),
   ];
   const base = { kind: "all", errorsOnly: false, actor: "both", query: "" } as const;
 

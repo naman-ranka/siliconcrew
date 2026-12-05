@@ -1,11 +1,14 @@
 name: Claude PR Review
 
-# Automatic code review on PR open, plus @claude mentions from maintainers.
+# On-request code review: add the `claude-review` label to a PR (remove and
+# re-add it to review again), or comment `@claude` as a maintainer.
+# It used to review every PR automatically on open; that spent Claude usage on
+# every agent-opened PR, so it is now opt-in.
 # Review-only: the agent never pushes code, approves, or merges.
 
 on:
   pull_request:
-    types: [opened, ready_for_review]
+    types: [labeled]
   issue_comment:
     types: [created]
   pull_request_review_comment:
@@ -17,7 +20,7 @@ jobs:
     # Same-repo PRs only: fork PRs get no secrets, so skip instead of failing red.
     if: >
       github.event_name == 'pull_request' &&
-      github.event.pull_request.draft == false &&
+      github.event.label.name == 'claude-review' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:

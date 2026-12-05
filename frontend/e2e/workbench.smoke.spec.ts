@@ -4,7 +4,7 @@ import { test, expect, Route, Page } from "@playwright/test";
  * Tier-2 visual/E2E for the v2 IDE-style workbench.
  *
  * Drives the real frontend against a *stateful mock* of the v2 action layer:
- * the ⌘K palette flow (lint → sim fail → open waveform → synth → report), the
+ * the ⌘K palette flow (lint → sim fail → open waveform → synth → run report → design report), the
  * lazy file tree → code tab, tab focus/close semantics, and ⌘P quick-open.
  * The full hardware flow (iverilog/ORFS) is backend-tested; what's under test
  * here is the wiring: snapshot boot, invocation, honest run/activity state,
@@ -85,7 +85,7 @@ function installLauncherMocks(page: Page) {
     // Post-create boot of /w/new_block (only the shape matters here).
     if (p === "/api/sessions/new_block" && m === "GET") return json(route, NEW_SESSION);
     if (p.endsWith("/workbench") && m === "GET")
-      return json(route, { ok: true, manifest: null, runs: [], files: [], spec: null, code: [], report: null, synthesisRuns: [] });
+      return json(route, { ok: true, manifest: null, runs: [], files: [], spec: null, code: [], synthesisRuns: [] });
     if (p.endsWith("/history")) return json(route, []);
 
     return json(route, []);
@@ -200,6 +200,66 @@ const WAVE = (filename: string) => ({
 });
 
 type Dict = Record<string, unknown>;
+
+// Report records as GET /runs/{id}/report returns them (src/reports/model.py).
+const REPORT_RECORDS: Record<string, Dict> = {
+  synth_0001: {
+    schema_version: 1, id: "synth_0001", kind: "synth", tool: "start_synthesis", plugin: null,
+    status: "passed", started_at: "2026-12-05T10:00:00+00:00", finished_at: "2026-12-05T10:00:42+00:00",
+    elapsed_sec: 42, parent_id: null, note: null,
+    inputs: { top: "alu", files: [{ path: "alu.v", role: "rtl", sha256: "ab" }], params: { platform: "sky130hd" } },
+    steps: [{ id: "synth", label: "synth", status: "passed", elapsed_sec: 20 }, { id: "finish", label: "finish", status: "passed", elapsed_sec: 22 }],
+    checks: [{ id: "timing", label: "Timing", subject: null, scope: "design", verdict: "pass", detail: "setup slack +0.85 ns at 10 ns", source: "6_finish.rpt" }],
+    metrics: [{ id: "wns", label: "WNS", value: 0.85, unit: "ns", better: "higher", qualifier: null, source: "6_finish.rpt" }],
+    findings: { total: 0, items: [] },
+    artifacts: [{ role: "layout", label: "6_final.gds", path: "synth_runs/synth_0001/orfs_results/6_final.gds" }],
+    output_tail: null,
+  },
+  "lint-0000abcd": {
+    schema_version: 1, id: "lint-0000abcd", kind: "lint", tool: "linter_tool", plugin: null,
+    status: "failed", started_at: "2026-12-05T09:59:00+00:00", finished_at: "2026-12-05T09:59:00+00:00",
+    elapsed_sec: null, parent_id: null, note: null,
+    inputs: { top: null, files: [{ path: "alu.v", role: "rtl", sha256: "ab" }], params: { engine: "iverilog" } },
+    steps: [],
+    checks: [{ id: "lint", label: "Lint", subject: null, scope: "design", verdict: "fail", detail: "1 error · 0 warnings · iverilog", source: "iverilog" }],
+    metrics: [],
+    findings: { total: 1, items: [{ severity: "error", message: "syntax error near endmodule", file: "alu.v", line: 7, code: null }] },
+    artifacts: [],
+    output_tail: "alu.v:7: syntax error",
+  },
+};
+
+// GET /report: one row per check with its run; deliberately no overall verdict.
+const DESIGN_REPORT_MOCK = {
+  schema_version: 1,
+  design: { top: "alu", platform: "sky130hd", file_count: 1, files_changed_at: "2026-12-05T09:58:00+00:00" },
+  checks: [
+    { id: "lint", label: "Lint", subject: null, verdict: "fail", detail: "1 error · 0 warnings · iverilog", source: "iverilog", run_id: "lint-0000abcd", kind: "lint", finished_at: "2026-12-05T09:59:00+00:00", freshness: "current", freshness_reason: "", newer: [] },
+    { id: "timing", label: "Timing", subject: null, verdict: "none", detail: "ORFS clamps a positive WNS to 0", source: "6_finish.rpt", run_id: "synth_0001", kind: "synth", finished_at: "2026-12-05T10:00:42+00:00", freshness: "stale", freshness_reason: "alu.v changed", newer: [] },
+  ],
+  not_run: [{ id: "sim.gate", label: "Gate sim" }],
+  in_flight: [],
+  spec: [],
+  metrics: null,
+  records: [],
+  record_count: 2,
+  // The agent's summary note (Phase 2): prose with a live reference chip.
+  notes: [
+    {
+      key: "summary", kind: "summary", anchor: null,
+      body: "**Lint fails** on {{lint-0000abcd:check.lint}}; fix it before re-running synthesis.",
+      author: { actor: "agent", model: "claude-opus-5-5", surface: "chat" },
+      written_at: "2026-12-05T10:01:00+00:00", outdated: false, outdated_reason: null, no_evidence: false,
+      evidence: [{ ref: "lint-0000abcd", state_at_write: "current", state_now: "current" }],
+      resolved: {
+        "lint-0000abcd:check.lint": {
+          type: "check", run_id: "lint-0000abcd", id: "lint", label: "Lint", verdict: "fail",
+          detail: "1 error · 0 warnings · iverilog", freshness: "current", available: true,
+        },
+      },
+    },
+  ],
+};
 
 // Real-shaped subset of the backend's introspected tool catalog (GET /tools) —
 // the Command Surface renders its groups/forms entirely from this.
@@ -348,7 +408,6 @@ function installMocks(page: Page) {
         files: [],
         spec: null,
         code: [],
-        report: null,
         synthesisRuns: [],
         activity: state.activity,
         rootDir: rootDir(),
@@ -407,7 +466,7 @@ function installMocks(page: Page) {
       const run = {
         id: "synth_0001", kind: "synth", status: "running",
         createdAt: new Date().toISOString(), top: "alu", pinned: false, parentRunId: null,
-        platform: "sky130hd", reportAvailable: false, ppa: null,
+        platform: "sky130hd", ppa: null,
       };
       state.runs = [run, ...state.runs];
       serverEvent("start_synthesis", "ok", "synth_0001 dispatched", "synth_0001");
@@ -445,7 +504,7 @@ function installMocks(page: Page) {
     const completeSynthRun = () => {
       state.runs = state.runs.map((r) =>
         r.id === "synth_0001"
-          ? { ...r, status: "passed", reportAvailable: true, ppa: { areaUm2: 142.5, cells: 48, wnsNs: 0.85, tnsNs: 0, fmaxMhz: 120, powerMw: 1.2 } }
+          ? { ...r, status: "passed", ppa: { areaUm2: 142.5, cells: 48, wnsNs: 0.85, tnsNs: 0, fmaxMhz: 120, powerMw: 1.2 } }
           : r
       );
     };
@@ -459,8 +518,17 @@ function installMocks(page: Page) {
       const file = decodeURIComponent(p.split("/waveform/")[1]);
       return json(route, WAVE(file));
     }
-    if (p.endsWith("/report") && m === "GET")
-      return json(route, { filename: "design_report.md", content: "# Design Report\n\n**WNS**: +0.85 ns (met)\n", run_id: url.searchParams.get("run_id") ?? "synth_0001" });
+    // Reports are computed on read (src/reports): one record per run, and a
+    // design report naming the run behind each check. The run route first —
+    // `/report` is a suffix of it.
+    const runReport = /\/runs\/([^/]+)\/report$/.exec(p);
+    if (runReport && m === "GET") {
+      const id = decodeURIComponent(runReport[1]);
+      const rec = REPORT_RECORDS[id];
+      if (!rec) return json(route, { ok: false, error: { code: "not_found", message: `Run ${id} not found.` } }, 404);
+      return json(route, { ok: true, result: rec, freshness: "current", freshness_reason: "", baseline_run_id: null });
+    }
+    if (p.endsWith("/report") && m === "GET") return json(route, { ok: true, report: DESIGN_REPORT_MOCK });
     if (p.includes("/file/")) {
       const file = decodeURIComponent(p.split("/file/")[1].split("?")[0]);
       const content = CODE[file] ?? "// empty\n";
@@ -525,7 +593,7 @@ test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrom
   await page.screenshot({ path: "e2e-artifacts/wb2-shell.png", fullPage: true });
 });
 
-test("palette flow: lint → sim (fail) → waveform → synth → report", async ({ page }) => {
+test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
   await expect(page.getByText("alu.v")).toBeVisible();
@@ -573,8 +641,27 @@ test("palette flow: lint → sim (fail) → waveform → synth → report", asyn
   await expect(dock.locator('[title="new"]')).toBeVisible();
   await dock.getByText("synth_0001").click();
   await expect(page.getByText("Report · synth_0001")).toBeVisible();
-  await expect(page.getByText(/Design Report/)).toBeVisible({ timeout: 10_000 });
+  // The run report is the record itself: its check, metric and artifacts.
+  const result = page.getByTestId("result-view");
+  await expect(result.getByText("setup slack +0.85 ns at 10 ns", { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(result.getByText("WNS")).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/wb2-report.png", fullPage: true });
+
+  // The design report: one row per check naming its run, stale rows say why,
+  // a 'none' verdict reads "no verdict", and a record opens from its row.
+  await dock.getByTestId("runs-open-design-report").click();
+  const design = page.getByTestId("design-report");
+  await expect(design.getByText("alu.v changed")).toBeVisible({ timeout: 10_000 });
+  await expect(design.getByText("no verdict: ORFS clamps a positive WNS to 0")).toBeVisible();
+  await expect(design.getByText("not run")).toBeVisible();
+  // The agent's summary leads, attributed, with a live chip — not a verdict.
+  const lead = design.getByTestId("report-lead-notes");
+  await expect(lead.getByText("Agent · claude-opus-5-5")).toBeVisible();
+  await expect(lead.getByTestId("ref-check")).toBeVisible();
+  await design.getByTestId("report-check-lint").getByRole("button", { name: "lint-0000abcd", exact: true }).click();
+  await expect(page.getByText("Report · lint-0000abcd")).toBeVisible();
+  await expect(page.getByTestId("result-findings").getByText("syntax error near endmodule")).toBeVisible();
+  await page.screenshot({ path: "e2e-artifacts/wb2-design-report.png", fullPage: true });
 
   // No auto-switching happened along the way: the report tab was opened by us,
   // and the waveform tab is still there.

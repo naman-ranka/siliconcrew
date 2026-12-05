@@ -180,10 +180,19 @@ def _run_yosys(script: str, cwd: str, engine: str) -> Dict[str, Any]:
         # inherits the backend's secrets, can't OOM/CPU-spin the shared hosted
         # instance on crafted RTL, and — via Popen + killpg on timeout — a
         # wall-timeout kills the whole session, not just the yosys leader.
+        from src.platform_engines.sandbox import SandboxUnavailable, wrap_argv
+
+        # OS sandbox on top of the env scrub: as root on the hosted instance an
+        # env scrub alone does not stop an `include of /proc/1/environ
+        # (src/platform_engines/sandbox.py).
+        try:
+            argv = wrap_argv(["yosys", "-p", script], cwd)
+        except SandboxUnavailable as exc:
+            return {"success": False, "stderr": str(exc)}
         proc = None
         try:
             proc = subprocess.Popen(
-                ["yosys", "-p", script],
+                argv,
                 cwd=cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

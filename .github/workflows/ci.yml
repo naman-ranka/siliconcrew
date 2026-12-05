@@ -1,8 +1,21 @@
 name: CI
 
+# Runs once per PR commit (pull_request) and once on main after a merge (push).
+# Pushes to other branches don't trigger it: a branch with an open PR is already
+# covered by pull_request, so the old bare `push:` ran every PR commit twice.
+# To run CI on a branch with no PR, use "Run workflow" (workflow_dispatch).
+# Before merging you can also run the same checks locally: scripts/premerge.sh.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer commit on the same PR cancels the older, now-stale run. Runs on main
+# are never cancelled: Deploy App reads their result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
@@ -19,7 +32,7 @@ jobs:
     - name: Install system deps
       run: |
         sudo apt-get update
-        sudo apt-get install -y iverilog
+        sudo apt-get install -y iverilog bubblewrap
 
     - name: Install Python deps
       run: |
@@ -35,6 +48,19 @@ jobs:
         PYTHONPATH: .
       run: |
         pytest -m 'not requires_eda and not slow and not requires_services' -q
+
+    # The native tool sandbox (src/platform_engines/sandbox.py) is what keeps
+    # a user's testbench away from the hosted backend's secrets, so CI runs its
+    # end-to-end tests for real. Ubuntu 24.04 runners block unprivileged user
+    # namespaces via AppArmor; allow them for this job so bwrap can work.
+    - name: Native sandbox (bubblewrap, end to end)
+      env:
+        PYTHONPATH: .
+        NATIVE_SANDBOX: bwrap
+      run: |
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev true
+        pytest -q tests/test_native_sandbox.py -rs
 
     - name: First-run stdcell bootstrap
       env:

@@ -1,0 +1,351 @@
+{
+ "schema": "siliconcrew.experiment.task-subset/v1",
+ "name": "plugin-vs-bash-cvdp30",
+ "dataset": "cvdp_v1.0.2_agentic_code_generation_no_commercial.jsonl (same file as the July 60/92 run)",
+ "note": "July verdicts are claude-sonnet-5 with the Silicon Crew MCP tools and lean prompt, pass@1. Used only to stratify; they are not a baseline for the new arms. This file lives under cvdp-pipeline/research/ so leak_detector flags any agent that reads it.",
+ "excluded": {
+  "dynamic_equalizer_0008": "secret noise LUT in the hidden harness (defect draft 01)",
+  "poly_decimator_0001": "hidden structural contract (defect draft 02); 0 for 4 across agents",
+  "queue_0001": "unstated FWFT convention (defect draft 03); 0 for 3 across agents, floor",
+  "csr_using_apb_interface_0001": "unstated bit order (defect draft 03); 0 for 3 across agents, floor",
+  "swizzler_0005": "solvability unresolved (called unsolvable, yet one logged PASS)",
+  "hdbn_codec_0001": "Claude produced no RTL twice; 0 for 5 lifetime, measures a pathology not tooling",
+  "event_storing_0001": "verdict history affected by a grading bug",
+  "AES_encryption_decryption_0005": "thrash-to-timeout run with broken cost data",
+  "door_lock_0001, cipher_0001": "July records show 5 and 1 turns, so the logs are suspect",
+  "trivial easy passes (binary_to_gray_0003, event_scheduler_0001, barrel_shifter_0001/0002, caesar_cipher_0001, nbit_swizzling_0001, bcd_adder_0004, Min_Hamming_Distance_Finder_0001)": "solved in under 30 turns for under $2; both arms will pass, so they add cost and no signal"
+ },
+ "pilot": [
+  "fixed_arbiter_0010",
+  "lfsr_0001",
+  "dma_xfer_engine_0001",
+  "axis_to_uart_0004",
+  "binary_search_tree_algorithms_0001",
+  "direct_map_cache_0003",
+  "prbs_0001",
+  "64b66b_codec_0001",
+  "thermostat_secure_0001",
+  "gcd_0007"
+ ],
+ "problems": [
+  {
+   "problem": "cellular_automata_0002",
+   "datapoint_id": "cvdp_agentic_cellular_automata_0002",
+   "cid": "cid003",
+   "difficulty": "easy",
+   "july_verdict": "PASS",
+   "july_cost_usd": 8.58,
+   "july_turns": 91,
+   "why": "Easy spec-to-RTL where July's agent blamed 'VPI timing artifacts' and massaged its testbench; tests whether waveform/sim tools change debugging behaviour."
+  },
+  {
+   "problem": "rgb_color_space_conversion_0001",
+   "datapoint_id": "cvdp_agentic_rgb_color_space_conversion_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 10.44,
+   "july_turns": 85,
+   "why": "Fixed-point DSP datapath; golden-model-vs-RTL checking is the whole job, so a cocotb/golden tool workflow should matter."
+  },
+  {
+   "problem": "DES_0001",
+   "datapoint_id": "cvdp_agentic_DES_0001",
+   "cid": "cid003",
+   "difficulty": "hard",
+   "july_verdict": "PASS",
+   "july_cost_usd": 7.38,
+   "july_turns": 88,
+   "why": "Hard crypto from scratch; DES was 1 pass / 2 fails across 3 earlier runs, so it is a high-variance discriminator."
+  },
+  {
+   "problem": "rc5_0001",
+   "datapoint_id": "cvdp_agentic_rc5_0001",
+   "cid": "cid003",
+   "difficulty": "hard",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 6.01,
+   "july_turns": 65,
+   "why": "Hard, failed on an unstated convention; keeps one 'comprehension' failure so we can see if either arm's checks catch it."
+  },
+  {
+   "problem": "axis_to_uart_0001",
+   "datapoint_id": "cvdp_agentic_axis_to_uart_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 13.23,
+   "july_turns": 122,
+   "why": "Medium protocol design (AXI-Stream to UART), failed after 122 turns; long-horizon debugging is where tool ergonomics should show."
+  },
+  {
+   "problem": "axis_to_uart_0004",
+   "datapoint_id": "cvdp_agentic_axis_to_uart_0004",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 7.35,
+   "july_turns": 96,
+   "why": "Both Claude and Codex failed it on parameter coverage; tests whether parameter-sweep support helps."
+  },
+  {
+   "problem": "dma_xfer_engine_0001",
+   "datapoint_id": "cvdp_agentic_dma_xfer_engine_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 6.49,
+   "july_turns": 77,
+   "why": "Medium multi-state controller that passed; checks the bash arm can match the plugin on a solvable control design."
+  },
+  {
+   "problem": "spi_complex_mult_0002",
+   "datapoint_id": "cvdp_agentic_spi_complex_mult_0002",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 6.81,
+   "july_turns": 65,
+   "why": "Failed after the agent reasoned away a real formal counterexample as a 'tooling artifact'; directly tests the formal tool path."
+  },
+  {
+   "problem": "sync_serial_communication_0001",
+   "datapoint_id": "cvdp_agentic_sync_serial_communication_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 12.36,
+   "july_turns": 127,
+   "why": "Medium serial protocol, passed after 127 turns; long sim-debug loop."
+  },
+  {
+   "problem": "ttc_lite_0001",
+   "datapoint_id": "cvdp_agentic_ttc_lite_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 8.65,
+   "july_turns": 69,
+   "why": "Medium timer/counter with registers, failed; register-map and cycle checks."
+  },
+  {
+   "problem": "async_fifo_compute_ram_application_0001",
+   "datapoint_id": "cvdp_agentic_async_fifo_compute_ram_application_0001",
+   "cid": "cid003",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 17.16,
+   "july_turns": 121,
+   "why": "Medium CDC design, most expensive pass ($17); CDC is where formal and multi-clock sim tooling matter."
+  },
+  {
+   "problem": "fixed_arbiter_0010",
+   "datapoint_id": "cvdp_agentic_fixed_arbiter_0010",
+   "cid": "cid004",
+   "difficulty": "easy",
+   "july_verdict": "PASS",
+   "july_cost_usd": 2.07,
+   "july_turns": 32,
+   "why": "Easy modification with real arbiter one-hot proofs in July; cheap sanity anchor where formal is natural."
+  },
+  {
+   "problem": "programmable_fsm_dynamic_state_encoding_0001",
+   "datapoint_id": "cvdp_agentic_programmable_fsm_dynamic_state_encoding_0001",
+   "cid": "cid004",
+   "difficulty": "easy",
+   "july_verdict": "PASS",
+   "july_cost_usd": 5.73,
+   "july_turns": 60,
+   "why": "Easy FSM modification; sanity anchor for the modification category."
+  },
+  {
+   "problem": "AES_encryption_decryption_0012",
+   "datapoint_id": "cvdp_agentic_AES_encryption_decryption_0012",
+   "cid": "cid004",
+   "difficulty": "hard",
+   "july_verdict": "PASS",
+   "july_cost_usd": 11.04,
+   "july_turns": 86,
+   "why": "Hard crypto modification that passed; keeps a hard 'should pass' problem."
+  },
+  {
+   "problem": "thermostat_secure_0001",
+   "datapoint_id": "cvdp_agentic_thermostat_secure_0001",
+   "cid": "cid004",
+   "difficulty": "hard",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 13.72,
+   "july_turns": 102,
+   "why": "Hard; July's one oracle-drift slip (golden shifted a cycle to match the DUT). Tests cycle-exact checking."
+  },
+  {
+   "problem": "traffic_light_controller_0001",
+   "datapoint_id": "cvdp_agentic_traffic_light_controller_0001",
+   "cid": "cid004",
+   "difficulty": "hard",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 11.81,
+   "july_turns": 131,
+   "why": "Hard FSM modification that failed after 131 turns; formal-friendly control logic."
+  },
+  {
+   "problem": "binary_search_tree_algorithms_0001",
+   "datapoint_id": "cvdp_agentic_binary_search_tree_algorithms_0001",
+   "cid": "cid004",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 14.91,
+   "july_turns": 117,
+   "why": "Medium, failed on cycle-exact latency (the commonest blind spot); tests waveform/latency tooling."
+  },
+  {
+   "problem": "direct_map_cache_0003",
+   "datapoint_id": "cvdp_agentic_direct_map_cache_0003",
+   "cid": "cid004",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 12.66,
+   "july_turns": 118,
+   "why": "Medium cache modification that passed; memory-structure sim."
+  },
+  {
+   "problem": "event_scheduler_0004",
+   "datapoint_id": "cvdp_agentic_event_scheduler_0004",
+   "cid": "cid004",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 9.81,
+   "july_turns": 114,
+   "why": "Medium modification that passed after 114 turns; long but solvable."
+  },
+  {
+   "problem": "64b66b_codec_0001",
+   "datapoint_id": "cvdp_agentic_64b66b_codec_0001",
+   "cid": "cid005",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 7.62,
+   "july_turns": 69,
+   "why": "Medium integration (cid005, the weakest category) that passed."
+  },
+  {
+   "problem": "low_power_channel_0001",
+   "datapoint_id": "cvdp_agentic_low_power_channel_0001",
+   "cid": "cid005",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 9.42,
+   "july_turns": 94,
+   "why": "Medium integration that passed; multi-module wiring."
+  },
+  {
+   "problem": "prbs_0001",
+   "datapoint_id": "cvdp_agentic_prbs_0001",
+   "cid": "cid005",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 11.52,
+   "july_turns": 120,
+   "why": "Codex failed it 3 times, Claude converted it by nailing a per-mode latency contract; best known agent-sensitive problem."
+  },
+  {
+   "problem": "gcd_0007",
+   "datapoint_id": "cvdp_agentic_gcd_0007",
+   "cid": "cid005",
+   "difficulty": "hard",
+   "july_verdict": "PASS",
+   "july_cost_usd": 8.66,
+   "july_turns": 103,
+   "why": "Hard integration where the golden model caught a real operand-swap bug; tests golden-model tooling."
+  },
+  {
+   "problem": "jpeg_runlength_enc_0001",
+   "datapoint_id": "cvdp_agentic_jpeg_runlength_enc_0001",
+   "cid": "cid005",
+   "difficulty": "hard",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 7.24,
+   "july_turns": 59,
+   "why": "Hard integration, failed on pipeline latency; latency blind spot in the weakest category."
+  },
+  {
+   "problem": "async_fifo_compute_ram_application_0006",
+   "datapoint_id": "cvdp_agentic_async_fifo_compute_ram_application_0006",
+   "cid": "cid005",
+   "difficulty": "hard",
+   "july_verdict": "PASS",
+   "july_cost_usd": 6.95,
+   "july_turns": 69,
+   "why": "Hard integration with CDC that passed."
+  },
+  {
+   "problem": "phase_rotation_0010",
+   "datapoint_id": "cvdp_agentic_phase_rotation_0010",
+   "cid": "cid005",
+   "difficulty": "medium",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 2.74,
+   "july_turns": 35,
+   "why": "Medium integration that failed honestly on re-run; phase_rotation family is otherwise over-represented, so only one is kept."
+  },
+  {
+   "problem": "arithmetic_progression_generator_0001",
+   "datapoint_id": "cvdp_agentic_arithmetic_progression_generator_0001",
+   "cid": "cid016",
+   "difficulty": "easy",
+   "july_verdict": "FAIL",
+   "july_cost_usd": 3.24,
+   "july_turns": 61,
+   "why": "The only easy bug-fix that failed; cheap and informative."
+  },
+  {
+   "problem": "lfsr_0001",
+   "datapoint_id": "cvdp_agentic_lfsr_0001",
+   "cid": "cid016",
+   "difficulty": "easy",
+   "july_verdict": "PASS",
+   "july_cost_usd": 3.65,
+   "july_turns": 65,
+   "why": "Easy bug-fix where the golden caught 2 to 3 real bugs; debug-category anchor."
+  },
+  {
+   "problem": "monte_carlo_0006",
+   "datapoint_id": "cvdp_agentic_monte_carlo_0006",
+   "cid": "cid016",
+   "difficulty": "hard",
+   "july_verdict": "PASS",
+   "july_cost_usd": 8.49,
+   "july_turns": 72,
+   "why": "Hard CDC bug-fix; flipped between agents (Codex fail, Claude pass) and used k-induction proofs."
+  },
+  {
+   "problem": "custom_fifo_0004",
+   "datapoint_id": "cvdp_agentic_custom_fifo_0004",
+   "cid": "cid016",
+   "difficulty": "medium",
+   "july_verdict": "PASS",
+   "july_cost_usd": 8.01,
+   "july_turns": 83,
+   "why": "Medium bug-fix that passed; FIFO debug."
+  }
+ ],
+ "arm_c_half": [
+  "cellular_automata_0002",
+  "DES_0001",
+  "axis_to_uart_0004",
+  "ttc_lite_0001",
+  "dma_xfer_engine_0001",
+  "sync_serial_communication_0001",
+  "programmable_fsm_dynamic_state_encoding_0001",
+  "traffic_light_controller_0001",
+  "binary_search_tree_algorithms_0001",
+  "event_scheduler_0004",
+  "async_fifo_compute_ram_application_0006",
+  "phase_rotation_0010",
+  "64b66b_codec_0001",
+  "arithmetic_progression_generator_0001",
+  "monte_carlo_0006"
+ ],
+ "arm_c_rule": "every other problem after sorting by (cid, difficulty, july_verdict, problem), starting with the first; fixed before any run",
+ "selection_bias_note": "Stratified on July runs, which used the Silicon Crew tools. The 60% July pass rate is plugin-conditioned, and the five excluded floor problems were plugin fails. This can favour the plugin arm; report it as a limitation."
+}

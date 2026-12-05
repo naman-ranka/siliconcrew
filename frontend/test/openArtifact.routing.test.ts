@@ -29,7 +29,8 @@ describe("artifactKeyForFile — rich viewer routing (PA8)", () => {
   it("run-scoped artifacts keep their dedicated viewers over the extension map", () => {
     expect(artifactKeyForFile("sim_runs/sim_0001/dump.vcd")).toBe("wave:sim_0001");
     expect(artifactKeyForFile("synth_runs/synth_0002/6_final.gds")).toBe("layout:synth_0002");
-    expect(artifactKeyForFile("synth_runs/synth_0002/report.md")).toBe("report:synth_0002");
+    // Reports are computed on read, not files: a .md in a run dir is just text.
+    expect(artifactKeyForFile("synth_runs/synth_0002/report.md")).toBe("code:synth_runs/synth_0002/report.md");
   });
 
   it("loose VCDs (outside run dirs) open in the waveform viewer via wavefile:", () => {

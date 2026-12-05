@@ -205,6 +205,7 @@ EXPECTED_TOOL_ACTIONS = {
     "get_synthesis_metrics": "synthesize",
     "read_stage_report": "synthesize",
     "compare_pd_runs": "synthesize",
+    "run_sta": "synthesize",
     "search_logs_tool": "synthesize",
     "schematic_tool": "synthesize",
     # everything else protected -> SAVE
@@ -216,9 +217,11 @@ EXPECTED_TOOL_ACTIONS = {
     "cocotb_tool": "save",
     "sby_tool": "save",
     "build_interactive_sim": "save",
-    "generate_report_tool": "save",
     "run_python_analysis": "save",
     "run_xls_flow": "save",
+    # Report notes write an attributed file: a signed-in capability.
+    "write_report_note": "save",
+    "remove_report_note": "save",
 }
 
 
@@ -381,10 +384,13 @@ def test_attempt_roles_still_describe_the_flow():
     assert changes == {
         "write_spec", "write_file", "edit_file", "delete_file", "start_synthesis",
     }
+    # generate_report_tool (which WROTE a report file) was a checkpoint. Its
+    # replacements only read: reading the state of the design verifies nothing,
+    # so they carry no attempt role and do not close an attempt.
     assert checkpoints == {
-        "linter_tool", "run_simulation",
-        "get_synthesis_metrics", "generate_report_tool",
+        "linter_tool", "run_simulation", "get_synthesis_metrics",
     }
+    assert roles["get_design_report"] is None and roles["get_run_report"] is None
     # The sim tool carries an attempt policy deliberately: when the preferred
     # sim path declared none, a passing run recorded rtl_sim: "not_run" — the
     # honest-state invariant inverted, since the run happened and the log
@@ -464,8 +470,11 @@ _ATTEMPT_SCENARIO = [
     ("tool_call", "run_simulation", {"mode": "post_synth"}, "", "success"),
     ("tool_result", "run_simulation", {"mode": "post_synth"},
      '{"status": "passed", "simStatus": "test_passed", "mode": "post_synth"}', "success"),
-    ("tool_call", "generate_report_tool", {}, "", "success"),
-    ("tool_result", "generate_report_tool", {}, "report", "success"),
+    # A read-only report call and a report record (src/reports) after the
+    # last checkpoint change nothing in the summary.
+    ("tool_call", "get_design_report", {}, "", "success"),
+    ("tool_result", "get_design_report", {}, "report", "success"),
+    ("tool_record", "linter_tool", {}, "", "success"),
 ]
 
 

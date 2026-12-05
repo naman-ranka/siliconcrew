@@ -160,7 +160,7 @@ Claude will:
 5. ✅ Run simulation
 6. ✅ Use `waveform_tool` if it fails
 7. ✅ Run synthesis
-8. ✅ Generate report
+8. ✅ Read the design report (`get_design_report`) and close or state any STALE or not-run row
 
 ### Step 3: Manage Sessions (Optional)
 
@@ -205,7 +205,6 @@ workspace/default/
 ├── counter_4bit_tb.v
 ├── waveform.vcd
 ├── constraints.sdc
-├── counter_4bit_report.md
 └── orfs_results/
     └── sky130hd/
         └── counter_4bit/
@@ -256,10 +255,12 @@ needs before any session exists.
 - `get_synthesis_metrics` - extract PPA metrics
 - `read_stage_report` - one physical-design stage: the parse, or the artifact
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
+- `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
 - `search_logs_tool` - Search synthesis logs
 
 ### Reporting (1 tool)
-- `generate_report_tool` - Create final report
+- `get_design_report` - Where the design stands (computed on read)
+- `get_run_report` - One run's checks, metrics, findings and artifacts
 
 ### Hidden by default (4 tools)
 `schematic_tool` (SVG netlist), `build_interactive_sim` (browser dashboard),
@@ -292,7 +293,7 @@ I'll design a 2-bit counter following the expert workflow.
 [Calls linter_tool on testbench]
 [Calls run_simulation]
 [If pass: calls synthesis_tool]
-[Calls generate_report_tool]
+[Calls get_design_report]
 ```
 
 All following the **exact best practices from SYSTEM_PROMPT**!

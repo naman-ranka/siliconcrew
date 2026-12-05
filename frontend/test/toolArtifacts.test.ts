@@ -3,6 +3,7 @@ import {
   artifactKeyForToolCall,
   artifactKeyForActivity,
   runIdFromText,
+  recordIdFromText,
 } from "@/lib/toolArtifacts";
 
 // S5-1 mapping matrix: every tool family + the unmappable cases (null → the
@@ -90,9 +91,6 @@ describe("artifactKeyForToolCall — synth family → report:<runId>", () => {
     expect(
       artifactKeyForToolCall("retry_pd", {}, "retrying as synth_0005")
     ).toBe("report:synth_0005");
-    expect(
-      artifactKeyForToolCall("generate_report_tool", {}, "report saved for synth_0009")
-    ).toBe("report:synth_0009");
   });
 
   it("null runId → null", () => {
@@ -147,6 +145,58 @@ describe("artifactKeyForToolCall — unmappable tools", () => {
       expect(artifactKeyForToolCall(tool, { filename: "alu.v" }, "sim_0001")).toBeNull();
     }
   );
+});
+
+describe("report tools and record ids", () => {
+  it("get_design_report opens the design-report singleton; get_run_report its run_id", () => {
+    expect(artifactKeyForToolCall("get_design_report", {}, "counter · sky130hd")).toBe("report");
+    expect(artifactKeyForToolCall("get_run_report", { run_id: "synth_0003.sta_0001" }, "x")).toBe(
+      "report:synth_0003.sta_0001"
+    );
+    expect(artifactKeyForToolCall("get_run_report", { run_id: "../etc" }, "x")).toBeNull();
+    expect(artifactKeyForToolCall("get_run_report", {}, "x")).toBeNull();
+  });
+
+  it("extracts the trailing `(record: <id>)` line of a prose reply (lint)", () => {
+    const reply = "Lint passed: 0 errors, 0 warnings (verilator)\nNotes:\n  - x\n(record: lint-d52bf43d)";
+    expect(recordIdFromText(reply)).toBe("lint-d52bf43d");
+    expect(artifactKeyForToolCall("linter_tool", { files: ["a.v"] }, reply)).toBe("report:lint-d52bf43d");
+  });
+
+  it("extracts the `record` key of a JSON reply (cocotb, plugin command tools)", () => {
+    const reply = JSON.stringify({ status: "PASS", passed: 3, record: "sim.cocotb-1a2b3c4d" }, null, 2);
+    expect(recordIdFromText(reply)).toBe("sim.cocotb-1a2b3c4d");
+    expect(artifactKeyForToolCall("cocotb_tool", {}, reply)).toBe("report:sim.cocotb-1a2b3c4d");
+    // A JSON key inside a truncated/non-parseable reply still resolves.
+    expect(recordIdFromText('{"status": "FAIL", "record": "sby.formal-00ff00ff", "out": "…')).toBe(
+      "sby.formal-00ff00ff"
+    );
+  });
+
+  it("no record, a malformed id, or a non-string record → null (no guessed button)", () => {
+    expect(recordIdFromText("Lint passed")).toBeNull();
+    expect(recordIdFromText(JSON.stringify({ record: 42 }))).toBeNull();
+    expect(recordIdFromText(JSON.stringify({ record: "../../x" }))).toBeNull();
+    expect(recordIdFromText(null)).toBeNull();
+    expect(artifactKeyForToolCall("linter_tool", {}, "Lint passed")).toBeNull();
+  });
+
+  it("a tool's own artifact wins over a cited record", () => {
+    expect(
+      artifactKeyForToolCall("write_file", { filename: "a.v" }, "wrote a.v\n(record: lint-00000000)")
+    ).toBe("code:a.v");
+  });
+
+  it("an activity event whose summary cites a record maps to its report", () => {
+    expect(
+      artifactKeyForActivity({
+        tool: "linter_tool",
+        args: {},
+        resultSummary: "Lint passed: 0 errors\n(record: lint-d52bf43d)",
+        runId: null,
+      })
+    ).toBe("report:lint-d52bf43d");
+  });
 });
 
 describe("artifactKeyForActivity", () => {

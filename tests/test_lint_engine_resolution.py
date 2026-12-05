@@ -46,7 +46,9 @@ def test_an_existing_verilator_root_is_left_alone(monkeypatch, tmp_path):
         "verilator": str(bin_dir / "verilator"),
         "verilator_bin": str(bin_dir / "verilator_bin.exe"),
     }.get(name))
-    assert rl._verilator_command()["env"] == {}
+    # Left alone, and passed through explicitly: the lint child runs with a
+    # scrubbed env (src/platform_engines/sandbox.py), not os.environ.
+    assert rl._verilator_command()["env"] == {"VERILATOR_ROOT": "C:/somewhere/else"}
 
 
 def test_a_runnable_verilator_is_called_by_name_as_before(monkeypatch):

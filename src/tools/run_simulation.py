@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional
 
+from src.platform_engines.sandbox import untrusted_env, wrap_argv
 from src.tools.stdcells import (
     ensure_stdcells,
     get_asap7_compat_model_files,
@@ -291,7 +292,9 @@ def _compile(
     # flag only covers what iverilog parses but can't elaborate.
     cmd = ["iverilog", "-g2012", "-gsupported-assertions"] + include_args + top_args + ["-o", output_executable, "-f", filelist]
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        # Sandboxed: `include / $readmem paths are user-controlled (see sandbox.py).
+        proc = subprocess.run(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd), capture_output=True,
+                              text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         if filelist:
             try:
@@ -330,12 +333,42 @@ def _compile(
     }
 
 
+def _as_text(data: Any) -> str:
+    """Partial output carried by a TimeoutExpired.
+
+    Even with text=True, CPython hands back BYTES (or None) for the output read
+    before the deadline, so decode here rather than trusting the type."""
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return str(data)
+
+
+def _join_lines(head: str, tail: str) -> str:
+    head = head.rstrip("\n")
+    return f"{head}\n{tail}" if head else tail
+
+
 def _simulate(output_executable: str, cwd: str, timeout: int) -> Dict[str, Any]:
     cmd = ["vvp", output_executable]
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return {"returncode": -1, "stdout": "", "stderr": "Simulation timed out.", "command": " ".join(cmd)}
+        # The testbench is user code: $fopen/$fgets/$fwrite reach any path the
+        # process can, so vvp runs confined to the workspace with no network and
+        # no backend env (see src/platform_engines/sandbox.py).
+        proc = subprocess.run(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd), capture_output=True,
+                              text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as exc:
+        # Keep what the testbench printed before it hung. A regression bench that
+        # runs many tests in sequence reports each one as it finishes; dropping
+        # that output leaves the agent with "timed out" and no idea which test
+        # never terminated, which is exactly what it needs to debug.
+        return {
+            "returncode": -1,
+            "stdout": _as_text(exc.stdout),
+            "stderr": _join_lines(_as_text(exc.stderr), f"Simulation timed out after {timeout}s."),
+            "command": " ".join(cmd),
+        }
     except Exception as exc:
         return {"returncode": -1, "stdout": "", "stderr": f"Simulation execution error: {exc}", "command": " ".join(cmd)}
 

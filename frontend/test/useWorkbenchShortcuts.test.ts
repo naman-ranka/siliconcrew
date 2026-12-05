@@ -48,6 +48,20 @@ describe("useWorkbenchShortcuts: ⌘O quick-switch", () => {
     unmount();
   });
 
+  it("⌘K opens the palette even from an editor that stops the event (Monaco's chord prefix)", () => {
+    const { unmount } = renderHook(() => useWorkbenchShortcuts());
+    const editor = document.createElement("textarea");
+    editor.addEventListener("keydown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    document.body.appendChild(editor);
+    press("k", editor);
+    expect(useWorkbenchUiStore.getState().paletteOpen).toBe(true);
+    editor.remove();
+    unmount();
+  });
+
   it("a plain 'o' (no modifier) does nothing", () => {
     const { unmount } = renderHook(() => useWorkbenchShortcuts());
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "o", bubbles: true }));

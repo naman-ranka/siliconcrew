@@ -35,6 +35,21 @@ _SUBAGENT_SOURCE = "subagent"
 
 _RUN_ID_PAT = re.compile(r"\b(?:sim|synth)_\d{1,6}\b")
 _RESULT_SUMMARY_MAX = 500
+# A tool without a run directory cites its report record in its reply.
+_RECORD_PATS = (
+    re.compile(r"\(record: ([A-Za-z0-9_][A-Za-z0-9_.\-]{0,79})\)"),
+    re.compile(r'"record"\s*:\s*"([A-Za-z0-9_][A-Za-z0-9_.\-]{0,79})"'),
+)
+
+
+def _record_id_from_text(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    for pat in _RECORD_PATS:
+        found = pat.findall(text)
+        if found:
+            return found[-1]
+    return None
 
 
 def _map_source(raw: Any) -> str:
@@ -97,6 +112,19 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     # tool_call_id "completion:<run_id>") may be emitted by more than one
     # instance — duplicates collapse here at read time (plan round-2 #2).
     seen_orphan_ids: set = set()
+    # Every record the log holds, by id -> the tool that left it. A record id
+    # scraped from reply text is believed only if it names a real record of
+    # the SAME tool: reply text is not a trusted channel (an agent can echo
+    # any id).
+    record_tools: Dict[str, str] = {
+        str(r.get("record_id")): str(r.get("tool"))
+        for r in records
+        if r.get("event_type") == "tool_record" and r.get("record_id")
+    }
+
+    def _scraped(text: Optional[str], tool_name: str) -> Optional[str]:
+        rid = _record_id_from_text(text)
+        return rid if rid and record_tools.get(rid) == tool_name else None
 
     for i, rec in enumerate(records):
         etype = rec.get("event_type")
@@ -119,6 +147,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "resultSummary": "",
                 "durationMs": None,
                 "runId": _extract_run_id(args, None),
+                "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": ts,
             }
@@ -127,6 +156,27 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 by_call_id[str(cid)] = ev
             else:
                 open_by_tool.setdefault(tool, []).append(ev)
+            continue
+
+        if etype == "tool_record":
+            # The record is written while its tool call is still open: name it
+            # on that call, so the row can open the report even when the reply
+            # text is cut before its "(record: ...)" line. By the call's own id
+            # when the record carries one (authoritative); otherwise the newest
+            # open call of that tool, a guess that the call's own reply text
+            # overrides at result time.
+            rid = rec.get("record_id")
+            if isinstance(rid, str) and rid:
+                if cid and str(cid) in by_call_id:
+                    target = by_call_id[str(cid)]
+                    target["recordId"] = rid
+                    target["_recordById"] = True
+                    continue
+                for prev in reversed(events):
+                    if (prev["tool"] == tool and prev["status"] == "running"
+                            and not prev.get("recordId")):
+                        prev["recordId"] = rid
+                        break
             continue
 
         if etype != "tool_result":
@@ -153,6 +203,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "resultSummary": "",
                 "durationMs": None,
                 "runId": _extract_run_id(args, rec.get("result")),
+                "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": None,
             }
@@ -165,10 +216,14 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         if not ev["args"] and args:
             ev["args"] = args
         ev["runId"] = _extract_run_id(args, result_text) or ev["runId"]
+        if not ev.get("_recordById"):
+            # The call's own reply names its record: that beats pairing by order.
+            ev["recordId"] = _scraped(result_text, tool) or ev.get("recordId")
         ev["durationMs"] = _iso_delta_ms(ev.get("_callTs"), ts)
 
     for ev in events:
         ev.pop("_callTs", None)
+        ev.pop("_recordById", None)
     return events
 
 
