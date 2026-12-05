@@ -216,6 +216,28 @@ def context_compaction_middleware():
     ]
 
 
+class ToolCallContextMiddleware(AgentMiddleware):
+    """Bind the id of the tool call being executed for the tool's duration.
+
+    The WS loop logs a call under the model's tool-call id, but the wrapper
+    that runs never sees it. A record the tool emits (src/reports) names that
+    id, so the activity feed pairs a record with its own call even when two
+    calls of one tool overlap. Wrap-style: costs no graph step.
+    """
+
+    def wrap_tool_call(self, request, handler):
+        from src.utils.actor_context import tool_call_scope
+
+        with tool_call_scope((request.tool_call or {}).get("id")):
+            return handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        from src.utils.actor_context import tool_call_scope
+
+        with tool_call_scope((request.tool_call or {}).get("id")):
+            return await handler(request)
+
+
 def architect_middleware():
     """The middleware the architect ships, in order.
 
@@ -263,6 +285,8 @@ def architect_middleware():
         # Tool-side only: an exception escaping a tool becomes an error result
         # instead of ending the turn. See src/agents/loop_guards.py.
         ToolCrashRecoveryMiddleware(),
+        # Names the running call for records the tool emits (src/reports).
+        ToolCallContextMiddleware(),
         *context_compaction_middleware(),
     ]
 

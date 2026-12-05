@@ -61,6 +61,7 @@ from src.platform_engines.llm_keys import (
 )
 from src.platform_engines.settings import get_settings
 from src.utils.attempt_logger import log_tool_call, log_tool_result
+from src.utils.actor_context import set_actor
 from src.tools.synthesis_manager import get_run_dir, list_synthesis_runs
 from src.tools import manifest as manifest_mod
 from src.api.actions import build_actions_router
@@ -2006,6 +2007,10 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
             if _turn_prov_token is not None:
                 reset_agent_provenance(_turn_prov_token)
                 _turn_prov_token = None
+            # Same for the actor: an extension turn's tools run in its own MCP
+            # child (which says who it is), never under the previous native
+            # turn's model.
+            set_actor("unknown")
 
             # --- Runtime dispatch seam (plans/codex-runtime-extension.md) ------
             # Extensions (e.g. Codex) register a handler + own a per-thread
@@ -2221,6 +2226,12 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
                 # key and the model agree, and downstream cost accounting matches.
                 if llm_key.model:
                     model_name = normalize_model_name(llm_key.model)
+
+                # Who is calling the tools of this turn, beside the "api_ws"
+                # source the logger gets: report notes read the author from
+                # here, never from a tool argument. This socket's task context
+                # is the turn's, and the stream task below copies it.
+                set_actor("agent", model_name, "chat")
 
                 agent_graph = create_architect_agent(
                     checkpointer=memory, model_name=model_name, api_key=llm_key.api_key,

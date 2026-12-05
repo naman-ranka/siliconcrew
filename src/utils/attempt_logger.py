@@ -56,8 +56,21 @@ _SUMMARY_LOCK = threading.Lock()
 
 
 def _append_jsonl(path: str, obj: dict[str, Any]) -> None:
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(obj, ensure_ascii=True) + "\n")
+    """One event = one ``write()`` of one whole line on an O_APPEND fd.
+
+    A buffered text file may split a long line across several syscalls, and
+    then two writers' halves can interleave into two unparseable lines. One
+    unbuffered write on O_APPEND lands as a unit on a local filesystem; the
+    loop only covers a short write, which a regular file does not do."""
+    data = (json.dumps(obj, ensure_ascii=True) + "\n").encode("ascii")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        view = memoryview(data)
+        while view:
+            n = os.write(fd, view)
+            view = view[n:]
+    finally:
+        os.close(fd)
 
 
 def _read_events(path: str) -> list[dict[str, Any]]:

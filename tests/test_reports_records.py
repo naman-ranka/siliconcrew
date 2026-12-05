@@ -214,6 +214,8 @@ def test_activity_event_names_its_record_even_when_the_reply_is_cut():
          "record_id": "lint-0a1b2c3d", "record": {}},
         {"event_type": "tool_result", "tool": "linter_tool", "ts": "2026-01-01T00:00:02+00:00",
          "tool_call_id": "c1", "result": "x" * 5000},
+        {"event_type": "tool_record", "tool": "cocotb_tool", "ts": "2026-01-01T00:00:02+00:00",
+         "record_id": "sim.cocotb-11223344", "record": {}},
         {"event_type": "tool_result", "tool": "cocotb_tool", "ts": "2026-01-01T00:00:03+00:00",
          "result": '{"ok": true, "record": "sim.cocotb-11223344"}'},
     ])

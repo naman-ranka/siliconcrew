@@ -112,6 +112,19 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     # tool_call_id "completion:<run_id>") may be emitted by more than one
     # instance — duplicates collapse here at read time (plan round-2 #2).
     seen_orphan_ids: set = set()
+    # Every record the log holds, by id -> the tool that left it. A record id
+    # scraped from reply text is believed only if it names a real record of
+    # the SAME tool: reply text is not a trusted channel (an agent can echo
+    # any id).
+    record_tools: Dict[str, str] = {
+        str(r.get("record_id")): str(r.get("tool"))
+        for r in records
+        if r.get("event_type") == "tool_record" and r.get("record_id")
+    }
+
+    def _scraped(text: Optional[str], tool_name: str) -> Optional[str]:
+        rid = _record_id_from_text(text)
+        return rid if rid and record_tools.get(rid) == tool_name else None
 
     for i, rec in enumerate(records):
         etype = rec.get("event_type")
@@ -148,11 +161,20 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         if etype == "tool_record":
             # The record is written while its tool call is still open: name it
             # on that call, so the row can open the report even when the reply
-            # text is cut before its "(record: ...)" line.
+            # text is cut before its "(record: ...)" line. By the call's own id
+            # when the record carries one (authoritative); otherwise the newest
+            # open call of that tool, a guess that the call's own reply text
+            # overrides at result time.
             rid = rec.get("record_id")
             if isinstance(rid, str) and rid:
+                if cid and str(cid) in by_call_id:
+                    target = by_call_id[str(cid)]
+                    target["recordId"] = rid
+                    target["_recordById"] = True
+                    continue
                 for prev in reversed(events):
-                    if prev["tool"] == tool and prev["status"] == "running":
+                    if (prev["tool"] == tool and prev["status"] == "running"
+                            and not prev.get("recordId")):
                         prev["recordId"] = rid
                         break
             continue
@@ -194,11 +216,14 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         if not ev["args"] and args:
             ev["args"] = args
         ev["runId"] = _extract_run_id(args, result_text) or ev["runId"]
-        ev["recordId"] = ev.get("recordId") or _record_id_from_text(result_text)
+        if not ev.get("_recordById"):
+            # The call's own reply names its record: that beats pairing by order.
+            ev["recordId"] = _scraped(result_text, tool) or ev.get("recordId")
         ev["durationMs"] = _iso_delta_ms(ev.get("_callTs"), ts)
 
     for ev in events:
         ev.pop("_callTs", None)
+        ev.pop("_recordById", None)
     return events
 
 

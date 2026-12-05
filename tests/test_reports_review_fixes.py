@@ -166,3 +166,117 @@ def test_bypass_mode_never_read_the_spec_so_it_is_not_an_input(tmp_path, monkeyp
     run_id = _fake_synth(ws, "rtl/demo.v", "demo", monkeypatch, constraints_mode="bypass")
     paths = [f.path for f in read_result(ws, run_id).inputs.files]
     assert paths == ["rtl/demo.v"]
+
+
+# ---- findings 4 and 13: a record pairs with its OWN call ----
+
+def _lint_calls(records_between):
+    call = lambda c, f: {"event_type": "tool_call", "tool": "linter_tool", "tool_call_id": c,
+                         "ts": "2026-01-01T00:00:00+00:00", "source": "agent",
+                         "arguments": {"verilog_files": [f]}}
+    return [call("A", "a.v"), call("B", "b.v")] + records_between
+
+
+def test_concurrent_calls_of_one_tool_each_get_the_record_their_reply_names():
+    from src.api.activity import build_activity_events
+
+    recs = _lint_calls([
+        {"event_type": "tool_record", "tool": "linter_tool", "record_id": "lint-bbbbbbbb", "ts": "t"},
+        {"event_type": "tool_record", "tool": "linter_tool", "record_id": "lint-aaaaaaaa", "ts": "t"},
+        {"event_type": "tool_result", "tool": "linter_tool", "tool_call_id": "B", "status": "success",
+         "result": "Lint PASSED (b.v)\n(record: lint-bbbbbbbb)", "ts": "t"},
+        {"event_type": "tool_result", "tool": "linter_tool", "tool_call_id": "A", "status": "error",
+         "result": "Lint FAILED (a.v)\n(record: lint-aaaaaaaa)", "ts": "t"},
+    ])
+    got = {e["id"]: e["recordId"] for e in build_activity_events(recs)}
+    assert got == {"A": "lint-aaaaaaaa", "B": "lint-bbbbbbbb"}
+
+
+def test_a_record_that_names_its_call_id_pairs_by_id_even_with_a_cut_reply():
+    from src.api.activity import build_activity_events
+
+    recs = _lint_calls([
+        {"event_type": "tool_record", "tool": "linter_tool", "record_id": "lint-aaaaaaaa",
+         "tool_call_id": "A", "ts": "t"},
+        {"event_type": "tool_record", "tool": "linter_tool", "record_id": "lint-bbbbbbbb",
+         "tool_call_id": "B", "ts": "t"},
+        {"event_type": "tool_result", "tool": "linter_tool", "tool_call_id": "A", "result": "x" * 5000, "ts": "t"},
+        {"event_type": "tool_result", "tool": "linter_tool", "tool_call_id": "B", "result": "y" * 5000, "ts": "t"},
+    ])
+    got = {e["id"]: e["recordId"] for e in build_activity_events(recs)}
+    assert got == {"A": "lint-aaaaaaaa", "B": "lint-bbbbbbbb"}
+
+
+def test_a_scraped_record_id_must_exist_and_belong_to_the_same_tool():
+    from src.api.activity import build_activity_events
+
+    recs = [
+        {"event_type": "tool_record", "tool": "linter_tool", "record_id": "lint-aaaaaaaa", "ts": "t"},
+        {"event_type": "tool_result", "tool": "read_file", "tool_call_id": "R",
+         "result": "file says (record: lint-aaaaaaaa)", "ts": "t"},
+        {"event_type": "tool_result", "tool": "linter_tool", "tool_call_id": "L",
+         "result": "(record: lint-ffffffff)", "ts": "t"},
+    ]
+    got = {e["id"]: e["recordId"] for e in build_activity_events(recs)}
+    assert got == {"R": None, "L": None}
+
+
+def test_emit_record_carries_the_running_tool_call_id(tmp_path):
+    from src.reports.producers import emit_lint
+    from src.utils.actor_context import tool_call_scope
+    from src.utils.attempt_logger import _read_events
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    with tool_call_scope("call-42"):
+        rid = emit_lint(ws, seed.lint_result(True), ["rtl/demo.v"], ["rtl/demo.v"])
+    ev = [e for e in _read_events(os.path.join(ws, "attempt_events.jsonl"))
+          if e.get("event_type") == "tool_record"]
+    assert ev[-1]["record_id"] == rid and ev[-1]["tool_call_id"] == "call-42"
+
+
+def test_the_rest_path_binds_the_logged_call_id_for_the_tool(tmp_path, monkeypatch):
+    import contextvars
+
+    from src.api import actions
+    from src.utils.actor_context import current_tool_call_id
+
+    seen = {}
+    monkeypatch.setattr(actions, "log_tool_call", lambda *a, **k: seen.setdefault("logged", k.get("tool_call_id")))
+
+    def run():
+        cid = actions._ui_log_call(str(tmp_path), "s", "linter_tool", {})
+        return cid, current_tool_call_id()
+
+    cid, bound = contextvars.copy_context().run(run)
+    assert bound == cid == seen["logged"]
+    assert current_tool_call_id() is None  # a per-call copy: nothing leaked
+
+
+# ---- extra (c): one record = one bounded line, one write ----
+
+def test_a_huge_record_stays_one_line_well_under_64k(tmp_path):
+    from src.reports.model import Finding
+    from src.reports.producers import emit_generic
+    from src.reports.record import read_records
+
+    ws = str(tmp_path)
+    rid = emit_generic(ws, kind="command", tool="t", status="failed",
+                       findings=[Finding(severity="error", message="m" * 5000) for _ in range(200)],
+                       output_tail="o" * 10000)
+    with open(os.path.join(ws, "attempt_events.jsonl"), "rb") as f:
+        lines = f.read().splitlines()
+    assert len(lines) == 1 and len(lines[0]) < 50_000
+    (rec,) = read_records(ws)
+    assert rec.id == rid and rec.findings.total == 200
+    assert all(len(f.message) <= 500 for f in rec.findings.items)
+
+
+def test_event_append_is_a_single_write_syscall(tmp_path, monkeypatch):
+    from src.utils import attempt_logger
+
+    writes = []
+    real = os.write
+    monkeypatch.setattr(attempt_logger.os, "write", lambda fd, b: writes.append(len(b)) or real(fd, b))
+    attempt_logger._append_jsonl(str(tmp_path / "e.jsonl"), {"x": "y" * 100_000})
+    assert len(writes) == 1

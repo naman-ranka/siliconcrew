@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from src.api.activity import read_activity
 from src.api import workspace_fs
 from src.api import tool_catalog
+from src.utils.actor_context import actor_scope, set_tool_call_id
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.session_context import SessionContext, current_session_id, session_scope
 from src.utils.paths import is_within
@@ -158,6 +159,9 @@ def _ui_log_call(workspace: str, session_id: str, tool: str, arguments: Dict[str
         log_tool_call(workspace, session_id, "ui", tool, arguments, tool_call_id=call_id)
     except Exception:
         pass
+    # A record the tool emits names this call. Callers run inside run_scoped's
+    # worker thread, whose context is a per-call copy: nothing leaks.
+    set_tool_call_id(call_id)
     return call_id
 
 
@@ -497,7 +501,9 @@ def build_actions_router(
         )
 
         def runner():
-            with session_scope(ctx):
+            # A REST call is the user's gesture (the UI is the only REST
+            # client that acts): report notes read their author from here.
+            with session_scope(ctx), actor_scope("user", None, "rest"):
                 return fn(*args, **kwargs)
 
         try:
