@@ -45,8 +45,14 @@ if [ -n "$PR" ]; then
        merge -q --no-edit "refs/premerge/pr-$PR"; then
     echo "FAIL: PR #$PR does not merge cleanly onto main"; exit 1
   fi
-  # Reuse the main checkout's installed node_modules if present.
-  [ -d "$ROOT/frontend/node_modules" ] && ln -s "$ROOT/frontend/node_modules" frontend/node_modules
+else
+  # The suite rewrites tests/fixtures/ and this script restores it afterwards,
+  # which would also wipe any uncommitted fixture edits of yours. Refuse instead.
+  if [ -n "$(git status --porcelain -- tests/fixtures/)" ]; then
+    echo "tests/fixtures/ has uncommitted changes; commit or stash them first"
+    echo "(or pass a PR number to test in a throwaway worktree)."
+    exit 1
+  fi
 fi
 
 declare -a RESULTS
@@ -78,14 +84,14 @@ step "backend: stdcell bootstrap" bash -c \
    python scripts/bootstrap_stdcells.py --workspace . --platform sky130hd'
 step "backend: post-synth smoke" python scripts/ci_postsynth_smoke.py
 
-# Tests rewrite checked-in fixture workspaces; put them back.
+# Tests rewrite checked-in fixture workspaces; put them back (they were clean
+# at start, checked above).
 git checkout -- tests/fixtures/ 2>/dev/null
 
 # --- frontend job ---
 if [ "$RUN_FRONTEND" = 1 ]; then
-  if [ ! -d frontend/node_modules ]; then
-    step "frontend: npm ci" bash -c 'cd frontend && npm ci'
-  fi
+  # Always a clean install from the tested lockfile, as CI does.
+  step "frontend: npm ci" bash -c 'cd frontend && npm ci'
   step "frontend: vitest" bash -c 'cd frontend && npm run test'
   step "frontend: production build" bash -c 'cd frontend && npm run build'
 else
