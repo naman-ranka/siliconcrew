@@ -462,3 +462,79 @@ def test_sby_record_lists_the_basename_resolved_source(tmp_path, monkeypatch):
     rid = out.rsplit("(record: ", 1)[1].rstrip(")\n ")
     paths = [f.path for f in read_result(ws, rid).inputs.files]
     assert paths == ["formal/fifo.sby", "rtl/fifo.v"]
+
+
+# ---- finding 8: a catastrophic report regex cannot hang the server ----
+
+def _redos_spec(timeout=10):
+    from pathlib import Path
+
+    from src.plugins.manifest import _parse_report
+
+    class S:
+        name = "t"
+    S.timeout = timeout
+    S.report = _parse_report(Path("x.yaml"), "tools[0].report", {
+        "findings": {"regex": r"^(?P<severity>Warning|ERROR): (?P<message>(\w+\s?)*)$"},
+        "metrics": [{"id": "n", "regex": r"N=(\d+)", "pick": "last"}]})
+    return S
+
+
+def test_a_catastrophic_regex_is_killed_and_reported(tmp_path):
+    import time
+
+    from src.plugins.command_tool import parse_report_bounded
+
+    t = time.time()
+    metrics, findings, problem = parse_report_bounded(_redos_spec(), "N=3\nWarning: " + "a" * 40 + "!",
+                                                      timeout=1.0)
+    assert time.time() - t < 4
+    assert metrics == [] and findings == [] and "timed out" in problem
+
+
+def test_bounded_parse_matches_the_in_process_parse(tmp_path):
+    from src.plugins.command_tool import parse_report, parse_report_bounded
+
+    spec = _redos_spec()
+    out = "N=3\nN=7\nWarning: fine words\n"
+    m1, f1, problem = parse_report_bounded(spec, out)
+    m2, f2 = parse_report(spec, out)
+    assert problem is None and m1 == m2 and f1 == f2 and m1[0].value == 7
+
+
+def test_the_deadline_is_never_longer_than_the_tool_timeout(monkeypatch):
+    import subprocess
+
+    from src.plugins import command_tool
+
+    seen = {}
+
+    def fake_run(*a, **k):
+        seen["timeout"] = k["timeout"]
+        raise subprocess.TimeoutExpired(a[0], k["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert command_tool.parse_report_bounded(_redos_spec(timeout=2), "x")[2]
+    assert seen["timeout"] == 2
+    command_tool.parse_report_bounded(_redos_spec(timeout=600), "x")
+    assert seen["timeout"] == command_tool.REPORT_PARSE_TIMEOUT_SEC
+
+
+def test_a_timed_out_parse_leaves_a_record_with_a_note_and_no_metrics(tmp_path, monkeypatch):
+    from src.plugins import command_tool
+    from src.reports.design_report import read_result
+
+    monkeypatch.setattr(command_tool, "REPORT_PARSE_TIMEOUT_SEC", 1.0)
+    spec = _redos_spec()
+    spec.args = []
+    spec.description = ""
+
+    class P:
+        name, version = "p", "1"
+
+    ws = str(tmp_path)
+    rid = command_tool._emit_record(P, spec, {}, ws, "x",
+                                    {"stdout": "N=3\nWarning: " + "a" * 40 + "!", "stderr": ""}, "ok")
+    r = read_result(ws, rid)
+    assert r.status == "passed" and r.metrics == []
+    assert [f.message for f in r.findings.items][0].startswith("report parsing timed out")

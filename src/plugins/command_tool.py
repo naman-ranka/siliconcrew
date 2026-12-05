@@ -242,72 +242,87 @@ def build_command_tool(plugin: PluginManifest, spec: CommandToolSpec) -> Structu
 # Report record (src/reports) — what this run means, from the manifest
 # ---------------------------------------------------------------------------
 
-#: Output scanned for ``report:`` regexes. The FULL output, not the tail the
-#: reply carries — a summary line is usually above the tail in a long log —
-#: but bounded, and one line at a time, so a manifest regex cannot be driven
-#: into catastrophic backtracking by megabytes of tool output.
-_REPORT_SCAN_BYTES = 2_000_000
-_REPORT_LINE_CHARS = 2000
-_SEVERITY = {"error": "error", "fatal": "error", "warning": "warning", "warn": "warning",
-             "info": "info", "note": "info"}
+def _report_spec(spec: CommandToolSpec) -> Dict[str, Any]:
+    rep = spec.report
+    return {
+        "metrics": [{"id": m.id, "label": m.label, "regex": m.regex, "pick": m.pick,
+                     "unit": m.unit, "better": m.better} for m in rep.metrics],
+        "findings_regex": rep.findings_regex,
+    }
+
+
+def _to_records(spec: CommandToolSpec, parsed: Dict[str, Any]):
+    from src.reports.model import Finding, Metric
+
+    metrics = [Metric(source=spec.name, **m) for m in parsed.get("metrics") or []]
+    findings = [Finding(**f) for f in parsed.get("findings") or []]
+    return metrics, findings
 
 
 def parse_report(spec: CommandToolSpec, output: str):
-    """``(metrics, findings)`` from a command's full output, per ``spec.report``."""
-    from src.reports.model import Finding, Metric
+    """``(metrics, findings)`` from a command's full output, per ``spec.report``,
+    IN THIS PROCESS. For unit tests and trusted specs only: a pathological
+    manifest regex runs unbounded here. The tool uses
+    :func:`parse_report_bounded`."""
+    from src.plugins.report_parse import parse
 
-    rep = spec.report
-    lines = [ln[:_REPORT_LINE_CHARS] for ln in output[:_REPORT_SCAN_BYTES].splitlines()]
-    metrics = []
-    for m in rep.metrics:
-        rx = re.compile(m.regex)
-        values = []
-        for ln in lines:
-            hit = rx.search(ln)
-            if not hit:
-                continue
-            try:
-                values.append(float(str(hit.group(1)).replace(",", "")))
-            except (TypeError, ValueError):
-                continue
-        if not values:
-            continue
-        value = {"first": values[0], "last": values[-1], "sum": sum(values),
-                 "max": max(values), "min": min(values)}[m.pick]
-        metrics.append(Metric(id=m.id, label=m.label, value=value, unit=m.unit,
-                              better=m.better, source=spec.name,
-                              qualifier=(f"{m.pick} of {len(values)}" if len(values) > 1 else None)))
-    findings = []
-    if rep.findings_regex:
-        rx = re.compile(rep.findings_regex)
-        for ln in lines:
-            hit = rx.search(ln)
-            if not hit:
-                continue
-            g = hit.groupdict()
-            line_no = None
-            try:
-                line_no = int(g["line"]) if g.get("line") else None
-            except ValueError:
-                pass
-            findings.append(Finding(
-                severity=_SEVERITY.get(str(g.get("severity") or "").strip().lower(), "warning"),
-                message=str(g.get("message") or "").strip()[:500],
-                file=(g.get("file") or None), line=line_no, code=(g.get("code") or None),
-            ))
-    return metrics, findings
+    return _to_records(spec, parse(_report_spec(spec), output))
+
+
+#: Hard deadline for applying a manifest's report regexes, and never more than
+#: the tool's own timeout.
+REPORT_PARSE_TIMEOUT_SEC = 5.0
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def parse_report_bounded(spec: CommandToolSpec, output: str,
+                         timeout: float | None = None):
+    """``(metrics, findings, problem)``: the regexes applied in a child process
+    killed at a hard deadline.
+
+    ``re`` holds the GIL while it backtracks, so neither a thread nor a signal
+    in this process can stop a catastrophic regex; a process can be killed.
+    On a deadline or a crash, ``problem`` says so and there are no metrics or
+    findings: the tool's own result is unaffected."""
+    import subprocess
+    import sys
+
+    budget = timeout if timeout is not None else min(REPORT_PARSE_TIMEOUT_SEC, float(spec.timeout))
+    payload = json.dumps({"spec": _report_spec(spec), "output": output})
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "src.plugins.report_parse"],
+            input=payload, capture_output=True, text=True, timeout=budget, cwd=_REPO_ROOT,
+            env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": _REPO_ROOT,
+                 "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+    except subprocess.TimeoutExpired:
+        return [], [], f"report parsing timed out after {budget:g} s: no metrics or findings were read"
+    except OSError as exc:
+        return [], [], f"report parsing could not start: {exc}"
+    if proc.returncode != 0:
+        return [], [], "report parsing failed: " + ((proc.stderr or "").strip().splitlines() or ["?"])[-1][:200]
+    try:
+        metrics, findings = _to_records(spec, json.loads(proc.stdout))
+    except Exception as exc:  # noqa: BLE001 - a bad child reply is a parse failure, not a crash
+        return [], [], f"report parsing failed: {exc}"
+    return metrics, findings, None
 
 
 def _emit_record(plugin: PluginManifest, spec: CommandToolSpec, values: Dict[str, Any],
                  workspace: str, command: str, res: Dict[str, Any], status: str):
     """Leave this run's report record on the event log. Never raises."""
     try:
-        from src.reports.model import Check
+        from src.reports.model import Check, Finding
         from src.reports.producers import emit_generic
         from src.tools.file_resolver import resolve_workspace_files
 
         out = f"{res.get('stdout') or ''}\n{res.get('stderr') or ''}"
-        metrics, findings = parse_report(spec, out)
+        metrics, findings, problem = [], [], None
+        if spec.report.metrics or spec.report.findings_regex:
+            metrics, findings, problem = parse_report_bounded(spec, out)
+        if problem:
+            findings = [Finding(severity="info", message=problem)]
         files, params = [], {}
         for a in spec.args:
             v = values.get(a.name, a.default)

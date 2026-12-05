@@ -166,6 +166,11 @@ To say more, declare it:
   `severity`, `file`, `line` and `code`.
 - Ids match `^[a-z][a-z0-9_.-]{0,39}$`; each regex is at most 300 characters
   and is compiled when the manifest loads, so a bad one fails the load.
+- The regexes run in a short-lived child process with a hard deadline (5 s,
+  never more than the tool's own `timeout`), because a regex that backtracks
+  catastrophically cannot be stopped inside the server. If the deadline hits,
+  the tool's own result is unchanged and its record carries the note "report
+  parsing timed out" and no metrics.
 - A user plugin may not be named after a core check namespace (`lint`,
   `syntax`, `sim`, `timing`, `signoff`, `equiv`, `constraints`, `drc`, `sby`,
   `formal`, `cocotb`, `xls`, `plugin`); such a plugin is refused at load.
