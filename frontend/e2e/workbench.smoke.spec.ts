@@ -652,6 +652,20 @@ test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrom
   await page.screenshot({ path: "e2e-artifacts/wb2-shell.png", fullPage: true });
 });
 
+// The Agent view is the default arrival, so ⌘K there must not dead-end: it
+// routes to the IDE (same URL path as the toggle) with the palette open.
+test("⌘K in the Agent view switches to the IDE with the command palette open", async ({ page }) => {
+  await installMocks(page);
+  await page.goto("/w/demo");
+  await expect(page.getByTestId("workbench-agent")).toBeVisible();
+  // The session has loaded (the toggle renders only then).
+  await expect(page.getByTestId("mode-toggle-ide")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByTestId("workbench-v2")).toBeVisible();
+  await expect(page).toHaveURL(/[?&]view=ide\b/);
+  await expect(page.getByPlaceholder("Run a command…")).toBeVisible();
+});
+
 // Phase 2 item C: a workspace with runs opens on its design report (not
 // "Nothing open") when no tab is open — once per arrival: closing it keeps it
 // closed through a refresh. (The no-runs case is the test above.)

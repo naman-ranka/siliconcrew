@@ -9,6 +9,8 @@
  * the `/` structure survives as real URL segments.
  */
 
+import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
+
 export type ViewMode = "agent" | "ide";
 
 /** The view a workspace opens in when nothing chose one — no `?view=` in the
@@ -75,4 +77,18 @@ export function replaceThreadUrl(
     }),
     { scroll: false }
   );
+}
+
+/** Switch a workspace's view the one way every switcher does: remember it as
+ *  the session's shell preference, then ROUTE to it (`?view=`, replace — not
+ *  a history entry). The store follows the URL; never set the view directly.
+ *  Used by the top-bar toggle and the Agent view's ⌘K. */
+export function switchView(
+  router: RouterReplaceLike,
+  sessionId: string,
+  view: ViewMode,
+  chat: string | null
+): void {
+  useWorkbenchUiStore.getState().setShell(sessionId, view);
+  router.replace(sessionUrl(sessionId, { chat, view }));
 }

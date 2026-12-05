@@ -79,7 +79,8 @@ describe("useWorkbenchShortcuts: ⌘O quick-switch", () => {
   });
 });
 
-// S4: the agent posture claims ONLY viewing keys (⌘P/⌘O) — no palette, no
+// S4: the agent posture claims ONLY viewing keys (⌘P/⌘O) plus ⌘K, which
+// routes to the IDE view with the palette open — no palette of its own, no
 // run shortcuts, no dock toggle (revision 3: prompt + view only). Wave 8:
 // agent ⌘O toggles the NAV RAIL (the rail is the switcher in this posture;
 // the QuickSwitch modal is IDE-only).
@@ -96,11 +97,35 @@ describe("useWorkbenchShortcuts: agent scope", () => {
     unmount();
   });
 
-  it("⌘K does not open the palette; ⌘E does not open the retry modal", () => {
+  it("⌘K switches to the IDE view through the URL, remembers it, and opens the palette there", () => {
+    useStore.setState({ currentSession: { id: "s1" } as never, activeThreadId: "t9" } as never);
+    useWorkbenchUiStore.setState({ perSession: {} });
+    const router = { replace: vi.fn() };
+    const { unmount } = renderHook(() => useWorkbenchShortcuts("agent", true, router));
+    const event = new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    // Same route the top-bar toggle takes: the URL changes, the store follows.
+    expect(router.replace).toHaveBeenCalledWith("/w/s1?chat=t9&view=ide");
+    expect(useWorkbenchUiStore.getState().perSession.s1?.shell).toBe("ide");
+    // The IDE mounts CommandPalette, which renders from this flag.
+    expect(useWorkbenchUiStore.getState().paletteOpen).toBe(true);
+    unmount();
+  });
+
+  it("⌘K with no session arms nothing (no stale palette later)", () => {
+    useStore.setState({ currentSession: null } as never);
+    const router = { replace: vi.fn() };
+    const { unmount } = renderHook(() => useWorkbenchShortcuts("agent", true, router));
+    press("k");
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(useWorkbenchUiStore.getState().paletteOpen).toBe(false);
+    unmount();
+  });
+
+  it("⌘E does not open the retry modal", () => {
     useStore.setState({ currentSession: { id: "s1" } as never });
     const { unmount } = renderHook(() => useWorkbenchShortcuts("agent"));
-    press("k");
-    expect(useWorkbenchUiStore.getState().paletteOpen).toBe(false);
     press("e");
     expect(useWorkbenchUiStore.getState().commandModal).toBeNull();
     unmount();

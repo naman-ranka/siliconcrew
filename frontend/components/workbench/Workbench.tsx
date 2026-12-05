@@ -90,14 +90,15 @@ export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: W
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
   useWorkbenchSync();
-  // Agent posture claims only ⌘P/⌘O (viewing); the IDE gets the full set —
-  // ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire in the agent shell (revision 3).
+  // Agent posture claims only ⌘P/⌘O (viewing) and ⌘K (switch to the IDE,
+  // palette open); the IDE gets the full set — ⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire
+  // in the agent shell (revision 3).
   // The failure screen below mounts QuickSwitch and nothing else, so it gets
   // the "recovery" scope: ⌘O works there, and every other key falls through
   // to the browser (adversarial review — the IDE scope would have let ⌘R run
   // a simulation on the previously-loaded session from an error page).
   const showingFailure = loadFailure?.sessionId === sessionId;
-  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide");
+  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide", true, router);
 
   // Store follows the URL: session + thread from props, re-run on back/forward
   // (prop changes). Compares before dispatching so URL-sync writes from the

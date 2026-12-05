@@ -3,8 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Columns2, MessagesSquare } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
-import { sessionUrl, type ViewMode } from "@/lib/nav";
+import { switchView, type ViewMode } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,12 +16,10 @@ export function ModeToggle({ mode, className }: { mode: ViewMode; className?: st
   const router = useRouter();
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
   const activeThreadId = useStore((s) => s.activeThreadId);
-  const setShell = useWorkbenchUiStore((s) => s.setShell);
 
   const switchTo = (view: ViewMode) => {
     if (view === mode || !sessionId) return;
-    setShell(sessionId, view);
-    router.replace(sessionUrl(sessionId, { chat: activeThreadId, view }));
+    switchView(router, sessionId, view, activeThreadId);
   };
 
   const seg = (view: ViewMode, label: string, Icon: typeof Columns2) => (
