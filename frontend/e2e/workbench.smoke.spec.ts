@@ -970,6 +970,7 @@ test("command surface: browse → Metrics → live payload → invoke → inline
   // Left rail → the schema-driven catalog's generated label for
   // get_synthesis_metrics: the right pane shows the live tool-call payload.
   await surface.getByRole("button", { name: "Get Synthesis Metrics", exact: true }).click();
+  await surface.getByRole("button", { name: "Show tool call" }).click();
   await expect(surface.locator('[aria-label="tool call payload"]')).toContainText(
     "get_synthesis_metrics"
   );

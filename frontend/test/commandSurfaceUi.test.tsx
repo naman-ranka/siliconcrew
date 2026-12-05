@@ -88,7 +88,16 @@ const railButton = (label: string) =>
     .getAllByRole("button")
     .find((b) => b.textContent === label || b.textContent === `${label}async`);
 
-const payloadText = () => screen.getByLabelText("tool call payload").textContent ?? "";
+// The payload sits behind "Show tool call" (closed by default); reading it
+// opens the disclosure first, exactly as a user would.
+const openCall = () => {
+  const btn = screen.getByTestId("command-surface-show-call");
+  if (btn.getAttribute("aria-expanded") !== "true") fireEvent.click(btn);
+};
+const payloadText = () => {
+  openCall();
+  return screen.getByLabelText("tool call payload").textContent ?? "";
+};
 
 describe("CommandSurface — rail filter + keyboard (W6)", () => {
   it("filters the rail over label/tool/category and shows an honest empty state", () => {
@@ -108,7 +117,24 @@ describe("CommandSurface — rail filter + keyboard (W6)", () => {
     fireEvent.change(filter(), { target: { value: "zzz-nothing" } });
     expect(screen.getByText("No matching commands.")).toBeInTheDocument();
     // The selection is not forced into the filtered set — the form stays.
+    openCall();
     expect(screen.getByLabelText("tool call payload")).toBeInTheDocument();
+  });
+
+  it("hides the tool-call payload behind a keyboard-reachable disclosure", () => {
+    render(<CommandSurface />);
+    const btn = screen.getByTestId("command-surface-show-call");
+    expect(btn.tagName).toBe("BUTTON"); // focusable, Enter/Space toggle natively
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    expect(btn).toHaveTextContent("Show tool call");
+    expect(screen.queryByLabelText("tool call payload")).toBeNull();
+    expect(screen.queryByText(/POST \/invoke/)).toBeNull();
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(btn).toHaveTextContent("Hide tool call");
+    expect(screen.getByLabelText("tool call payload")).toBeInTheDocument();
+    fireEvent.click(btn);
+    expect(screen.queryByLabelText("tool call payload")).toBeNull();
   });
 
   it("reopening selects the surviving query so typing replaces it, not appends to it", () => {
