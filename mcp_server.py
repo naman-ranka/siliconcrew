@@ -58,6 +58,7 @@ from src.tools.wrappers import (
 )
 from src.utils.session_context import SessionContext, session_scope
 from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.actor_context import ActorContext, actor_scope, tool_call_scope
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
@@ -116,7 +117,9 @@ Every design tool acts in a session. A SiliconCrew session is not this MCP
 connection; it is a workspace on the server holding ONE design block (its RTL,
 testbenches, spec, reports, waveforms and synthesis runs), named by a session
 id. Call `create_session_tool` to start a new design, or `list_sessions_tool`
-to find an existing one. Then pass that id as `session_id` to every other tool
+to find an existing one. On a self-hosted server whose operator allows
+it, `attach_folder` instead makes a folder that already exists on the server's
+machine the session's workspace, used in place. Then pass that id as `session_id` to every other tool
 — the reliable way, and the only safe one when you work on more than one
 design. If you omit `session_id`, the tool uses your active session
 (`set_active_session` chooses it, `get_current_session` reports it), and
@@ -247,7 +250,7 @@ class RTLDesignMCPServer:
         base_dir = os.path.dirname(os.path.abspath(__file__))
         workspace_dir = os.environ.get("RTL_WORKSPACE") or os.path.join(base_dir, "workspace")
         workspace_dir = os.path.abspath(workspace_dir)
-        _data_dir = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+        _data_dir = data_dir()
         os.makedirs(_data_dir, exist_ok=True)
         db_path = os.path.join(_data_dir, "state.db")
         
@@ -438,6 +441,10 @@ class RTLDesignMCPServer:
             return resolve_workspace_path(
                 session_id, fallback=self.session_manager.get_workspace_path
             )
+        except AttachedFolderMissing:
+            # An attached folder that is gone must be reported, never papered
+            # over with the empty placeholder path (self-host attach, L6).
+            raise
         except Exception:
             return self.session_manager.get_workspace_path(session_id)
 
@@ -475,6 +482,9 @@ class RTLDesignMCPServer:
             return self.workspace_path(session_id)
         try:
             return materialize(session_id)
+        except AttachedFolderMissing as exc:
+            # Self-host attach: the folder is gone. Say so; retrying won't help.
+            raise ValueError(str(exc)) from exc
         except Exception as exc:
             # Honest, but without the store's internals (bucket names, keys).
             print(f"Warning: resource hydration failed for {session_id}: {exc!r}", file=sys.stderr)
@@ -951,7 +961,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # vanished on a cold instance or landed on never-synced instance disk
         # (invariants 3 + 9). Cost stated plainly: on a cold hosted session
         # the "started" card appears after hydration, not before.
-        active_workspace = self.workspace_path(active_session)
+        try:
+            active_workspace = self.workspace_path(active_session)
+        except AttachedFolderMissing as exc:
+            return [TextContent(type="text", text=f"❌ {exc}")]
         identity = self._current_identity()
         uid = auth_engine.scoped_user_id(identity)
 

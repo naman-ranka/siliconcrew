@@ -127,7 +127,7 @@ def test_the_bound_refusal_set_is_session_management_only():
     from src.api.tool_catalog import DISABLED_WHEN_BOUND, category_of, requires_session
 
     assert set(DISABLED_WHEN_BOUND) == {
-        "create_session_tool", "list_sessions_tool",
+        "create_session_tool", "attach_folder", "list_sessions_tool",
         "set_active_session", "delete_session_tool",
     }
     for name in DISABLED_WHEN_BOUND:
