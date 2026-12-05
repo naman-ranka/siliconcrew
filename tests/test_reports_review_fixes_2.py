@@ -479,3 +479,21 @@ def test_inherited_staleness_carries_the_file_level_root_reason(tmp_path):
     assert timing["freshness_reason"].startswith("synth_0001 is stale")
     assert timing["freshness_root_reason"] == signoff["freshness_root_reason"] == "rtl/demo.v changed"
     assert rep["metrics"]["freshness_root_reason"] == "rtl/demo.v changed"
+
+
+def test_a_failing_lint_record_never_breaks_the_lint(tmp_path, monkeypatch):
+    from src.reports import producers
+
+    monkeypatch.setattr(producers, "_files", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert producers.emit_lint(str(tmp_path), {"success": True, "engine": "verilator"}, ["a.v"]) is None
+
+
+def test_fmax_carries_the_parsers_disclosure():
+    from src.reports.adapters import _synth_metrics
+
+    ms = {m.id: m for m in _synth_metrics({
+        "fmax_mhz": 100.0, "clock_period_min_ns": 10.0, "timing_corner": "TT (typical)",
+        "timing_note": "fmax derived from slack, not reported",
+    })}
+    assert "derived from slack" in ms["fmax"].qualifier and "TT" in ms["fmax"].qualifier
+    assert "derived from slack" in ms["min_period"].qualifier

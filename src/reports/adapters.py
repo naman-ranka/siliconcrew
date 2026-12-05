@@ -177,8 +177,13 @@ def _synth_metrics(m: Dict[str, Any]) -> List[Metric]:
             "wns_ns", "ns", "higher",
             corner if wns < 0 else "clamped by ORFS: positive slack reads 0")
     add("tns", "TNS", "tns_ns", "ns", "higher")
-    add("fmax", "Fmax", "fmax_mhz", "MHz", "higher", corner)
-    add("min_period", "Min period", "clock_period_min_ns", "ns", "lower", corner)
+    # The parser's own disclosures (frequency derived from slack rather than
+    # reported, multi-clock values describing only the first clock) travel
+    # with the numbers they qualify; an estimate never reads as a measurement.
+    note = str(m.get("timing_note") or "").strip()
+    freq_q = " · ".join(x for x in (corner, note) if x) or None
+    add("fmax", "Fmax", "fmax_mhz", "MHz", "higher", freq_q)
+    add("min_period", "Min period", "clock_period_min_ns", "ns", "lower", freq_q)
     add("power", "Power", "power_mw", "mW", "lower")
     return out
 
