@@ -1,9 +1,10 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { useState } from "react";
+import { Loader2, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { statusTextClass } from "@/components/workbench/runStatus";
-import type { DesignReport, RecordBrief } from "@/types";
+import type { DesignReport, RecordBrief, ReportNote } from "@/types";
 import {
   ago,
   clock,
@@ -25,6 +26,9 @@ import {
   useNow,
   VerdictMark,
 } from "./ReportBits";
+
+import { AddNoteHere, NoteList, placeNotes, rowKey, type NoteEditing } from "./ReportNotes";
+import { NoteEditor } from "./NoteEditor";
 
 // The design report (mockup A, Measured half): one row per check, each naming
 // the run behind it and whether that run still describes today's files.
@@ -55,9 +59,20 @@ export function RunStaleChip({ reason }: { reason: string }) {
   );
 }
 
-function RecordRow({ r, now, staleReason }: { r: RecordBrief; now: number; staleReason: string | undefined }) {
+function RecordRow({
+  r,
+  now,
+  staleReason,
+  children,
+}: {
+  r: RecordBrief;
+  now: number;
+  staleReason: string | undefined;
+  children?: React.ReactNode;
+}) {
   return (
-    <li className="flex items-baseline gap-2 py-0.5 text-xs" data-testid={`report-record-${r.id}`}>
+    <li className="py-0.5 text-xs" data-testid={`report-record-${r.id}`}>
+     <div className="flex items-baseline gap-2">
       <RecordLink id={r.id} />
       <span className={cn("text-[11px]", recordStatusClass(r.status))}>{r.status}</span>
       {staleReason !== undefined ? <RunStaleChip reason={staleReason} /> : null}
@@ -69,6 +84,8 @@ function RecordRow({ r, now, staleReason }: { r: RecordBrief; now: number; stale
       <span className="ml-auto shrink-0 whitespace-nowrap text-[10px] text-muted-foreground" title={clock(r.finished_at)}>
         {ago(r.finished_at, now)}
       </span>
+     </div>
+      {children ? <div className="mb-1 ml-4 mt-1">{children}</div> : null}
     </li>
   );
 }
@@ -112,6 +129,17 @@ export function DesignReportView({
     return sharedReasons.has(r) ? null : r;
   };
   const metricsQualifier = report.metrics ? sharedQualifierOf(report.metrics.items) : null;
+  const [editing, setEditing] = useState<NoteEditing>(null);
+  const notes = placeNotes(report.notes, report);
+  const notesSupported = Array.isArray(report.notes);
+  const editorAt = (at: string) =>
+    editing?.mode === "new" && editing.at === at ? (
+      <NoteEditor report={report} anchor={editing.anchor} initialKind={editing.kind} onDone={() => setEditing(null)} />
+    ) : null;
+  const list = (ns: ReportNote[] | undefined, compact = false) =>
+    ns && ns.length > 0 ? (
+      <NoteList notes={ns} now={now} report={report} editing={editing} setEditing={setEditing} compact={compact} />
+    ) : null;
 
   return (
     <div className="h-full overflow-y-auto thin-scrollbar" data-testid="design-report">
@@ -160,6 +188,13 @@ export function DesignReportView({
           </div>
         ) : null}
 
+        {notes.lead.length > 0 || notes.userLead.length > 0 ? (
+          <section className="mt-4 space-y-1.5" data-testid="report-lead-notes">
+            {list(notes.lead)}
+            {list(notes.userLead)}
+          </section>
+        ) : null}
+
         {report.in_flight.length > 0 ? (
           <>
             <SectionTitle aside="no verdict until they finish">In flight</SectionTitle>
@@ -194,7 +229,7 @@ export function DesignReportView({
             return (
               <div
                 key={`${c.id}:${c.subject ?? ""}`}
-                className="text-xs"
+                className="group/row text-xs"
                 data-testid={`report-check-${c.id}`}
                 data-stale={isStale ? "true" : undefined}
               >
@@ -225,6 +260,9 @@ export function DesignReportView({
                         stale: {inline}
                       </span>
                     ) : null}
+                    {notesSupported ? (
+                      <AddNoteHere anchor={rowKey(c.run_id, c.id)} at={rowKey(c.run_id, c.id)} setEditing={setEditing} />
+                    ) : null}
                     {c.freshness === "unverified" && c.freshness_reason ? (
                       <span className="basis-full text-[11px] text-muted-foreground/80" data-testid="row-unverified-reason">
                         unverified: {c.freshness_reason}
@@ -237,6 +275,12 @@ export function DesignReportView({
                   <Age iso={c.finished_at} now={now} />
                   <FreshnessChip freshness={c.freshness} reason={chipReason} showReason={false} />
                 </div>
+                {notes.byRow.get(rowKey(c.run_id, c.id)) || editorAt(rowKey(c.run_id, c.id)) ? (
+                  <div className="mb-2 ml-[26px] space-y-1.5" data-testid={`row-notes-${c.id}`}>
+                    {list(notes.byRow.get(rowKey(c.run_id, c.id)), true)}
+                    {editorAt(rowKey(c.run_id, c.id))}
+                  </div>
+                ) : null}
                 {c.newer.length > 0 ? (
                   <ul className="mb-1.5 ml-[26px] space-y-0.5" data-testid="report-newer">
                     {c.newer.map((n) => (
@@ -343,6 +387,39 @@ export function DesignReportView({
           </>
         ) : null}
 
+        {notesSupported ? (
+          <section data-testid="report-notes">
+            <SectionTitle
+              aside={
+                <span className="inline-flex items-baseline gap-2">
+                  <span>written by the agent or you · not measured</span>
+                  {editing?.mode === "new" && editing.at === "notes" ? null : (
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ mode: "new", anchor: null, kind: "analysis", at: "notes" })}
+                      className="inline-flex items-center gap-0.5 rounded border border-border px-1.5 text-[10px] text-foreground hover:bg-surface-2"
+                      data-testid="report-add-note"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden /> Add note
+                    </button>
+                  )}
+                </span>
+              }
+            >
+              Notes
+            </SectionTitle>
+            <div className="space-y-1.5">
+              {editorAt("notes")}
+              {list(notes.rest)}
+              {notes.rest.length === 0 && !editorAt("notes") ? (
+                <p className="text-[11px] text-muted-foreground/70">
+                  No other notes. Summaries lead the report; notes on a row sit under it.
+                </p>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
         {report.records.length > 0 ? (
           <>
             <SectionTitle
@@ -356,7 +433,9 @@ export function DesignReportView({
             </SectionTitle>
             <ul data-testid="report-records">
               {report.records.map((r) => (
-                <RecordRow key={r.id} r={r} now={now} staleReason={byRun.get(r.id)} />
+                <RecordRow key={r.id} r={r} now={now} staleReason={byRun.get(r.id)}>
+                  {list(notes.byRecord.get(r.id), true)}
+                </RecordRow>
               ))}
             </ul>
           </>

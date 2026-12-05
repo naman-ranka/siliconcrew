@@ -28,6 +28,7 @@ import {
   VerdictMark,
 } from "./ReportBits";
 import { recordStatusClass } from "./DesignReportView";
+import { NoteList, type NoteEditing } from "./ReportNotes";
 
 // One record, any tool (mockups B, C, D): the same five primitives — checks,
 // metrics, findings, artifacts, steps — for synth, sim, STA, lint, formal,
@@ -84,6 +85,7 @@ export function ResultView({
   const now = useNow();
   const designReport = useStore((st) => st.designReport.data);
   const placement = designReportPlacement(designReport, r.id, r.finished_at ?? r.started_at, r.checks.map((c) => c.id));
+  const [editing, setEditing] = useState<NoteEditing>(null);
   const [outputOpen, setOutputOpen] = useState(() => outputStartsOpen(r.output_tail));
   const roomy = r.metrics.length === 0 && r.steps.length === 0;
 
@@ -154,6 +156,13 @@ export function ResultView({
         ) : null}
 
         {live}
+
+        {report.notes && report.notes.length > 0 ? (
+          <section className="mt-4" data-testid="result-notes">
+            <SectionTitle aside="anchored to this record · not measured">Notes</SectionTitle>
+            <NoteList notes={report.notes} now={now} report={designReport} editing={editing} setEditing={setEditing} />
+          </section>
+        ) : null}
 
         {r.steps.length > 0 ? (
           <>
