@@ -78,6 +78,33 @@ describe("the fold keeps evidence outside it", () => {
     const opens = screen.getAllByTestId("tool-open-artifact");
     expect(opens.map((b) => b.textContent)).toEqual(["Open file", "Open waveform"]);
   });
+
+  it("diff and status blocks inside the step range stay visible, after the summary line", () => {
+    const blocks: ContentBlock[] = [
+      tool("t1", "success"),
+      { type: "status", content: "Switched to the fallback model." },
+      text("between steps"),
+      { type: "diff", content: "+++ b/fifo.v" },
+      tool("t2", "success"),
+      text("Done."),
+    ];
+    const s = splitFinishedTurn(blocks)!;
+    expect(s.kept.map((b) => b.type)).toEqual(["status", "diff"]);
+    expect(s.steps.map((b) => b.type)).toEqual(["tool", "text", "tool"]);
+
+    cleanup();
+    useStore.setState({
+      currentSession: "s1",
+      isStreaming: false,
+      streamingMessage: null,
+      chatError: null,
+      messages: [USER, asst("a1", blocks)],
+    } as never);
+    render(<MessageList />);
+    expect(screen.getByText("Switched to the fallback model.")).toBeInTheDocument();
+    expect(screen.getByText("Changes in this turn")).toBeInTheDocument();
+    expect(screen.queryByText("between steps")).toBeNull(); // prose between steps stays folded
+  });
 });
 
 describe("chat transcript: a finished turn collapses its tool cards", () => {

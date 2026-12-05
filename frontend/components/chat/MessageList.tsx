@@ -320,13 +320,15 @@ const MAX_FOLDED_OPEN = 4;
  * nothing to fold: no tool calls, or a call with no result (a turn whose
  * connection dropped mid-step keeps its cards, as before).
  *
- * Folding hides the plumbing, never the evidence: each distinct artifact the
- * steps produced keeps its one-click Open as `openKeys` (deduped, first-seen
- * order, capped).
+ * Folding hides the plumbing, never the evidence: diff ("Changes in this
+ * turn") and status notices (e.g. a model fallback) inside the step range
+ * come out as `kept`, and each distinct artifact the steps produced keeps its
+ * one-click Open as `openKeys` (deduped, first-seen order, capped).
  */
 export function splitFinishedTurn(blocks: ContentBlock[]): {
   before: ContentBlock[];
   steps: ContentBlock[];
+  kept: ContentBlock[];
   after: ContentBlock[];
   openKeys: string[];
   count: number;
@@ -338,6 +340,8 @@ export function splitFinishedTurn(blocks: ContentBlock[]): {
   if (tools.some((t) => !t.result)) return null;
   const first = toolIdx[0];
   const last = toolIdx[toolIdx.length - 1];
+  const range = blocks.slice(first, last + 1);
+  const isKept = (b: ContentBlock) => b.type === "diff" || b.type === "status";
   const openKeys: string[] = [];
   for (const t of tools) {
     const key = artifactKeyForToolCall(t.toolCall.name, t.toolCall.args, t.result?.content);
@@ -345,7 +349,8 @@ export function splitFinishedTurn(blocks: ContentBlock[]): {
   }
   return {
     before: blocks.slice(0, first),
-    steps: blocks.slice(first, last + 1),
+    steps: range.filter((b) => !isKept(b)),
+    kept: range.filter(isKept),
     after: blocks.slice(last + 1),
     openKeys: openKeys.slice(0, MAX_FOLDED_OPEN),
     count: tools.length,
@@ -405,6 +410,7 @@ function FinishedTurn({ messages }: { messages: Message[] }) {
         )}
         {open && <div className="mt-2 space-y-3 pl-2">{render(split.steps, "s")}</div>}
       </div>
+      {render(split.kept, "k")}
       {render(split.after, "a")}
     </div>
   );
