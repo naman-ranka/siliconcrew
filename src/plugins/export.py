@@ -66,7 +66,7 @@ def export_package(target: str, out: Path, *, python: str = "python3",
     skills = _copy_skills(out)
     server = {"siliconcrew": _server(python, repo, remote)}
     base = {"name": PACKAGE_NAME, "version": PACKAGE_VERSION, "description": DESCRIPTION,
-            "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "Apache-2.0",
+            "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "MIT",
             "keywords": ["eda", "verilog", "rtl", "asic", "openroad", "formal", "hls"]}
     if target == "claude-code":
         meta = out / ".claude-plugin"

@@ -1548,6 +1548,55 @@ def _find_netlist(run_dir: str, top_module: str) -> Optional[str]:
     return sorted(ranked, key=lambda x: x[0], reverse=True)[0][1]
 
 
+def _parse_orfs_lec_log(run_dir: str) -> Optional[Dict[str, str]]:
+    """Read ORFS's own final logical-equivalence log (``6_final_lec_check.log``)
+    when present.
+
+    Note: ORFS's ``6_final_lec_check.log`` compares ``1_synth_lec.v`` against
+    ``6_final_lec.v`` (post-synth to post-route), NOT RTL against the gate
+    netlist. Therefore a passing ORFS LEC log NEVER promotes RTL-to-netlist
+    ``equiv`` to ``"pass"`` (it keeps ``"skip"`` with an informative note),
+    while a failing ORFS LEC log DOES report ``"fail"``.
+    """
+    lec_log = _find_artifact_file(run_dir, "orfs_logs", "6_final_lec_check.log")
+    if not lec_log:
+        return None
+    try:
+        with open(lec_log, "r", encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    if re.search(r"Circuits are IDENTICAL|Equivalence successfully proven", text, re.IGNORECASE):
+        return {
+            "status": "skip",
+            "note": (
+                "RTL-to-netlist equivalence not checked; ORFS post-synth-to-final LEC passed "
+                "(6_final_lec_check.log: 1_synth_lec.v vs 6_final_lec.v IDENTICAL)"
+            ),
+        }
+    if re.search(r"Circuits are NOT identical|Circuits differ|SAT solver finished:\s*SAT\b|ERROR:", text, re.IGNORECASE):
+        return {
+            "status": "fail",
+            "note": "ORFS post-synth-to-final LEC reported non-equivalence or error (see 6_final_lec_check.log)",
+        }
+    return None
+
+
+def _merge_orfs_lec_fallback(equiv: Dict[str, str], run_dir: str) -> Dict[str, str]:
+    """Augment a skipped RTL-to-netlist equivalence result with ORFS's
+    post-synth-to-final LEC log without falsely marking RTL equivalence as pass."""
+    if equiv.get("status") != "skip":
+        return equiv
+    orfs_lec = _parse_orfs_lec_log(run_dir)
+    if orfs_lec is None:
+        return equiv
+    if orfs_lec["status"] == "fail":
+        return orfs_lec
+    base_note = (equiv.get("note") or "").strip()
+    note = f"{base_note}; {orfs_lec['note']}" if base_note else orfs_lec["note"]
+    return {"status": "skip", "note": note}
+
+
 def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, timeout_sec: int = 300) -> Dict[str, str]:
     if not shutil.which("yosys"):
         return {"status": "skip", "note": "yosys not available"}
@@ -2843,7 +2892,10 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     _attach_sim_contract(run_meta, workspace, netlist_path, platform, top_module)
 
     if args.get("run_equiv") and netlist_path:
-        equiv = _run_equiv_check(copied_inputs, netlist_path, top_module)
+        equiv = _merge_orfs_lec_fallback(
+            _run_equiv_check(copied_inputs, netlist_path, top_module),
+            run_dir,
+        )
         auto_checks.equiv = equiv["status"]
         run_meta["equiv_note"] = equiv["note"]
     elif args.get("run_equiv") and not netlist_path:
@@ -4217,9 +4269,13 @@ def get_congestion_summary(workspace: str, run_id: Optional[str] = None) -> Dict
 
     artifact_path = _find_artifact_file(run_dir, "orfs_reports", "congestion.rpt")
     artifact_scope = "orfs_reports"
-    if not artifact_path:
-        artifact_path = _find_artifact_file(run_dir, "orfs_logs", "5_1_grt.log")
-        artifact_scope = "orfs_logs"
+    # Clean OpenROAD runs write a 0-byte congestion.rpt; fall back to 5_1_grt.log
+    # so per-layer usage, wirelength and routed nets are still surfaced.
+    if not artifact_path or os.path.getsize(artifact_path) == 0:
+        grt_log = _find_artifact_file(run_dir, "orfs_logs", "5_1_grt.log")
+        if grt_log:
+            artifact_path = grt_log
+            artifact_scope = "orfs_logs"
 
     if not artifact_path:
         return {
@@ -4246,6 +4302,7 @@ def get_congestion_summary(workspace: str, run_id: Optional[str] = None) -> Dict
         }
 
     layer_rows = []
+    # Legacy FastRoute table: Layer  Resource  Demand  Usage%  MaxH / MaxV / Overflow
     row_re = re.compile(
         r"^(?P<layer>\S+)\s+"
         r"(?P<resource>[0-9]+)\s+"
@@ -4286,6 +4343,65 @@ def get_congestion_summary(workspace: str, run_id: Optional[str] = None) -> Dict
             "max_v_overflow": int(total_match.group(5)),
             "total_overflow": int(total_match.group(6)),
         }
+
+    # Newer OpenROAD CUGR table:
+    # Layer   Dir     Resource     Wire Dmd      Via Dmd    Total Dmd  Usage (%)
+    # met1      H      2265.92       384.00        79.54       463.54      20.46
+    # Total            7582.23      1000.30       152.26      1152.56      15.20
+    if not layer_rows:
+        cugr_row_re = re.compile(
+            r"^(?P<layer>\S+)\s+(?P<dir>[HV])\s+"
+            r"(?P<resource>[0-9]+(?:\.[0-9]+)?)\s+"
+            r"(?P<wire_dmd>[0-9]+(?:\.[0-9]+)?)\s+"
+            r"(?P<via_dmd>[0-9]+(?:\.[0-9]+)?)\s+"
+            r"(?P<total_dmd>[0-9]+(?:\.[0-9]+)?)\s+"
+            r"(?P<usage>[0-9]+(?:\.[0-9]+)?)\s*$",
+            re.MULTILINE,
+        )
+        for match in cugr_row_re.finditer(text):
+            layer = match.group("layer")
+            if layer.lower() in ("layer", "total"):
+                continue
+            usage = float(match.group("usage"))
+            resource = float(match.group("resource"))
+            demand = float(match.group("total_dmd"))
+            overflow = max(0, int(round(demand - resource))) if usage > 100.0 else 0
+            layer_rows.append(
+                {
+                    "layer": layer,
+                    "direction": match.group("dir"),
+                    "resource": resource,
+                    "demand": demand,
+                    "usage_pct": usage,
+                    "max_h_overflow": overflow if match.group("dir") == "H" else 0,
+                    "max_v_overflow": overflow if match.group("dir") == "V" else 0,
+                    "total_overflow": overflow,
+                }
+            )
+    if total is None:
+        cugr_total = re.search(
+            r"^Total\s+([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)\s+"
+            r"([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)\s*$",
+            text,
+            re.MULTILINE,
+        )
+        if cugr_total:
+            import math
+
+            cong_m = re.search(r"^Total congestion:\s*([0-9.eE+-]+)", text, re.MULTILINE)
+            if cong_m:
+                cong_val = float(cong_m.group(1))
+                total_overflow = int(math.ceil(cong_val)) if cong_val > 0.0 else 0
+            else:
+                total_overflow = sum(row["total_overflow"] for row in layer_rows)
+            total = {
+                "resource": float(cugr_total.group(1)),
+                "demand": float(cugr_total.group(4)),
+                "usage_pct": float(cugr_total.group(5)),
+                "max_h_overflow": 0,
+                "max_v_overflow": 0,
+                "total_overflow": total_overflow,
+            }
 
     wirelength_um = None
     routed_nets = None

@@ -65,10 +65,55 @@ X_SCAN_MAX_BYTES = 256 * 1024 * 1024
 # it is a pointer for waveform_tool, not a dump.
 X_SCAN_MAX_SIGNAL_SAMPLE = 10
 _XZ_CHARS = set("xXzZ")
+_X_CHARS = set("xX")
+
+
+_NON_HW_SCOPE_TYPES = frozenset({"function", "task", "fork"})
+_HW_VAR_TYPES = frozenset({
+    "reg", "wire", "logic", "tri", "tri0", "tri1", "triand", "trior",
+    "trireg", "wand", "wor", "supply0", "supply1",
+})
+
+
+def _parse_vcd_header_with_hw_codes(
+    lines: Iterable[str],
+) -> tuple[list[tuple[str, str]], set[str]]:
+    """Stream the VCD header like :func:`_parse_vcd_header`, also returning the
+    set of identifier codes that belong to hardware net/reg signals outside
+    ``function``/``task``/``fork`` scopes (so elaboration-only locals such as
+    ``function integer clog2`` do not false-positive as stuck-X hardware)."""
+    var_paths: list[tuple[str, str]] = []
+    hw_codes: set[str] = set()
+    scope_stack: list[tuple[str, str]] = []  # (scope_type, scope_name)
+    for line in lines:
+        line = line.strip()
+        if line.startswith("$scope"):
+            parts = line.split()
+            if len(parts) >= 3:
+                scope_stack.append((parts[1].lower(), parts[2]))
+        elif line.startswith("$upscope"):
+            if scope_stack:
+                scope_stack.pop()
+        elif line.startswith("$var"):
+            # $var <type> <size> <code> <ref> [$end]
+            parts = line.split()
+            if len(parts) >= 6:
+                vtype = parts[1].lower()
+                code = parts[3]
+                ref = parts[4]
+                var_paths.append((code, ".".join([n for _, n in scope_stack] + [ref])))
+                in_non_hw = any(t in _NON_HW_SCOPE_TYPES for t, _ in scope_stack)
+                if not in_non_hw and vtype in _HW_VAR_TYPES:
+                    hw_codes.add(code)
+        if line.startswith("$enddefinitions"):
+            break
+    return var_paths, hw_codes
 
 
 def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str, Any]:
-    """Scan a VCD for x/z value changes AFTER time 0 — a warning surface.
+    """Scan a VCD for x/z value changes AFTER time 0, plus hardware nets/regs
+    that start x at t=0 and remain x for the entire simulation — a warning
+    surface.
 
     Why (dev#76): ``x !== x`` evaluates FALSE, so a testbench comparing an
     undefined expected value against an undefined output silently counts the
@@ -77,16 +122,18 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     fields on the run record. It is NOT a verdict: the pass/fail stays what
     the testbench printed.
 
-    The t=0 initial dump is excluded on purpose: every uninitialized reg dumps
-    as x there, so counting it would flag literally every 4-state run and the
-    warning would mean nothing. Known limit, stated honestly: a signal that is
-    x from t=0 and NEVER changes emits no later value change and is not seen
-    here.
+    Signals initialized to x at t=0 that later transition to a defined 0/1
+    value (normal reset) are NOT flagged, nor are high-impedance wires/inouts
+    that start and stay ``z`` from t=0. Only signals that transition to x/z
+    after t=0, OR hardware nets/regs (outside function/task scopes) that stay
+    stuck at x from t=0 through the end of a completed non-zero-time sim
+    (while dumping is active), set ``xDetected = True``.
 
     Returns one of:
       * ``{"status": "scanned", "xDetected": bool, "xEventCount": int,
           "xSignalCount": int, "xSignals": [dotted paths, bounded sample]}``
-        — plus ``"partial": True, "scannedBytes", "sizeBytes",
+        — plus ``"stuckXCount"`` / ``"stuckXSignals"`` when stuck-at-X signals
+        were found, and ``"partial": True, "scannedBytes", "sizeBytes",
         "scannedUntilTime"`` when the VCD exceeded ``max_bytes`` and X was
         found in the part scanned (a real finding, but the counts are a floor);
       * ``{"status": "partial", "xDetected": None, "scannedBytes", "sizeBytes",
@@ -105,7 +152,15 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     event_count = 0
     seen_codes: list[str] = []
     seen: set[str] = set()
+    # Hardware net/reg codes initialized to X (never pure Z, e.g. undriven
+    # inout pins) at t=0. Any code driven to a non-X value after t=0 is
+    # cleared; any code still in this set at EOF of a non-zero-time sim whose
+    # dumper remained enabled stayed stuck at X the whole run (e.g. missing
+    # reset) and emitted zero post-#0 value-change lines.
+    t0_x_order: list[str] = []
+    t0_x_codes: set[str] = set()
     in_dumpoff = False
+    dump_disabled = False
     try:
         # STREAMED, never materialized (dev#76 follow-up): readlines() on a
         # 67 MB short-line VCD cost +1.5 GB RSS, and this scan runs on EVERY
@@ -114,7 +169,7 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
         # the body loop continues it line by line; the size guard above is now
         # purely a time bound.
         with open(vcd_file, "r", encoding="utf-8", errors="ignore") as f:
-            var_paths, _ = _parse_vcd_header(f)
+            var_paths, hw_codes = _parse_vcd_header_with_hw_codes(f)
             path_by_code: Dict[str, str] = {}
             for code, path in var_paths:
                 path_by_code.setdefault(code, path)  # first (outermost) path per code
@@ -137,31 +192,64 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
                     # A $dumpoff ... $end checkpoint block dumps EVERY var as x
                     # — dumper bookkeeping, not real signal changes — so its
                     # contents are excluded exactly like the t=0 initial dump.
-                    # ($dumpon re-dumps the ACTUAL current values; those stay
-                    # counted.)
-                    if line.startswith("$dumpoff") and "$end" not in line:
-                        in_dumpoff = True
+                    # Dumping also stays disabled until $dumpon re-enables it
+                    # and re-dumps actual current values.
+                    if line.startswith("$dumpoff"):
+                        dump_disabled = True
+                        if "$end" not in line:
+                            in_dumpoff = True
+                    elif line.startswith("$dumpon"):
+                        dump_disabled = False
+                        in_dumpoff = False
                     elif in_dumpoff and line.startswith("$end"):
                         in_dumpoff = False
                     continue
-                if current_time <= 0 or in_dumpoff:
+                if in_dumpoff:
                     continue
-                code = None
+                val_str = None
+                sig_code = None
                 if line[0] in "bB":
                     # Vector: b<bits> <code>
                     parts = line.split()
-                    if len(parts) >= 2 and _XZ_CHARS.intersection(parts[0][1:]):
-                        code = parts[1]
-                elif line[0] in _XZ_CHARS:
+                    if len(parts) >= 2:
+                        val_str, sig_code = parts[0][1:], parts[1]
+                elif line[0] in "01xXzZ":
                     # Scalar: <value><code>, value one of 0 1 x z (case-insensitive)
-                    code = line[1:]
-                if code:
+                    val_str, sig_code = line[0], line[1:]
+                if not sig_code or val_str is None:
+                    continue
+                has_x = bool(_X_CHARS.intersection(val_str))
+                has_xz = has_x or bool(_XZ_CHARS.intersection(val_str))
+                if current_time <= 0:
+                    if has_x:
+                        if sig_code in hw_codes and sig_code not in t0_x_codes:
+                            t0_x_codes.add(sig_code)
+                            t0_x_order.append(sig_code)
+                    else:
+                        t0_x_codes.discard(sig_code)
+                    continue
+                if has_xz:
                     event_count += 1
-                    if code not in seen:
-                        seen.add(code)
-                        seen_codes.append(code)
+                    if sig_code not in seen:
+                        seen.add(sig_code)
+                        seen_codes.append(sig_code)
+                if not has_x:
+                    t0_x_codes.discard(sig_code)
     except Exception:
         return {"status": "skipped (unreadable)"}
+
+    # Only flag stuck t=0 X when the scan completed a non-zero-time sim with
+    # dumping still active (a truncated scan or an unfinished $dumpoff interval
+    # may have missed reset release).
+    stuck_codes = (
+        [c for c in t0_x_order if c in t0_x_codes]
+        if (current_time > 0 and not truncated and not dump_disabled)
+        else []
+    )
+    for c in stuck_codes:
+        if c not in seen:
+            seen.add(c)
+            seen_codes.append(c)
 
     if truncated and event_count == 0:
         return {
@@ -174,13 +262,18 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
         }
     result: Dict[str, Any] = {
         "status": "scanned",
-        "xDetected": event_count > 0,
+        "xDetected": (event_count > 0) or bool(stuck_codes),
         "xEventCount": event_count,
         "xSignalCount": len(seen_codes),
         "xSignals": [
             path_by_code.get(c, c) for c in seen_codes[:X_SCAN_MAX_SIGNAL_SAMPLE]
         ],
     }
+    if stuck_codes:
+        result["stuckXCount"] = len(stuck_codes)
+        result["stuckXSignals"] = [
+            path_by_code.get(c, c) for c in stuck_codes[:X_SCAN_MAX_SIGNAL_SAMPLE]
+        ]
     if truncated:
         result.update({
             "partial": True,
