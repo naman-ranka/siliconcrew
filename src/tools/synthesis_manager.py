@@ -656,9 +656,20 @@ def _read_json(path: str) -> Dict[str, Any]:
         return json.load(f)
 
 
-def _input_snapshot(workspace: str, sources: List[str], copies: List[str]) -> Optional[List[Dict[str, Any]]]:
+def _input_snapshot(workspace: str, sources: List[str], copies: List[str],
+                    spec_copy: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
     """``[{path, role, sha256}]`` for a run's sources. None when it cannot be
-    built — the report then says "unverified" instead of guessing."""
+    built — the report then says "unverified" instead of guessing.
+
+    ``spec_copy``: the run's copy of the spec YAML the constraints guardrail
+    read (its clock target and clock port). It is an input like the RTL:
+    editing the clock target must make this run's timing stale, naming the
+    file. Workspace ``.sdc`` files never reach synthesis (constraints flow
+    through the spec; ``compile_sources`` drops them), so there is no other
+    constraints file to record. A clock period passed as an explicit override
+    is recorded in ``inputs.params`` only: it has no file, so there is nothing
+    to compare it against on read (documented limit).
+    """
     try:
         from src.reports.inputs import _rel, manifest_roles, sha256_file
 
@@ -668,6 +679,10 @@ def _input_snapshot(workspace: str, sources: List[str], copies: List[str]) -> Op
             rel = _rel(workspace, src)
             if rel:
                 out.append({"path": rel, "role": roles.get(rel), "sha256": sha256_file(copy)})
+        if spec_copy:
+            # _find_latest_spec only looks at the workspace root.
+            out.append({"path": os.path.basename(spec_copy), "role": "spec",
+                        "sha256": sha256_file(spec_copy)})
         return out
     except Exception:
         return None
@@ -2512,7 +2527,11 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         # copy, not the workspace file, so an edit racing the dispatch cannot
         # make the record describe bytes this run never saw). Read by
         # src/reports to say whether this run still describes the design.
-        "input_snapshot": _input_snapshot(workspace, args["verilog_files"], copied_inputs),
+        "input_snapshot": _input_snapshot(
+            workspace, args["verilog_files"], copied_inputs,
+            # "bypass" never reads the spec, so editing it says nothing about this run.
+            spec_copy=copied_spec if args.get("constraints_mode", "auto") != "bypass" else None,
+        ),
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
         "requested_clock_period_ns": args.get("clock_period_ns"),
         "effective_clock_period_ns": constraints.get("effective_clock_period_ns"),

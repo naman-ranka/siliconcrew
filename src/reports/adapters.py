@@ -54,14 +54,24 @@ def _synth_inputs(workspace: str, run_dir: str, meta: Dict[str, Any],
         files = [InputFile(**f) for f in snap if isinstance(f, dict) and f.get("path")]
     else:
         files = inputs_mod.inputs_from_copies(workspace, os.path.join(run_dir, "inputs"), roles)
+    # Every user-settable flow parameter the run recorded. These are shown,
+    # not compared: an explicit override has no file behind it, so there is
+    # nothing on disk to say it "changed" against (the spec YAML the clock
+    # came from IS compared, as an input file).
     params = {
         "platform": meta.get("platform"),
         "clock_period_ns": meta.get("effective_clock_period_ns", meta.get("clock_period_ns")),
         "utilization": meta.get("utilization"),
+        "aspect_ratio": meta.get("aspect_ratio"),
+        "core_margin": meta.get("core_margin"),
+        "constraints_mode": meta.get("constraints_mode"),
         "max_stage": meta.get("max_stage"),
     }
     if meta.get("mode") == "pd_retry":
         params["retry_from"] = meta.get("retry_start_stage")
+        params["max_stage"] = meta.get("retry_max_stage") or params["max_stage"]
+        if meta.get("orfs_overrides"):
+            params["orfs_overrides"] = meta.get("orfs_overrides")
     return Inputs(top=meta.get("top_module"), files=files,
                   params={k: v for k, v in params.items() if v is not None})
 

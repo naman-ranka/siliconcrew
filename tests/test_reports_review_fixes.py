@@ -97,3 +97,72 @@ def test_lint_detail_does_not_repeat_the_engine(tmp_path):
     emit_lint(ws, seed.lint_result(passed=True, engine="verilator"), ["rtl/demo.v"], ["rtl/demo.v"])
     row = _row(design_report(ws), "lint")
     assert "verilator" not in row["detail"] and row["source"] == "verilator"
+
+
+# ---- finding 3: the spec the clock came from is an input; flow params recorded ----
+
+def _fake_synth(workspace, design_rel, top, monkeypatch, **kwargs):
+    import time
+    from src.tools import synthesis_manager as sm
+
+    def fake_orfs(**kw):
+        run_dir = kw["run_dir"]
+        reports = os.path.join(run_dir, "orfs_reports", "sky130hd", top, "base")
+        results = os.path.join(run_dir, "orfs_results", "sky130hd", top, "base")
+        os.makedirs(reports, exist_ok=True)
+        os.makedirs(results, exist_ok=True)
+        seed.write(os.path.join(reports, "synth_stat.txt"),
+                   f"Chip area for module '\\{top}': 12.34\nNumber of cells: 9\n")
+        seed.write(os.path.join(results, "1_synth.odb"), "odb")
+        seed.write(os.path.join(results, "1_synth.v"), f"module {top}(); endmodule")
+        return {"success": True, "stdout": "", "stderr": "", "command": "fake"}
+
+    monkeypatch.setattr(sm, "_run_orfs", fake_orfs)
+    monkeypatch.setattr(sm, "_run_orfs_targets", fake_orfs)
+    started = sm.start_synthesis_job(workspace=workspace, verilog_files=[os.path.join(workspace, design_rel)],
+                                     top_module=top, max_stage="synth", **kwargs)
+    for _ in range(400):
+        final = sm.get_synthesis_status(started["run_id"], workspace=workspace)
+        if final["status"] in {"completed", "failed"}:
+            break
+        time.sleep(0.05)
+    return started["run_id"]
+
+
+def _write_spec(ws, period):
+    from src.tools.spec_manager import DesignSpec, PortSpec, save_yaml_file
+
+    save_yaml_file(DesignSpec(module_name="demo", description="d", clock_period_ns=period,
+                              ports=[PortSpec(name="clk", direction="input"),
+                                     PortSpec(name="q", direction="output")]),
+                   os.path.join(ws, "demo_spec.yaml"))
+
+
+def test_editing_the_spec_clock_target_makes_the_synth_run_stale(tmp_path, monkeypatch):
+    from src.reports.design_report import read_result
+    from src.reports.inputs import Freshness
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    _write_spec(ws, 10.0)
+    run_id = _fake_synth(ws, "rtl/demo.v", "demo", monkeypatch, core_margin=3.5)
+    r = read_result(ws, run_id)
+    assert {"path": "demo_spec.yaml", "role": "spec"}.items() <= next(
+        f for f in r.model_dump()["inputs"]["files"] if f["path"] == "demo_spec.yaml").items()
+    assert r.inputs.params["core_margin"] == 3.5
+    assert "aspect_ratio" in r.inputs.params
+    assert Freshness(ws).of(r, {})[0] == "current"
+    _write_spec(ws, 2.0)
+    state, reason = Freshness(ws).of(r, {})
+    assert state == "stale" and "demo_spec.yaml changed" in reason
+
+
+def test_bypass_mode_never_read_the_spec_so_it_is_not_an_input(tmp_path, monkeypatch):
+    from src.reports.design_report import read_result
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    _write_spec(ws, 10.0)
+    run_id = _fake_synth(ws, "rtl/demo.v", "demo", monkeypatch, constraints_mode="bypass")
+    paths = [f.path for f in read_result(ws, run_id).inputs.files]
+    assert paths == ["rtl/demo.v"]
