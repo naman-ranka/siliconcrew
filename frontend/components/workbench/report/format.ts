@@ -240,6 +240,31 @@ export function rowStaleReason(
   return (own && own.trim()) || byRun.get(runId) || "inputs changed since it ran";
 }
 
+/** File-level root cause per stale run (``freshness_root_reason``): a run and
+ *  the STA / gate sims that inherit its staleness share one. */
+export function staleRootsByRun(report: DesignReport): Map<string, string> {
+  const out = new Map<string, string>();
+  const take = (runId: string | undefined, f: string | null | undefined, root: string | null | undefined) => {
+    if (runId && f === "stale" && root && root.trim() && !out.has(runId)) out.set(runId, root.trim());
+  };
+  for (const c of report.checks) take(c.run_id, c.freshness, c.freshness_root_reason);
+  if (report.metrics) take(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_root_reason);
+  return out;
+}
+
+/** What a stale row is grouped under in the banner: its root cause when the
+ *  backend sent one (so "synth_0001 is stale (x.v changed)" on a child joins
+ *  "x.v changed" on its parent), else its own reason. */
+export function rowStaleKey(
+  byRun: Map<string, string>,
+  roots: Map<string, string>,
+  runId: string,
+  own: string | null | undefined,
+  root?: string | null
+): string {
+  return (root && root.trim()) || roots.get(runId) || rowStaleReason(byRun, runId, own);
+}
+
 export interface StaleSummary {
   /** Reasons shared by two or more stale rows, with their row counts. */
   shared: { reason: string; count: number }[];
@@ -249,17 +274,18 @@ export interface StaleSummary {
 
 export function staleSummary(report: DesignReport): StaleSummary {
   const byRun = staleReasonsByRun(report);
+  const roots = staleRootsByRun(report);
   const counts = new Map<string, number>();
   let total = 0;
-  const add = (runId: string, f: string | null | undefined, own: string | null | undefined) => {
+  const add = (runId: string, f: string | null | undefined, own: string | null | undefined, root?: string | null) => {
     if (f !== "stale") return;
     total += 1;
-    const r = rowStaleReason(byRun, runId, own);
+    const r = rowStaleKey(byRun, roots, runId, own, root);
     counts.set(r, (counts.get(r) ?? 0) + 1);
   };
-  for (const c of report.checks) add(c.run_id, c.freshness, c.freshness_reason);
+  for (const c of report.checks) add(c.run_id, c.freshness, c.freshness_reason, c.freshness_root_reason);
   for (const s of report.spec) add(s.run_id, s.freshness, (s as { freshness_reason?: string | null }).freshness_reason);
-  if (report.metrics) add(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason);
+  if (report.metrics) add(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason, report.metrics.freshness_root_reason);
   const shared = Array.from(counts.entries())
     .filter(([, n]) => n >= 2)
     .map(([reason, count]) => ({ reason, count }))

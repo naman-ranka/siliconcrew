@@ -13,6 +13,8 @@ import {
   staleReasonsByRun,
   sourceSuffix,
   staleSummary,
+  staleRootsByRun,
+  rowStaleKey,
   verdictMeta,
 } from "./format";
 import {
@@ -121,12 +123,18 @@ export function DesignReportView({
   const empty = report.record_count === 0 && report.in_flight.length === 0;
   const byRun = staleReasonsByRun(report);
   const stale = staleSummary(report);
+  const roots = staleRootsByRun(report);
   const sharedReasons = new Set(stale.shared.map((s) => s.reason));
-  /** Inline only when the banner doesn't already say it. */
-  const inlineReason = (runId: string, f: string | null | undefined, own: string | null | undefined) => {
+  /** Inline only when the banner doesn't already say it (by root cause). */
+  const inlineReason = (
+    runId: string,
+    f: string | null | undefined,
+    own: string | null | undefined,
+    root?: string | null
+  ) => {
     if (f !== "stale") return null;
     const r = rowStaleReason(byRun, runId, own);
-    return sharedReasons.has(r) ? null : r;
+    return sharedReasons.has(rowStaleKey(byRun, roots, runId, own, root)) ? null : r;
   };
   const metricsQualifier = report.metrics ? sharedQualifierOf(report.metrics.items) : null;
   const [editing, setEditing] = useState<NoteEditing>(null);
@@ -224,7 +232,7 @@ export function DesignReportView({
           {report.checks.map((c) => {
             const v = verdictMeta(c.verdict);
             const isStale = c.freshness === "stale";
-            const inline = inlineReason(c.run_id, c.freshness, c.freshness_reason);
+            const inline = inlineReason(c.run_id, c.freshness, c.freshness_reason, c.freshness_root_reason);
             const chipReason = isStale ? rowStaleReason(byRun, c.run_id, c.freshness_reason) : c.freshness_reason;
             return (
               <div
@@ -380,7 +388,7 @@ export function DesignReportView({
                         : report.metrics.freshness_reason
                     }
                     showReason={
-                      inlineReason(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason) != null
+                      inlineReason(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason, report.metrics.freshness_root_reason) != null
                     }
                   />
                 </span>

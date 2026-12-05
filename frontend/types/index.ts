@@ -291,6 +291,9 @@ export interface DesignReportCheckRow {
   /** null = the check never ran (e.g. skipped): there is nothing to be fresh. */
   freshness: Freshness | null;
   freshness_reason: string | null;
+  /** The file-level cause behind a stale row, shared with the children that
+   *  inherit it (the banner groups by it); older backends omit it. */
+  freshness_root_reason?: string | null;
   /** Newer runs that reached this check and gave no verdict. */
   newer: string[];
   /** Real verdicts of older synthesis runs (or their re-times) that no longer
@@ -344,6 +347,7 @@ export interface DesignReport {
     baseline_run_id: string | null;
     freshness: Freshness;
     freshness_reason: string;
+    freshness_root_reason?: string | null;
     items: ReportMetric[];
   } | null;
   records: RecordBrief[];

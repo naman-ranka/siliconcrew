@@ -163,15 +163,19 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
         newer.sort(key=lambda rc: _when(rc[0]), reverse=True)
         notes = [_newer_note(nr, nc) for nr, nc in newer][:3]
         state, reason = fresh.of(r, by_id)
+        root = fresh.root_reason(r, by_id)
         if c.verdict == "none":
             # No verdict (equivalence not run, slack undecidable): there is no
             # claim about the design for "current" or "stale" to qualify.
-            state, reason = None, None
+            state, reason, root = None, None, None
         rows.append({
             "id": cid, "label": c.label, "subject": subject, "verdict": c.verdict,
             "detail": c.detail, "source": c.source,
             "run_id": r.id, "kind": r.kind, "finished_at": r.finished_at or r.started_at,
-            "freshness": state, "freshness_reason": reason, "newer": notes,
+            "freshness": state, "freshness_reason": reason,
+            # The file-level cause, shared by a run and the children that
+            # inherit its staleness: a view groups stale rows by it.
+            "freshness_root_reason": root, "newer": notes,
             # Real verdicts from older synthesis runs (or their re-times) that
             # no longer describe the newest netlist: history, said out loud.
             "earlier": [f"{er.id}: {ec.verdict}" + (f" ({ec.detail})" if ec.detail else "")
@@ -234,7 +238,8 @@ def _metrics(results: List[Result], fresh: inputs_mod.Freshness,
         items.append(row)
     state, reason = fresh.of(cur, by_id)
     return {"run_id": cur.id, "baseline_run_id": base.id if base else None,
-            "freshness": state, "freshness_reason": reason, "items": items}
+            "freshness": state, "freshness_reason": reason,
+            "freshness_root_reason": fresh.root_reason(cur, by_id), "items": items}
 
 
 def _spec_rows(metrics: Optional[Dict[str, Any]], by_id: Dict[str, Result]) -> List[Dict[str, Any]]:

@@ -84,9 +84,23 @@ describe("numbers as a designer reads them", () => {
 });
 
 describe("design report rows (live spi_master payload)", () => {
+  it("groups children that inherit staleness under their parent's root cause: one line", () => {
+    // Review 2 (PR 145), extra C: the backend sends freshness_root_reason.
+    const rep = spi();
+    for (const c of rep.checks) if (c.freshness === "stale") c.freshness_root_reason = "spi_master.v changed";
+    if (rep.metrics) rep.metrics.freshness_root_reason = "spi_master.v changed";
+    renderDesign(rep);
+    const banner = screen.getByTestId("report-stale-banner");
+    expect(banner.querySelectorAll("p")).toHaveLength(1);
+    expect(banner).toHaveTextContent("9 results are stale: spi_master.v changed after they ran. Re-run to refresh.");
+    // The re-timed row is covered by that line: no inline reason of its own.
+    expect(within(screen.getByTestId("report-check-timing")).queryByTestId("row-stale-reason")).toBeNull();
+  });
+
   it("says a shared stale reason once in a banner; rows keep only the chip", () => {
     renderDesign(spi());
     const banner = screen.getByTestId("report-stale-banner");
+    // An older backend (no freshness_root_reason): two lines, one per reason.
     // 5 checks + the metrics block share "spi_master.v changed"; spec borrows its run's reason.
     expect(banner).toHaveTextContent("7 results are stale: spi_master.v changed after they ran. Re-run to refresh.");
     expect(banner).toHaveTextContent("2 results are stale: synth_0001 is stale (spi_master.v changed). Re-run to refresh.");

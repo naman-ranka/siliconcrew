@@ -216,6 +216,20 @@ class Freshness:
         return state, reason
 
 
+    def root_reason(self, result: Result, by_id: Dict[str, Result], _depth: int = 0) -> Optional[str]:
+        """The file-level reason behind a STALE result: its own when its inputs
+        changed, else (inherited) its stale parent's root, recursively. Lets a
+        view say "spi_master.v changed" once for a run and everything re-timed
+        or simulated from it. ``None`` when the result is not stale."""
+        state, reason = self.of(result, by_id, _depth)
+        if state != STALE:
+            return None
+        parent = by_id.get(result.parent_id) if result.parent_id else None
+        if parent is not None and _depth <= 8 and self.of(parent, by_id, _depth + 1)[0] == STALE:
+            return self.root_reason(parent, by_id, _depth + 1)
+        return reason
+
+
 def _join(items: List[str], limit: int = 3) -> str:
     if len(items) <= limit:
         return ", ".join(items)

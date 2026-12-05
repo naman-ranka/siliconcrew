@@ -462,3 +462,20 @@ def test_fork_reattributes_the_template_authors_user_notes(tmp_path):
                                                             "surface": "template"}
     # the bundle itself is untouched
     assert {e.actor_kind for e in N.current_notes(bundle_ws)} == {"user", "agent"}
+
+
+# ---- extra C: children that inherit staleness carry their parent's root cause ----
+
+def test_inherited_staleness_carries_the_file_level_root_reason(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"constraints": "pass", "timing": "pass", "signoff": "pass"})
+    seed.seed_sta(ws, "synth_0001", "sta_0001", setup=0.4)
+    seed.write(os.path.join(ws, "rtl", "demo.v"), seed.DUT + "// edited\n")
+    rep = design_report(ws)
+    timing, signoff = _row(rep, "timing"), _row(rep, "signoff")
+    assert timing["run_id"] == "synth_0001.sta_0001" and timing["freshness"] == "stale"
+    assert timing["freshness_reason"].startswith("synth_0001 is stale")
+    assert timing["freshness_root_reason"] == signoff["freshness_root_reason"] == "rtl/demo.v changed"
+    assert rep["metrics"]["freshness_root_reason"] == "rtl/demo.v changed"
