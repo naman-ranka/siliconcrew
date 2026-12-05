@@ -7,7 +7,6 @@ import { workspaceApi } from "@/lib/api";
 import { getApiBase } from "@/lib/runtime-config";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/workbench/EmptyState";
-import { cn } from "@/lib/utils";
 import {
   Select,
   SelectContent,
@@ -196,7 +195,7 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-auto thin-scrollbar">
+      <div className="relative flex-1 min-h-0 overflow-auto thin-scrollbar">
         {loading && (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -250,9 +249,9 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
           </div>
         )}
 
-        {/* Rendered SVG with zoom */}
+        {/* Rendered SVG with zoom: 100% = the whole die fitted to the pane */}
         {svgContent && !loading && !hardError && !fallback && (
-          <div className="p-4 bg-white dark:bg-surface-0 min-h-full flex items-start justify-center">
+          <div className="absolute inset-0 overflow-auto thin-scrollbar p-4 bg-white dark:bg-surface-0">
             <ZoomableSvg svg={svgContent} zoom={zoom} />
           </div>
         )}
@@ -276,23 +275,42 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
   );
 }
 
-/** Renders the inline SVG and applies a CSS zoom transform (scroll to pan). */
-function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
+/**
+ * Make a rendered GDS SVG fit its box: gdstk writes fixed pixel width/height
+ * (the die at 10 px/µm, usually far larger than the pane), which opened the
+ * layout zoomed into one corner. Dropping them and sizing the element to its
+ * box lets the viewBox scale the WHOLE die in, aspect preserved and centred
+ * ("meet") — the same fit OpenROAD's GUI opens with.
+ */
+export function fitSvgToBox(svgEl: SVGSVGElement): void {
+  if (!svgEl.getAttribute("viewBox")) {
+    // Without a viewBox the browser can't scale; derive it from the size.
+    const w = parseFloat(svgEl.getAttribute("width") ?? "");
+    const h = parseFloat(svgEl.getAttribute("height") ?? "");
+    if (w > 0 && h > 0) svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  }
+  svgEl.removeAttribute("width");
+  svgEl.removeAttribute("height");
+  svgEl.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  svgEl.style.width = "100%";
+  svgEl.style.height = "100%";
+  svgEl.style.display = "block";
+}
+
+/** Renders the inline SVG fitted to the pane. Zoom grows the box itself
+ *  (not a CSS transform), so the scroll area tracks it and every part of the
+ *  die stays reachable by scrolling; 100% is "fit". */
+export function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const svgEl = el.querySelector("svg");
-    if (svgEl) {
-      svgEl.style.maxWidth = "100%";
-      svgEl.style.height = "auto";
-    }
+    const svgEl = ref.current?.querySelector("svg");
+    if (svgEl) fitSvgToBox(svgEl);
   }, [svg]);
   return (
     <div
       ref={ref}
-      className={cn("origin-top transition-transform duration-base ease-swift motion-reduce:transition-none")}
-      style={{ transform: `scale(${zoom})` }}
+      data-testid="layout-svg-box"
+      style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%`, margin: zoom < 1 ? "0 auto" : undefined }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
