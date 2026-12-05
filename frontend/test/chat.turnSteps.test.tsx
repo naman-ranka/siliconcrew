@@ -30,6 +30,14 @@ describe("splitFinishedTurn", () => {
     expect(s.count).toBe(2);
     expect(s.failed).toBe(1);
   });
+  it("counts the backend's other failure statuses (timeout, rejected, cancelled, denied) as failed", () => {
+    // Mirrors classify_result_status (api.py): a run_cocotb that timed out is
+    // an error in the activity log, so the fold must not call the turn green.
+    for (const status of ["timeout", "rejected", "cancelled", "denied", "TIMEOUT"]) {
+      expect(splitFinishedTurn([tool("t1", "success"), tool("t2", status)])!.failed).toBe(1);
+    }
+    expect(splitFinishedTurn([tool("t1", "test_passed"), tool("t2", "queued")])!.failed).toBe(0);
+  });
   it("leaves a turn alone when it has no tools, or a call never got its result", () => {
     expect(splitFinishedTurn([text("just prose")])).toBeNull();
     expect(splitFinishedTurn([tool("t1", "success"), tool("t2")])).toBeNull();
@@ -56,6 +64,14 @@ describe("chat transcript: a finished turn collapses its tool cards", () => {
     expect(line).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Write File")).toBeInTheDocument();
     expect(screen.getByText("Run Simulation")).toBeInTheDocument();
+  });
+
+  it("a timed-out step reads as failed on the summary line", () => {
+    useStore.setState({
+      messages: [USER, asst("a1", [tool("t1", "success"), tool("t2", "timeout"), text("Done.")])],
+    } as never);
+    render(<MessageList />);
+    expect(screen.getByTestId("turn-steps")).toHaveTextContent("Ran 2 steps · 1 failed");
   });
 
   it("counts steps across the turn's consecutive assistant messages, singular for one", () => {

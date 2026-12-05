@@ -28,6 +28,7 @@ import { openArtifact } from "@/lib/openArtifact";
 import { prettifyToolName } from "@/lib/commandSurface";
 import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
 import { artifactAvailability } from "@/lib/runArtifacts";
+import { isFailureStatus } from "@/lib/resultStatus";
 import type { ArtifactKind, RunReport, ToolCall, ToolResult } from "@/types";
 import { verdictMeta } from "@/components/workbench/report/format";
 
@@ -163,10 +164,10 @@ export function RecordSummaryLine({
 }
 
 /** Whether a tool's reply reports a failure — the same reading the card's
- *  ✕ mark uses, shared with the finished-turn "Ran N steps · 1 failed" line. */
+ *  ✕ mark uses, shared with the finished-turn "Ran N steps · 1 failed" line.
+ *  Mirrors the backend's classify_result_status (lib/resultStatus). */
 export function toolResultFailed(result?: ToolResult): boolean {
-  const s = result?.status?.toLowerCase() ?? "";
-  return s.includes("fail") || s.includes("error") || s === "compile_failed" || s === "sim_failed";
+  return isFailureStatus(result?.status);
 }
 
 export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps) {
