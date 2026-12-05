@@ -31,6 +31,7 @@ The author is the platform's ``ActorContext``, never a tool argument.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
 import re
@@ -183,10 +184,40 @@ def check_path(workspace: str, path: str) -> str:
     return norm
 
 
-def _sha256(workspace: str, rel: str) -> Optional[str]:
-    from src.reports.inputs import sha256_file
+#: Cited files larger than this are not hashed (on write or on every report
+#: read): their size and mtime at write stand in for the content.
+HASH_CAP = 16 * 1024 * 1024
 
-    return sha256_file(os.path.join(workspace, rel))
+
+def _fingerprint(workspace: str, rel: str) -> Optional[Dict[str, Any]]:
+    """``{"sha256"}`` for a cited regular file up to :data:`HASH_CAP`, or
+    ``{"size", "mtime_ns"}`` above it; ``None`` when the path no longer passes
+    :func:`check_path` (gone, a link out, a platform file) or is not a regular
+    file. The path check runs again here because a report read re-hashes
+    evidence: a cited file swapped for a link to ``/dev/zero`` must read as
+    unavailable, never hang the read."""
+    from src.reports.inputs import open_regular
+
+    try:
+        rel = check_path(workspace, rel)
+    except NoteError:
+        return None
+    f = open_regular(os.path.join(workspace, rel))
+    if f is None:
+        return None
+    with f:
+        try:
+            st = os.fstat(f.fileno())
+            if st.st_size > HASH_CAP:
+                return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+            h = hashlib.sha256()
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                h.update(chunk)
+                if f.tell() > HASH_CAP:  # grew past the cap while we read
+                    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+            return {"sha256": h.hexdigest()}
+        except OSError:
+            return None
 
 
 # ------------------------------------------------------------------ storage --
@@ -210,6 +241,8 @@ class Evidence(BaseModel):
     file: Optional[str] = None          # a workspace path
     line: Optional[int] = None
     sha256: Optional[str] = None        # file content at write
+    size: Optional[int] = None          # files over HASH_CAP: size and mtime at write
+    mtime_ns: Optional[int] = None
     state_at_write: str                 # current | stale | unverified (records); current (files)
     row_holder_at_write: Optional[bool] = None  # check refs: held the design row at write
 
@@ -370,8 +403,8 @@ def _evidence_for(ctx: _Ctx, toks: List[Dict[str, str]], anchor: Optional[Dict[s
     def add_file(rel: str, line: Optional[int]):
         key = ("file", rel, line)
         if key not in ev:
-            ev[key] = Evidence(file=rel, line=line, sha256=_sha256(ctx.workspace, rel),
-                               state_at_write="current")
+            fp = _fingerprint(ctx.workspace, rel) or {}
+            ev[key] = Evidence(file=rel, line=line, state_at_write="current", **fp)
 
     for t in toks:
         if t["type"] in ("metric", "check"):
@@ -491,10 +524,12 @@ def _judge(ctx: _Ctx, e: NoteEntry) -> Tuple[List[Dict[str, Any]], Optional[str]
             item: Dict[str, Any] = {"file": ev.file, "state_at_write": ev.state_at_write}
             if ev.line is not None:
                 item["line"] = ev.line
-            now_hash = _sha256(ctx.workspace, ev.file) if not _protected(ev.file) else None
-            if now_hash is None:
+            now = _fingerprint(ctx.workspace, ev.file)
+            if now is None:
                 item["state_now"] = "unavailable"
-            elif ev.sha256 and now_hash != ev.sha256:
+            elif (ev.sha256 and now.get("sha256") != ev.sha256) or (
+                    ev.sha256 is None and ev.size is not None
+                    and (now.get("size"), now.get("mtime_ns")) != (ev.size, ev.mtime_ns)):
                 item["state_now"] = "changed"
                 reasons.append(f"{ev.file} changed")
             else:

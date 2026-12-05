@@ -96,3 +96,71 @@ def test_nested_file_with_a_platform_name_is_an_ordinary_file(tmp_path):
     ws = str(tmp_path)
     file_ops.write_file(ws, "sub/report_notes.jsonl", "mine\n")
     assert (tmp_path / "sub" / "report_notes.jsonl").read_text() == "mine\n"
+
+
+# ---- finding 2: cited files are re-checked and bounded on every read ----
+
+def _report_in_thread(ws, timeout=10):
+    import threading
+    res = {}
+    t = threading.Thread(target=lambda: res.setdefault("r", design_report(ws)), daemon=True)
+    t.start()
+    t.join(timeout)
+    assert "r" in res, "design_report hung"
+    return res["r"]
+
+
+def _file_ev(rep, path):
+    return next(e for e in rep["notes"][0]["evidence"] if e.get("file") == path)
+
+
+def test_cited_file_swapped_for_a_link_to_dev_zero_reads_unavailable(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    file_ops.write_file(ws, "plots/a.txt", "margin plot\n")
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "plot", "analysis", "See ![[plots/a.txt]]")
+    os.unlink(tmp_path / "plots" / "a.txt")
+    os.symlink("/dev/zero", tmp_path / "plots" / "a.txt")
+    assert _file_ev(_report_in_thread(ws), "plots/a.txt")["state_now"] == "unavailable"
+
+
+def test_cited_file_swapped_for_a_fifo_inside_the_workspace_is_never_opened(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    file_ops.write_file(ws, "plots/a.txt", "margin plot\n")
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "plot", "analysis", "See ![[plots/a.txt]]")
+    os.mkfifo(tmp_path / "plots" / "pipe")
+    os.unlink(tmp_path / "plots" / "a.txt")
+    os.symlink("pipe", tmp_path / "plots" / "a.txt")
+    assert _file_ev(_report_in_thread(ws), "plots/a.txt")["state_now"] == "unavailable"
+
+
+def test_run_input_hash_never_reads_a_fifo(tmp_path):
+    from src.reports.inputs import sha256_file
+
+    import threading
+
+    os.mkfifo(tmp_path / "pipe")
+    res = {}
+    t = threading.Thread(target=lambda: res.setdefault("h", sha256_file(str(tmp_path / "pipe"))),
+                         daemon=True)
+    t.start()
+    t.join(5)
+    assert res == {"h": None}  # returned, and never read the pipe
+
+
+def test_cited_file_over_the_hash_cap_is_judged_by_size_and_mtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(N, "HASH_CAP", 8)
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    file_ops.write_file(ws, "big.log", "0123456789abcdef\n")
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(ws, "log", "analysis", "See ![[big.log]]")
+    ev = N.current_notes(ws)[0].evidence[0]
+    assert ev.sha256 is None and ev.size == 17 and ev.mtime_ns
+    assert _file_ev(design_report(ws), "big.log")["state_now"] == "current"
+    file_ops.write_file(ws, "big.log", "0123456789abcdef-and-more\n")
+    rep = design_report(ws)
+    assert _file_ev(rep, "big.log")["state_now"] == "changed" and rep["notes"][0]["outdated"]

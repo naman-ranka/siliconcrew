@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from src.reports.model import InputFile, Inputs, Result
@@ -21,10 +22,36 @@ UNVERIFIED = "unverified"
 WHOLE_DESIGN_KINDS = frozenset({"synth", "lint"})
 
 
+def open_regular(path: str):
+    """A binary file object for ``path`` when it is a REGULAR file (through
+    links), else ``None``. Opened non-blocking and checked on the open
+    descriptor, so a FIFO, a device (``/dev/zero``) or a file swapped for one
+    between a check and the open is never read: hashing one would hang or run
+    forever on every report read."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
+
+
 def sha256_file(path: str) -> Optional[str]:
+    """sha256 of a regular file; ``None`` when missing, unreadable or not a
+    regular file (see :func:`open_regular`)."""
+    f = open_regular(path)
+    if f is None:
+        return None
     try:
         h = hashlib.sha256()
-        with open(path, "rb") as f:
+        with f:
             for chunk in iter(lambda: f.read(1 << 16), b""):
                 h.update(chunk)
         return h.hexdigest()
@@ -115,7 +142,10 @@ class Freshness:
 
     def _now_hash(self, rel: str) -> Optional[str]:
         if rel not in self._hashes:
-            self._hashes[rel] = sha256_file(os.path.join(self.workspace, rel))
+            # Containment re-checked at read: a recorded input later replaced
+            # by a link leading out of the workspace reads as removed.
+            self._hashes[rel] = (sha256_file(os.path.join(self.workspace, rel))
+                                 if _rel(self.workspace, rel) is not None else None)
         return self._hashes[rel]
 
     def of_inputs(self, inputs: Inputs, whole_design: bool = False) -> Tuple[str, str]:
