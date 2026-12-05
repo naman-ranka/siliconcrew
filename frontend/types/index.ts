@@ -58,7 +58,7 @@ export interface TemplateDetail extends TemplateSummary {
 export interface ModelInfo {
   id: string;
   label: string;
-  provider: "anthropic" | "openai" | "gemini";
+  provider: "anthropic" | "openai" | "gemini" | "xai";
   tier?: "fast" | "balanced" | "capable";
   hint?: string;
   pricing?: { input: number; output: number };

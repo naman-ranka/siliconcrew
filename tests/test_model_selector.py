@@ -37,7 +37,7 @@ def test_catalog_entries_have_required_fields_and_pricing():
         # Pricing is merged when known.
         if e["id"] in PRICING:
             assert e["pricing"] == PRICING[e["id"]]
-    assert providers == {"gemini", "openai", "anthropic"}
+    assert providers == {"gemini", "openai", "anthropic", "xai"}
 
 
 def test_default_model_is_in_catalog():

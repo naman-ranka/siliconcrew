@@ -5,7 +5,11 @@ from typing import Literal
 from src.model_catalog import normalize_model_name
 
 
-Provider = Literal["gemini", "openai", "anthropic"]
+Provider = Literal["gemini", "openai", "anthropic", "xai"]
+
+# xAI serves Grok through an OpenAI-compatible endpoint, so it reuses
+# langchain-openai's ChatOpenAI (no new dependency).
+XAI_BASE_URL = "https://api.x.ai/v1"
 
 
 def infer_provider_from_model(model_name: str) -> Provider:
@@ -17,6 +21,8 @@ def infer_provider_from_model(model_name: str) -> Provider:
         return "gemini"
     if name.startswith("claude-"):
         return "anthropic"
+    if name.startswith("grok-"):
+        return "xai"
     if (
         name.startswith("gpt-")
         or name.startswith("chatgpt-")
@@ -27,7 +33,7 @@ def infer_provider_from_model(model_name: str) -> Provider:
         return "openai"
     raise ValueError(
         f"Unsupported model '{model_name}'. Expected prefixes: "
-        "gemini-*, claude-*, gpt-*/chatgpt-*/o1|o3|o4*."
+        "gemini-*, claude-*, grok-*, gpt-*/chatgpt-*/o1|o3|o4*."
     )
 
 
@@ -110,6 +116,24 @@ def create_llm(model_name: str, temperature: float = 0.0, api_key: str | None = 
             llm_kwargs["include_thoughts"] = True
 
         return ChatGoogleGenerativeAI(**llm_kwargs)
+
+    if provider == "xai":
+        xai_api_key = _key("XAI_API_KEY")
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError as exc:
+            raise ImportError(
+                "Missing dependency 'langchain-openai' (used for xAI's OpenAI-compatible API). "
+                "Install it with: pip install langchain-openai"
+            ) from exc
+        # Chat Completions (not the Responses API): the widest-supported
+        # surface on xAI's compatibility layer for tool calling.
+        return ChatOpenAI(
+            model=model_name,
+            api_key=xai_api_key,
+            base_url=XAI_BASE_URL,
+            temperature=temperature,
+        )
 
     if provider == "openai":
         openai_api_key = _key("OPENAI_API_KEY")
