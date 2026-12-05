@@ -650,6 +650,61 @@ test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrom
   await page.screenshot({ path: "e2e-artifacts/wb2-shell.png", fullPage: true });
 });
 
+// Phase 2 item C: a workspace with runs opens on its design report (not
+// "Nothing open") when no tab is open — once per arrival: closing it keeps it
+// closed through a refresh. (The no-runs case is the test above.)
+test("a workspace with runs opens on the design report; a closed report stays closed", async ({ page }) => {
+  const SID = "runs_demo";
+  const SESSION = {
+    id: SID, name: SID, model_name: "gemini-3-flash-preview", project_id: null,
+    created_at: "2026-07-03T10:00:00Z", updated_at: "2026-07-03T10:00:00Z",
+    total_tokens: 0, total_cost: 0, thread_count: 1,
+  };
+  const RUN = { id: "synth_0001", kind: "synth", status: "done", createdAt: "2026-07-03T10:05:00Z", top: "alu", pinned: false };
+  let snapshots = 0;
+  const json = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    const m = route.request().method();
+    if (p === "/api/sessions" && m === "GET") return json(route, [SESSION]);
+    if (p === `/api/sessions/${SID}` && m === "GET") return json(route, SESSION);
+    if (p === `/api/sessions/${SID}/threads` && m === "GET")
+      return json(route, [{ id: SID, session_id: SID, title: "Chat 1", model: null, created_at: null, last_active: null }]);
+    if (p.endsWith("/workbench") && m === "GET") {
+      snapshots += 1;
+      return json(route, { ok: true, manifest: null, runs: [RUN], files: [], spec: null, code: [], synthesisRuns: [] });
+    }
+    if (p.endsWith("/runs") && m === "GET") return json(route, { ok: true, runs: [RUN] });
+    if (p.endsWith("/dir") && m === "GET") {
+      if (url.searchParams.get("recursive") === "paths")
+        return json(route, { ok: true, paths: [], truncated: false });
+      return json(route, { ok: true, path: "", entries: [] });
+    }
+    if (p.endsWith("/history")) return json(route, []);
+    return json(route, []);
+  });
+
+  await page.goto(`/w/${SID}`);
+  await expect(page.getByTestId("workbench-v2")).toBeVisible();
+  const reportTab = page.getByRole("tab", { name: /Design report/ });
+  await expect(reportTab).toBeVisible();
+  await expect(reportTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Nothing open")).toHaveCount(0);
+  await page.screenshot({ path: "e2e-artifacts/wb2-open-on-report.png", fullPage: true });
+
+  // The user closes it: the centre goes back to empty and a refresh (window
+  // focus revalidates the snapshot) does not bring it back.
+  await page.getByRole("button", { name: "Close Design report" }).click();
+  await expect(page.getByText("Nothing open")).toBeVisible();
+  const before = snapshots;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => snapshots).toBeGreaterThan(before);
+  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Design report/ })).toHaveCount(0);
+});
+
 test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");

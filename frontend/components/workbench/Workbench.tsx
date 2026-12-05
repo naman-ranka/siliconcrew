@@ -77,7 +77,7 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // One workbench refresh per mount when the session was already selected
   // (client-side remount); thread-only URL changes must not re-hydrate.
   const booted = useRef(false);
-  // The session the arrival rules (the launcher's first prompt) last ran
+  // The session the arrival rules (first prompt, report-on-open) last ran
   // for — keyed by id, see arriveAtWorkspace.
   const arrivedFor = useRef<string | null>(null);
 
@@ -155,7 +155,8 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
         }
       }
       if (cancelled) return;
-      // Once per arrival: the launcher's first prompt (lib/workspaceArrival).
+      // Once per arrival: the launcher's first prompt, and (IDE) the design
+      // report when nothing is open (lib/workspaceArrival).
       arriveAtWorkspace(sessionId, view, arrivedFor);
     })();
 
