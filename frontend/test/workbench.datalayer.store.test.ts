@@ -12,10 +12,11 @@ vi.mock("@/lib/api", () => {
       getDirPaths: vi.fn(),
       getFileSmart: vi.fn(),
       getWaveform: vi.fn(),
-      getReport: vi.fn(),
     },
     workbenchApi: {
       getActivity: vi.fn(),
+      getRunReport: vi.fn(),
+      getDesignReport: vi.fn(),
     },
   };
 });
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", () => {
 import { useStore, selectActivity } from "@/lib/store";
 import { workspaceApi, workbenchApi } from "@/lib/api";
 import type { ActivityEvent, DirEntry, SmartFile } from "@/types";
+import { DESIGN_REPORT, RUN_LINT, RUN_SYNTH, clone } from "./support/reportFixtures";
 
 const SESSION = {
   id: "s1",
@@ -258,18 +260,31 @@ describe("artifactCache: loadArtifact", () => {
     expect(useStore.getState().artifactCache["wave:sim_0001"].terminal).toBe(true);
   });
 
-  it("loadReportArtifact treats a running run as non-terminal (revalidates)", async () => {
+  it("loadRunReport is never cached as terminal: a finished record's freshness can change", async () => {
     useStore.setState({
-      runs: [{ id: "synth_0001", kind: "synth", status: "running", createdAt: null, top: "t", pinned: false }] as any,
+      runs: [{ id: "synth_0002", kind: "synth", status: "passed", createdAt: null, top: "t", pinned: false }] as any,
     });
-    (workspaceApi.getReport as any).mockResolvedValue({ filename: "r.md", content: "# r", run_id: "synth_0001" });
+    (workbenchApi.getRunReport as any).mockResolvedValue(clone(RUN_SYNTH));
 
-    await useStore.getState().loadReportArtifact("synth_0001");
-    await useStore.getState().loadReportArtifact("synth_0001");
+    await useStore.getState().loadRunReport("synth_0002");
+    await useStore.getState().loadRunReport("synth_0002");
 
-    expect(workspaceApi.getReport).toHaveBeenCalledTimes(2);
-    expect(workspaceApi.getReport).toHaveBeenCalledWith("s1", "synth_0001");
-    expect(useStore.getState().artifactCache["report:synth_0001"].terminal).toBe(false);
+    expect(workbenchApi.getRunReport).toHaveBeenCalledTimes(2);
+    expect(workbenchApi.getRunReport).toHaveBeenCalledWith("s1", "synth_0002");
+    const slice = useStore.getState().artifactCache["report:synth_0002"];
+    expect(slice.terminal).toBe(false);
+    expect((slice.data as { result: { id: string } }).result.id).toBe("synth_0002");
+    expect(typeof (slice.data as { fetchedAt: number }).fetchedAt).toBe("number");
+  });
+
+  it("loadRunReport keeps the last record visible when a refetch fails", async () => {
+    (workbenchApi.getRunReport as any).mockResolvedValueOnce(clone(RUN_LINT));
+    await useStore.getState().loadRunReport("lint-d52bf43d");
+    (workbenchApi.getRunReport as any).mockRejectedValueOnce(new Error("HTTP 502"));
+    await useStore.getState().loadRunReport("lint-d52bf43d");
+    const slice = useStore.getState().artifactCache["report:lint-d52bf43d"];
+    expect(slice.status).toBe("error");
+    expect((slice.data as { result: { id: string } }).result.id).toBe("lint-d52bf43d");
   });
 });
 
@@ -486,5 +501,37 @@ describe("pathIndex: loadPathIndex", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("design report follows the event log (no timer of its own)", () => {
+  it("a new non-run activity event (e.g. a lint) re-reads an already-viewed design report", async () => {
+    useStore.setState({
+      designReport: { status: "ready", data: clone(DESIGN_REPORT), error: null, fetchedAt: 1 },
+      activity: { serverEvents: [activityEvent("old")], localEvents: [], status: "ready", nextBefore: null, error: null },
+    });
+    (workbenchApi.getDesignReport as any).mockResolvedValue(clone(DESIGN_REPORT));
+    (workbenchApi.getActivity as any).mockResolvedValue({
+      ok: true,
+      events: [activityEvent("new-lint", { tool: "linter_tool" }), activityEvent("old")],
+      nextBefore: null,
+    });
+    await useStore.getState().loadActivity();
+    await Promise.resolve();
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("never fetches a design report nobody has opened", async () => {
+    useStore.setState({
+      designReport: { status: "empty", data: null, error: null, fetchedAt: null },
+      activity: { serverEvents: [activityEvent("old")], localEvents: [], status: "ready", nextBefore: null, error: null },
+    });
+    (workbenchApi.getActivity as any).mockResolvedValue({
+      ok: true,
+      events: [activityEvent("new-lint", { tool: "linter_tool" }), activityEvent("old")],
+      nextBefore: null,
+    });
+    await useStore.getState().loadActivity();
+    expect(workbenchApi.getDesignReport).not.toHaveBeenCalled();
   });
 });

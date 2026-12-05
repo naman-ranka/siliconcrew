@@ -217,20 +217,36 @@ export function RunsPane() {
         {/* Artifacts */}
         <span className="flex items-center justify-end gap-1">
           {r.kind === "sim" ? (
-            <button
-              type="button"
-              title="Open waveform"
-              aria-label={`Open waveform of ${r.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!sid) return;
-                openArtifact(sid, `wave:${r.id}`);
-                clearUnread(r.id);
-              }}
-              className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
-            >
-              <Activity className="h-3 w-3" />
-            </button>
+            <>
+              <button
+                type="button"
+                title="Open report"
+                aria-label={`Open report of ${r.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!sid) return;
+                  openArtifact(sid, `report:${r.id}`);
+                  clearUnread(r.id);
+                }}
+                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
+              >
+                <BarChart3 className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                title="Open waveform"
+                aria-label={`Open waveform of ${r.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!sid) return;
+                  openArtifact(sid, `wave:${r.id}`);
+                  clearUnread(r.id);
+                }}
+                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
+              >
+                <Activity className="h-3 w-3" />
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -310,6 +326,18 @@ export function RunsPane() {
             {f.label}
           </button>
         ))}
+        <button
+          type="button"
+          title="Open the design report: every check with the run behind it"
+          data-testid="runs-open-design-report"
+          onClick={() => {
+            if (sid) openArtifact(sid, "report");
+          }}
+          className="ml-auto flex items-center gap-1 rounded px-1 py-px text-[10px] text-muted-foreground outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
+        >
+          <BarChart3 className="h-3 w-3" aria-hidden />
+          Design report
+        </button>
       </div>
 
       {/* Table header */}

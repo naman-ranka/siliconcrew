@@ -26,6 +26,7 @@ import {
   type ActivityKindFilter,
 } from "@/lib/activityFilters";
 import { relativeTime } from "./runStatus";
+import { recordIdFromText } from "@/lib/toolArtifacts";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ActivityEvent } from "@/types";
 
@@ -216,6 +217,9 @@ export function ActivityFeed() {
             const isOpen = !!expanded[e.id];
             const cmd = commandForTool(e.tool);
             const run = e.runId ? runs.find((r) => r.id === e.runId) : undefined;
+            // A tool with no run dir (lint, formal, cocotb, plugins) cites the
+            // report record it left in its own reply.
+            const recordId = run ? null : recordIdFromText(e.resultSummary);
             // A delegated child is the agent working, not the human. Without
             // "subagent" here its rows were attributed to "You".
             const isAgent =
@@ -352,6 +356,17 @@ export function ActivityFeed() {
                           className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
                         >
                           Open {run.kind === "sim" ? "waveform" : "report"}
+                        </button>
+                      ) : null}
+                      {recordId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (sid) openArtifact(sid, `report:${recordId}`);
+                          }}
+                          className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
+                        >
+                          Open report
                         </button>
                       ) : null}
                       {cmd ? (

@@ -13,7 +13,8 @@ import type {
   CodeFile,
   WaveformData,
   FileInfo,
-  ReportData,
+  DesignReport,
+  RunReport,
   SynthesisRun,
   DesignManifest,
   RunSummary,
@@ -92,7 +93,6 @@ const _fileTypeToTab: Record<string, ArtifactTab | undefined> = {
   verilog: "code",
   waveform: "waveform",
   schematic: "schematic",
-  report: "report",
 };
 function newestArtifactTab(files: FileInfo[]): ArtifactTab | null {
   let best: { tab: ArtifactTab; ts: number } | null = null;
@@ -213,6 +213,32 @@ const emptyActivity = (): ActivitySlice => ({
   nextBefore: null,
   error: null,
 });
+
+export interface DesignReportSlice {
+  status: SliceStatus;
+  data: DesignReport | null;
+  error: string | null;
+  /** Epoch ms of the last successful read — "checked Xm ago", never "live". */
+  fetchedAt: number | null;
+}
+
+const emptyDesignReport = (): DesignReportSlice => ({
+  status: "empty",
+  data: null,
+  error: null,
+  fetchedAt: null,
+});
+
+/** Re-read the design report only if it has been read this session (the tab
+ *  was opened). Never the first fetch — that is the tab's own job. */
+function revalidateDesignReport(): void {
+  const st = useStore.getState();
+  if (st.designReport.status === "empty") return;
+  void st.loadDesignReport();
+}
+
+/** Cached `report:<id>` payload (RunReport + when it was read). */
+export type CachedRunReport = RunReport & { fetchedAt: number };
 
 // Local start clocks for WS tool calls → durationMs on the synthetic events.
 const _wsToolStart = new Map<string, number>();
@@ -448,7 +474,6 @@ interface AppState {
   waveformData: WaveformData | null;
   synthesisRuns: SynthesisRun[];
   selectedSynthesisRunId: string | null;
-  report: ReportData | null;
   layoutFiles: string[];
   selectedLayout: string | null;
   schematicFiles: string[];
@@ -503,8 +528,6 @@ interface AppState {
   selectWaveform: (filename: string) => Promise<void>;
   loadSynthesisRuns: () => Promise<void>;
   selectSynthesisRun: (runId: string | null) => Promise<void>;
-  loadReport: (runId?: string | null) => Promise<void>;
-  generateReport: (runId?: string | null) => Promise<void>;
   selectLayout: (filename: string) => void;
 
   // --- Workbench (Phase 1) ---
@@ -522,7 +545,6 @@ interface AppState {
   // instead of flashing an empty/"No …" state before content lands.
   runsLoading: boolean;
   manifestLoading: boolean;
-  reportLoading: boolean;
   codeLoading: boolean;
   toasts: Toast[];
   pushToast: (t: Omit<Toast, "id">, ttlMs?: number) => void;
@@ -571,7 +593,15 @@ interface AppState {
   ) => Promise<void>;
   loadWaveformArtifact: (runId: string, vcdPath: string) => Promise<void>;
   loadWaveformFileArtifact: (path: string) => Promise<void>;
-  loadReportArtifact: (runId: string) => Promise<void>;
+  /** One record's report (`report:<id>` in artifactCache). Never cached as
+   *  terminal: freshness is computed on read and changes when files do. */
+  loadRunReport: (runId: string) => Promise<void>;
+
+  // The design report (singleton `report` tab), computed on read by the
+  // backend. SWR: populated data never blanks; a response for another session
+  // is dropped. `fetchedAt` drives the honest "checked Xm ago" label.
+  designReport: DesignReportSlice;
+  loadDesignReport: () => Promise<void>;
 
   // Unified activity feed (server pages + live WS events; see selectActivity).
   activity: ActivitySlice;
@@ -670,7 +700,6 @@ export const useStore = create<AppState>((set, get) => ({
   waveformData: null,
   synthesisRuns: [],
   selectedSynthesisRunId: null,
-  report: null,
   layoutFiles: [],
   selectedLayout: null,
   schematicFiles: [],
@@ -684,7 +713,6 @@ export const useStore = create<AppState>((set, get) => ({
   synthJob: null,
   runsLoading: false,
   manifestLoading: false,
-  reportLoading: false,
   codeLoading: false,
   toasts: [],
 
@@ -693,6 +721,7 @@ export const useStore = create<AppState>((set, get) => ({
   pathIndex: emptyPathIndex(),
   fileCache: {},
   artifactCache: {},
+  designReport: emptyDesignReport(),
   activity: emptyActivity(),
   toolCatalog: { tools: [], status: "empty", error: null },
 
@@ -836,7 +865,7 @@ export const useStore = create<AppState>((set, get) => ({
         runs: [],
         selectedRunId: null,
         synthJob: null,
-        report: null,
+        designReport: emptyDesignReport(),
         artifactsVisible: false,
         // v2 caches are per-session — never leak across a switch.
         dirCache: {},
@@ -916,7 +945,7 @@ export const useStore = create<AppState>((set, get) => ({
       runs: [],
       selectedRunId: null,
       synthJob: null,
-      report: null,
+      designReport: emptyDesignReport(),
       files: [],
       // v2 caches are per-session — never leak across a switch.
       dirCache: {},
@@ -1763,8 +1792,6 @@ export const useStore = create<AppState>((set, get) => ({
           return "waveform";
         case "schematic":
           return "schematic";
-        case "report":
-          return "report";
         default:
           return null;
       }
@@ -1788,7 +1815,6 @@ export const useStore = create<AppState>((set, get) => ({
     const prevCodeCount = get().codeFiles.length;
     const prevWaveformCount = get().waveformFiles.length;
     const prevSchematicCount = get().schematicFiles.length;
-    const prevReport = get().report;
 
     try {
       // listFiles is the canonical "did the workspace load" probe — track its
@@ -1826,15 +1852,11 @@ export const useStore = create<AppState>((set, get) => ({
       // Auto-load spec and code if they exist
       const hasSpec = files.some((f) => f.type === "spec");
       const hasCode = files.some((f) => f.type === "verilog");
-      const hasReport = files.some((f) => f.type === "report") || synthesisRuns.some((run) => run.report_available);
-
-      // Load content in parallel — spec, code and report set independent state
-      // slices, so serial awaits only added latency (spec blocked code blocked
-      // report). Fetch them concurrently.
+      // Load content in parallel — spec and code set independent state
+      // slices, so serial awaits only added latency. Fetch them concurrently.
       await Promise.all([
         hasSpec ? get().loadSpec() : Promise.resolve(),
         hasCode ? get().loadCodeFiles() : Promise.resolve(),
-        hasReport ? get().loadReport(nextRunId) : Promise.resolve(),
       ]);
 
       // Get updated state after loading
@@ -1850,16 +1872,13 @@ export const useStore = create<AppState>((set, get) => ({
         newTab = newNewestArtifact!.tab;
       } else {
         // Fallback: detect "new" by presence/count deltas
-        // (priority: report > waveform > code > schematic > spec)
+        // (priority: waveform > code > schematic > spec)
         const specIsNew = hasSpec && newState.spec && !prevSpec;
         const codeIsNew = newState.codeFiles.length > prevCodeCount;
         const waveformIsNew = waveformFiles.length > prevWaveformCount;
         const schematicIsNew = schematicFiles.length > prevSchematicCount;
-        const reportIsNew = hasReport && newState.report && !prevReport;
 
-        if (reportIsNew) {
-          newTab = "report";
-        } else if (waveformIsNew) {
+        if (waveformIsNew) {
           newTab = "waveform";
         } else if (codeIsNew) {
           newTab = "code";
@@ -1871,7 +1890,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
 
       // Show artifacts panel and switch tab if we have content
-      const hasContent = hasSpec || hasCode || hasReport || waveformFiles.length > 0 || schematicFiles.length > 0;
+      const hasContent = hasSpec || hasCode || waveformFiles.length > 0 || schematicFiles.length > 0;
       if (hasContent) {
         if (newTab) {
           set({ artifactsVisible: true, activeArtifactTab: newTab });
@@ -1981,41 +2000,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   selectSynthesisRun: async (runId: string | null) => {
-    // Re-selecting the already-selected run would refetch the same report for
-    // nothing (the report is already loaded for it).
-    if (runId === get().selectedSynthesisRunId) return;
     set({ selectedSynthesisRunId: runId });
-    await get().loadReport(runId);
-  },
-
-  loadReport: async (runId?: string | null) => {
-    const { currentSession } = get();
-    if (!currentSession) return;
-
-    set({ reportLoading: true });
-    try {
-      const targetRunId = runId === undefined ? get().selectedSynthesisRunId : runId;
-      const report = await workspaceApi.getReport(currentSession.id, targetRunId);
-      set({ report });
-    } catch {
-      set({ report: null });
-    } finally {
-      set({ reportLoading: false });
-    }
-  },
-
-  generateReport: async (runId?: string | null) => {
-    const { currentSession } = get();
-    if (!currentSession) return;
-
-    try {
-      const targetRunId = runId === undefined ? get().selectedSynthesisRunId : runId;
-      const report = await workspaceApi.generateReport(currentSession.id, targetRunId);
-      set({ report, selectedSynthesisRunId: report.run_id ?? targetRunId ?? null });
-      await get().loadSynthesisRuns();
-    } catch (error) {
-      throw error;
-    }
   },
 
   selectLayout: (filename: string) => {
@@ -2053,7 +2038,6 @@ export const useStore = create<AppState>((set, get) => ({
             snap.code?.find((f) => f.filename === state.selectedCodeFile)?.filename ??
             snap.code?.[0]?.filename ??
             null,
-          report: snap.report ?? null,
           synthesisRuns,
           selectedSynthesisRunId:
             synthesisRuns.find((r) => r.run_id === state.selectedSynthesisRunId)?.run_id ??
@@ -2091,9 +2075,12 @@ export const useStore = create<AppState>((set, get) => ({
             : {}),
         }));
         detectRunTransitions(sid, prevRuns, runs);
+        // Focus revalidate lands here: keep an already-viewed design report
+        // current with it (no timer of its own — invariant 6).
+        revalidateDesignReport();
         // Reveal the artifacts panel on the newest artifact (initial-load UX).
         const hasContent =
-          !!snap.spec || (snap.code?.length ?? 0) > 0 || !!snap.report || files.length > 0;
+          !!snap.spec || (snap.code?.length ?? 0) > 0 || files.length > 0;
         if (hasContent) {
           const tab = newestArtifactTab(files);
           set((s) => ({
@@ -2197,6 +2184,9 @@ export const useStore = create<AppState>((set, get) => ({
           runsLoading: false,
         }));
         detectRunTransitions(sid, prevRuns, runs);
+        // Whatever moved the runs list (an activity event, a dispatch, the
+        // user's Refresh) can move the design report too.
+        revalidateDesignReport();
       } catch {
         if (get().currentSession?.id !== sid) return;
         // Populated data never blanks (invariant 4/7): keep the prior runs on a
@@ -2226,8 +2216,6 @@ export const useStore = create<AppState>((set, get) => ({
       }
     } else {
       set({ selectedSynthesisRunId: runId });
-      await get().loadReport(runId);
-      if (!opts?.keepTab) set({ artifactsVisible: true, activeArtifactTab: "report" });
     }
   },
 
@@ -2238,14 +2226,13 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => ({ runs: state.runs.map((r) => (r.id === runId ? { ...r, pinned } : r)) }));
   },
 
-  // After a synth reaches a passed state, re-pull the artifact file lists and
-  // ensure a report exists — so Layout/Schematic/Report update live (the review
-  // found they said "No layout yet" until a hard reload).
-  refreshSynthArtifacts: async (runId?: string | null) => {
+  // After a synth reaches a passed state, re-pull the artifact file lists so
+  // Layout/Schematic update live (the review found they said "No layout yet"
+  // until a hard reload). Reports are computed on read — nothing to generate.
+  refreshSynthArtifacts: async () => {
     const { currentSession } = get();
     if (!currentSession) return;
     const sid = currentSession.id;
-    const targetRunId = runId ?? get().selectedSynthesisRunId ?? null;
     try {
       const [layoutFiles, schematicFiles] = await Promise.all([
         workspaceApi.listLayouts(sid).then((r) => r.layouts).catch(() => get().layoutFiles),
@@ -2256,15 +2243,6 @@ export const useStore = create<AppState>((set, get) => ({
         set({ selectedLayout: layoutFiles[0] });
       }
       await get().loadSynthesisRuns();
-      // Auto-generate the report once (idempotent on the backend) so a passed
-      // synth shows its timing/PPA summary without a manual click.
-      try {
-        await get().generateReport(targetRunId);
-      } catch {
-        // Generation may legitimately not apply (e.g. failed run) — fall back to
-        // loading whatever report exists.
-        await get().loadReport(targetRunId);
-      }
     } catch {
       /* best-effort refresh */
     }
@@ -2562,17 +2540,41 @@ export const useStore = create<AppState>((set, get) => ({
     );
   },
 
-  loadReportArtifact: async (runId) => {
+  loadRunReport: async (runId) => {
     const { currentSession } = get();
     if (!currentSession) return;
     const sid = currentSession.id;
-    const run = get().runs.find((r) => r.id === runId);
-    const terminal = run?.status === "passed" || run?.status === "failed";
+    // terminal:false on purpose — even a finished record's freshness is
+    // computed on read and goes stale when its inputs change.
     await get().loadArtifact(
       makeArtifactKey("report", runId),
-      () => workspaceApi.getReport(sid, runId),
-      { terminal }
+      async () => ({ ...(await workbenchApi.getRunReport(sid, runId)), fetchedAt: Date.now() }),
+      { terminal: false }
     );
+  },
+
+  loadDesignReport: async () => {
+    const { currentSession } = get();
+    if (!currentSession) return;
+    const sid = currentSession.id;
+    const populated = get().designReport.data != null;
+    set((s) => ({
+      designReport: { ...s.designReport, status: populated ? "revalidating" : "loading", error: null },
+    }));
+    await singleFlight(`design-report:${sid}`, async () => {
+      try {
+        const data = await workbenchApi.getDesignReport(sid);
+        // Switched away mid-flight: A's report must never land in B.
+        if (get().currentSession?.id !== sid) return;
+        set({ designReport: { status: "ready", data, error: null, fetchedAt: Date.now() } });
+      } catch (e) {
+        if (get().currentSession?.id !== sid) return;
+        // Populated data never blanks: keep the last report, say it failed.
+        set((s) => ({
+          designReport: { ...s.designReport, status: "error", error: errMsg(e) },
+        }));
+      }
+    });
   },
 
   loadActivity: async (opts) => {
@@ -2636,8 +2638,11 @@ export const useStore = create<AppState>((set, get) => ({
         // Skipped on the very first page (everything is "new"; the initial
         // hydration loads runs anyway) and on older-page loads.
         if (!more && populated) {
-          const fresh = res.events.some((e) => !knownIds.has(e.id) && e.runId);
-          if (fresh) void get().loadRuns();
+          const fresh = res.events.filter((e) => !knownIds.has(e.id));
+          if (fresh.some((e) => e.runId)) void get().loadRuns(); // re-reads the design report too
+          // Any other new tool event (a lint, a file edit) can move a check or
+          // its freshness: re-read an already-viewed design report.
+          else if (fresh.length > 0) revalidateDesignReport();
         }
       } catch (e) {
         if (get().currentSession?.id !== sid) return;

@@ -42,7 +42,6 @@ export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "cocotb_tool",
   "delete_file",
   "edit_file",
-  "generate_report_tool",
   "retry_pd",
   "run_simulation",
   "run_python_analysis",

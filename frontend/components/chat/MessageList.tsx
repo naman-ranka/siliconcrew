@@ -210,8 +210,8 @@ function MarkdownContent({ content }: { content: string }) {
                       const id = latest("sim");
                       key = id ? `wave:${id}` : null;
                     } else if (tab === "report") {
-                      const id = latest("synth");
-                      key = id ? `report:${id}` : null;
+                      // The design report is a session singleton now.
+                      key = "report";
                     } else if (tab === "layout") {
                       const id = latest("synth");
                       key = id ? `layout:${id}` : null;
