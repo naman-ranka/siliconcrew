@@ -6,6 +6,7 @@ import { useStore } from "@/lib/store";
 import { workspaceApi } from "@/lib/api";
 import { LayoutViewer } from "@/components/artifacts/LayoutViewer";
 import { ViewerEmpty, ViewerError, ViewerSkeleton } from "./panels";
+import { layoutUnavailable } from "@/lib/runArtifacts";
 
 interface ResolveState {
   status: "loading" | "ready" | "none" | "error";
@@ -18,11 +19,14 @@ interface ResolveState {
 
 /**
  * v2 tab wrapper for `layout:<runId>` — resolves the run's GDS by listing the
- * workspace layouts (prefer a path under synth_runs/<runId>/, else the newest
- * .gds) and renders the existing LayoutViewer pinned to that file.
+ * workspace layouts (a .gds under synth_runs/<runId>/; ONLY a bare `layout:`
+ * key with no run falls back to the first .gds) and renders the existing
+ * LayoutViewer pinned to that file. Another run's GDS is never shown under
+ * this run's label.
  */
 export function LayoutArtifact({ runId }: { runId: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
+  const runs = useStore((s) => s.runs);
   const [state, setState] = useState<ResolveState>({
     status: "loading",
     filename: null,
@@ -35,13 +39,14 @@ export function LayoutArtifact({ runId }: { runId: string }) {
     setState((s) => (s.filename ? s : { status: "loading", filename: null, error: null, missingBinaries: false }));
     try {
       const { layouts, missing_binaries } = await workspaceApi.listLayouts(sessionId);
-      const gds = layouts.filter((f) => f.toLowerCase().endsWith(".gds"));
-      const match =
-        layouts.find((f) => f.includes(`synth_runs/${runId}/`)) ?? gds[0] ?? null;
+      const ownedBy = (f: string) => !runId || f.includes(`synth_runs/${runId}/`);
+      const gds = layouts.filter((f) => f.toLowerCase().endsWith(".gds") && ownedBy(f));
+      const missing = (missing_binaries ?? []).filter(ownedBy);
+      const match = gds[0] ?? null;
       setState(
         match
           ? { status: "ready", filename: match, error: null, missingBinaries: false }
-          : { status: "none", filename: null, error: null, missingBinaries: (missing_binaries?.length ?? 0) > 0 }
+          : { status: "none", filename: null, error: null, missingBinaries: missing.length > 0 }
       );
     } catch (e) {
       setState({
@@ -53,9 +58,22 @@ export function LayoutArtifact({ runId }: { runId: string }) {
     }
   }, [sessionId, runId]);
 
+  // Re-resolve when the run's status or read-time layout availability changes
+  // (a tab opened while the run was running must pick up the GDS it writes).
+  const run = runs.find((r) => r.id === runId);
+  const runLayoutKey = run
+    ? `${run.status}:${run.layout ? `${run.layout.available}:${run.layout.reason}` : "unknown"}`
+    : "absent";
   useEffect(() => {
     void resolve();
-  }, [resolve]);
+  }, [resolve, runLayoutKey]);
+
+  // The run list already says (checked on disk) that this run has no GDS:
+  // explain why instead of falling back to some other run's layout.
+  const unavailable = run && run.layout?.available === false ? layoutUnavailable(run) : null;
+  if (unavailable) {
+    return <ViewerEmpty icon={<Layers />} title={unavailable.title} detail={unavailable.detail} />;
+  }
 
   if (state.status === "loading") return <ViewerSkeleton />;
   if (state.status === "error") {

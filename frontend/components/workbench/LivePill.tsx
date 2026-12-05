@@ -7,6 +7,7 @@ import { useSessionUi } from "@/lib/workbenchUiStore";
 import { isTerminal } from "@/lib/useWorkbenchSync";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "./runStatus";
+import { prettifyToolName } from "@/lib/commandSurface";
 
 /**
  * The honest status indicators in the top chrome (replaces v1's stage dots):
@@ -21,9 +22,12 @@ import { relativeTime } from "./runStatus";
 
 // Short labels for the pill's cramped line. Deliberately NOT the catalog's
 // description or a prettified name: "P&R" and "Sim" are abbreviations no
-// derivation can produce. Anything without an entry falls back to the raw tool
-// name, so an omission is honest rather than wrong — but every key here must
-// still name a live tool (test/toolRegistry.coverage.test.ts).
+// derivation can produce. Anything without an entry gets the SAME label the
+// ⌘K palette / Command Surface derive from the tool name (prettifyToolName),
+// so the pill never shows a raw function name — including tools from an old
+// event log that no longer exist (a forked example's `generate_report_tool`
+// reads "Generate Report"). Every key here must still name a live tool
+// (test/toolRegistry.coverage.test.ts).
 export const TOOL_LABELS: Record<string, string> = {
   linter_tool: "Lint",
   run_simulation: "Sim",
@@ -36,7 +40,7 @@ export const TOOL_LABELS: Record<string, string> = {
 };
 
 export function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool] ?? tool;
+  return TOOL_LABELS[tool] ?? (prettifyToolName(tool) || tool);
 }
 
 /**

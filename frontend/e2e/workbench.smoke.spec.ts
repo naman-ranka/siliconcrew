@@ -128,7 +128,7 @@ test("launcher boot: cards render, search filters, drawer hydrates, modal opens"
   await page.screenshot({ path: "e2e-artifacts/launcher-drawer.png", fullPage: true });
 
   // "New session" opens the create modal with the live slug preview.
-  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByTestId("launcher-empty-workspace").click();
   await expect(page.getByPlaceholder("Workspace name — e.g. sync_fifo")).toBeVisible();
   await expect(page.getByText("untitled")).toBeVisible(); // workspace/untitled/ preview
 });
@@ -138,7 +138,7 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
   await page.goto("/");
   await expect(page.getByTestId("session-card-sync_fifo")).toBeVisible();
 
-  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByTestId("launcher-empty-workspace").click();
   await page.getByPlaceholder("Workspace name — e.g. sync_fifo").fill("New Block");
   // Live slug preview follows the name.
   await expect(page.getByText("new_block")).toBeVisible();
@@ -151,6 +151,63 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
 
   await page.waitForURL((u) => u.pathname === "/w/new_block");
   expect(new URL(page.url()).pathname).toBe("/w/new_block");
+});
+
+// Phase 2 A.1: the launcher is start-first. The composer creates a workspace
+// named from the prompt (default model), lands in the Agent view, and sends
+// the prompt as the first chat message over the normal socket.
+test("launcher prompt-first: composer → POST /api/sessions → agent view → first message sent", async ({ page }) => {
+  const PROMPT = "An 8-deep synchronous FIFO with full/empty flags";
+  const SID = "8_deep_synchronous_fifo";
+  const created = { ...NEW_SESSION, id: SID, name: SID };
+  const json = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/**", async (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const m = route.request().method();
+    if (p === "/api/sessions" && m === "GET") return json(route, LAUNCHER_SESSIONS);
+    if (p === "/api/sessions" && m === "POST") return json(route, created);
+    if (p === "/api/models" && m === "GET")
+      return json(route, {
+        default: "gemini-3-flash-preview",
+        models: [
+          { id: "gemini-3-flash-preview", label: "Gemini 3 Flash", provider: "google", tier: "fast", hint: "", available: true },
+        ],
+      });
+    if (p === `/api/sessions/${SID}` && m === "GET") return json(route, created);
+    if (p === `/api/sessions/${SID}/threads` && m === "GET")
+      return json(route, [{ id: SID, session_id: SID, title: "Chat 1", model: null, created_at: null, last_active: null }]);
+    if (p.endsWith("/workbench") && m === "GET")
+      return json(route, { ok: true, manifest: null, runs: [], files: [], spec: null, code: [], synthesisRuns: [] });
+    if (p.endsWith("/history")) return json(route, []);
+    return json(route, []);
+  });
+  // The chat socket: record frames, never answer (no model is called).
+  const frames: string[] = [];
+  await page.routeWebSocket(/\/api\/chat\//, (ws) => {
+    ws.onMessage((msg) => frames.push(String(msg)));
+  });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "What are you building?" })).toBeVisible();
+  await expect(page.getByText("Gemini 3 Flash")).toBeVisible(); // the default model, stated
+  const box = page.getByLabel("Describe the block you want to build");
+  await box.fill(PROMPT);
+  const [req] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/sessions") && r.method() === "POST"),
+    box.press("Enter"),
+  ]);
+  expect(req.postDataJSON()).toMatchObject({ name: SID, model: "gemini-3-flash-preview" });
+
+  await page.waitForURL((u) => u.pathname === `/w/${SID}` && u.searchParams.get("view") === "agent");
+  await expect(page.getByTestId("workbench-agent")).toBeVisible();
+  // The prompt is the first message of the transcript…
+  await expect(page.getByText(PROMPT)).toBeVisible();
+  // …and went out over the chat socket exactly once.
+  await expect
+    .poll(() => frames.filter((f) => f.includes(`"message":"${PROMPT}"`)).length)
+    .toBe(1);
+  await page.screenshot({ path: "e2e-artifacts/launcher-prompt-first.png", fullPage: true });
 });
 
 // S1: /workbench is a redirect shim. With no lastSessionId persisted (fresh
@@ -591,6 +648,61 @@ test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrom
   // The v1 pipeline spine is gone.
   await expect(page.locator("[data-stage]")).toHaveCount(0);
   await page.screenshot({ path: "e2e-artifacts/wb2-shell.png", fullPage: true });
+});
+
+// Phase 2 item C: a workspace with runs opens on its design report (not
+// "Nothing open") when no tab is open — once per arrival: closing it keeps it
+// closed through a refresh. (The no-runs case is the test above.)
+test("a workspace with runs opens on the design report; a closed report stays closed", async ({ page }) => {
+  const SID = "runs_demo";
+  const SESSION = {
+    id: SID, name: SID, model_name: "gemini-3-flash-preview", project_id: null,
+    created_at: "2026-07-03T10:00:00Z", updated_at: "2026-07-03T10:00:00Z",
+    total_tokens: 0, total_cost: 0, thread_count: 1,
+  };
+  const RUN = { id: "synth_0001", kind: "synth", status: "done", createdAt: "2026-07-03T10:05:00Z", top: "alu", pinned: false };
+  let snapshots = 0;
+  const json = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    const m = route.request().method();
+    if (p === "/api/sessions" && m === "GET") return json(route, [SESSION]);
+    if (p === `/api/sessions/${SID}` && m === "GET") return json(route, SESSION);
+    if (p === `/api/sessions/${SID}/threads` && m === "GET")
+      return json(route, [{ id: SID, session_id: SID, title: "Chat 1", model: null, created_at: null, last_active: null }]);
+    if (p.endsWith("/workbench") && m === "GET") {
+      snapshots += 1;
+      return json(route, { ok: true, manifest: null, runs: [RUN], files: [], spec: null, code: [], synthesisRuns: [] });
+    }
+    if (p.endsWith("/runs") && m === "GET") return json(route, { ok: true, runs: [RUN] });
+    if (p.endsWith("/dir") && m === "GET") {
+      if (url.searchParams.get("recursive") === "paths")
+        return json(route, { ok: true, paths: [], truncated: false });
+      return json(route, { ok: true, path: "", entries: [] });
+    }
+    if (p.endsWith("/history")) return json(route, []);
+    return json(route, []);
+  });
+
+  await page.goto(`/w/${SID}`);
+  await expect(page.getByTestId("workbench-v2")).toBeVisible();
+  const reportTab = page.getByRole("tab", { name: /Design report/ });
+  await expect(reportTab).toBeVisible();
+  await expect(reportTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Nothing open")).toHaveCount(0);
+  await page.screenshot({ path: "e2e-artifacts/wb2-open-on-report.png", fullPage: true });
+
+  // The user closes it: the centre goes back to empty and a refresh (window
+  // focus revalidates the snapshot) does not bring it back.
+  await page.getByRole("button", { name: "Close Design report" }).click();
+  await expect(page.getByText("Nothing open")).toBeVisible();
+  const before = snapshots;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => snapshots).toBeGreaterThan(before);
+  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Design report/ })).toHaveCount(0);
 });
 
 test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {

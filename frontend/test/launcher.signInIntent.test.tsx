@@ -27,7 +27,6 @@ vi.mock("@/lib/workbenchUiStore", () => ({
     getState: () => ({ perSession: {}, setShell: vi.fn() }),
   }),
 }));
-vi.mock("@/components/branding/Hero", () => ({ Hero: () => <div /> }));
 vi.mock("@/components/branding/LandingFooter", () => ({ LandingFooter: () => <div /> }));
 vi.mock("@/components/branding/Logo", () => ({ Logo: () => <div /> }));
 vi.mock("@/components/auth/AccountChip", () => ({ AccountChip: () => <div /> }));
@@ -56,6 +55,10 @@ const BASE = {
   loadTemplates: vi.fn(),
   forkTemplate: vi.fn().mockResolvedValue("forked-id"),
   pushToast: vi.fn(),
+  models: [] as unknown[],
+  defaultModel: "claude-sonnet-5-5" as string | null,
+  loadModels: vi.fn(),
+  createSession: vi.fn(),
 };
 
 const KEY = "sc-auth-intent";
@@ -73,7 +76,7 @@ beforeEach(() => {
 describe("Launcher — sign-in on intent", () => {
   it("signed-out New session gates BEFORE the modal: sign-in + openCreate stash, no form", () => {
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getByTestId("launcher-empty-workspace"));
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(KEY)).toContain("openCreate");
     expect(screen.queryByTestId("create-modal")).not.toBeInTheDocument();
@@ -111,9 +114,40 @@ describe("Launcher — sign-in on intent", () => {
   it("does not gate when auth is disabled (self-host): modal opens directly", () => {
     authState = { enabled: false, status: "anonymous", signIn };
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getByTestId("launcher-empty-workspace"));
     expect(signIn).not.toHaveBeenCalled();
     expect(screen.getByTestId("create-modal")).toBeInTheDocument();
+  });
+});
+
+describe("Launcher — prompt-first start behind sign-in", () => {
+  it("signed-out Start design stashes the prompt and signs in; nothing is created", async () => {
+    const createSession = vi.fn();
+    storeState = { ...BASE, createSession };
+    render(<Launcher />);
+    fireEvent.change(screen.getByLabelText(/Describe the block/i), {
+      target: { value: "A 4-bit counter with enable" },
+    });
+    fireEvent.click(screen.getByTestId("prompt-start"));
+    await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1));
+    const stashed = JSON.parse(sessionStorage.getItem(KEY)!);
+    expect(stashed.intent).toEqual({ kind: "startPrompt", prompt: "A 4-bit counter with enable" });
+    expect(createSession).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    // A dismissed sign-in (Google popup, no navigation) leaves the composer usable.
+    await waitFor(() => expect(screen.getByTestId("prompt-start")).not.toBeDisabled());
+  });
+
+  it("replays a stashed startPrompt after sign-in: creates the workspace and opens it in the Agent view", async () => {
+    const createSession = vi.fn().mockResolvedValue({ id: "4_bit_counter" });
+    storeState = { ...BASE, createSession };
+    stash({ kind: "startPrompt", prompt: "A 4-bit counter with enable" });
+    authState = { enabled: true, status: "signed_in", signIn };
+    render(<Launcher />);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/4_bit_counter?view=agent"));
+    expect(createSession).toHaveBeenCalledWith("4_bit_counter_with_enable", "claude-sonnet-5-5", null);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(signIn).not.toHaveBeenCalled();
   });
 });
 

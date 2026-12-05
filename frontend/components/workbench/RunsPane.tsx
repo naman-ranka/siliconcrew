@@ -17,6 +17,7 @@ import { useSessionUi } from "@/lib/workbenchUiStore";
 import { isTerminal } from "@/lib/useWorkbenchSync";
 import { openArtifact } from "@/lib/openArtifact";
 import { groupRuns } from "@/lib/runsGrouping";
+import { layoutUnavailable, primaryArtifactKey, waveformUnavailable } from "@/lib/runArtifacts";
 import { refreshRunStatus, relativeTime, statusDotClass, statusTextClass } from "./runStatus";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PpaMetrics, RunSummary } from "@/types";
@@ -61,8 +62,46 @@ export function SlackPill({ ppa }: { ppa: PpaMetrics | null | undefined }) {
   );
 }
 
-function primaryArtifactKey(r: RunSummary): string {
-  return r.kind === "sim" ? `wave:${r.id}` : `report:${r.id}`;
+
+/**
+ * A run's waveform/layout glyph: a live button only when the artifact exists;
+ * otherwise visibly disabled with the honest reason as its tooltip. It stays
+ * in place (not removed) so the Artifacts column doesn't jump between rows.
+ */
+function ArtifactGlyph({
+  label,
+  runId,
+  unavailable,
+  onOpen,
+  children,
+}: {
+  label: "waveform" | "layout";
+  runId: string;
+  unavailable: { title: string; detail: string } | null;
+  onOpen: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={unavailable ? `${unavailable.title} — ${unavailable.detail}` : `Open ${label}`}
+      aria-label={unavailable ? `${unavailable.title} (${runId})` : `Open ${label} of ${runId}`}
+      aria-disabled={unavailable ? true : undefined}
+      data-testid={`run-${label}-${runId}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!unavailable) onOpen();
+      }}
+      className={cn(
+        "rounded p-0.5 outline-none focus-visible:ring-1 focus-visible:ring-primary/60",
+        unavailable
+          ? "cursor-not-allowed text-muted-foreground/30"
+          : "text-muted-foreground hover:bg-surface-3 hover:text-foreground"
+      )}
+    >
+      {children}
+    </button>
+  );
 }
 
 /**
@@ -258,20 +297,18 @@ export function RunsPane() {
               >
                 <BarChart3 className="h-3 w-3" />
               </button>
-              <button
-                type="button"
-                title="Open waveform"
-                aria-label={`Open waveform of ${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
+              <ArtifactGlyph
+                label="waveform"
+                runId={r.id}
+                unavailable={waveformUnavailable(r)}
+                onOpen={() => {
                   if (!sid) return;
                   openArtifact(sid, `wave:${r.id}`);
                   clearUnread(r.id);
                 }}
-                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
               >
                 <Activity className="h-3 w-3" />
-              </button>
+              </ArtifactGlyph>
             </>
           ) : (
             <>
@@ -289,20 +326,18 @@ export function RunsPane() {
               >
                 <BarChart3 className="h-3 w-3" />
               </button>
-              <button
-                type="button"
-                title="Open layout"
-                aria-label={`Open layout of ${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
+              <ArtifactGlyph
+                label="layout"
+                runId={r.id}
+                unavailable={layoutUnavailable(r)}
+                onOpen={() => {
                   if (!sid) return;
                   openArtifact(sid, `layout:${r.id}`);
                   clearUnread(r.id);
                 }}
-                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
               >
                 <Layers className="h-3 w-3" />
-              </button>
+              </ArtifactGlyph>
             </>
           )}
         </span>

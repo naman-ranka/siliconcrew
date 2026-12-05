@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { selectActivity, useStore } from "@/lib/store";
 import { openArtifact } from "@/lib/openArtifact";
+import { primaryArtifactKey } from "@/lib/runArtifacts";
 import { commandForTool, runCommand } from "@/lib/commands";
 import { TOOL } from "@/lib/toolNames";
 import {
@@ -119,10 +120,11 @@ export function ActivityFeed() {
     [events]
   );
 
+  // The run's waveform only when it exists (lib/runArtifacts), else its report.
   const artifactKeyForRunId = (runId: string): string => {
     const run = runs.find((r) => r.id === runId);
-    const isSim = run ? run.kind === "sim" : runId.startsWith("sim");
-    return isSim ? `wave:${runId}` : `report:${runId}`;
+    if (run) return primaryArtifactKey(run);
+    return runId.startsWith("sim") ? `wave:${runId}` : `report:${runId}`;
   };
 
   const toggle = (id: string) => setExpanded((s) => ({ ...s, [id]: !s[id] }));
@@ -355,7 +357,7 @@ export function ActivityFeed() {
                           }}
                           className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
                         >
-                          Open {run.kind === "sim" ? "waveform" : "report"}
+                          Open {primaryArtifactKey(run).startsWith("wave:") ? "waveform" : "report"}
                         </button>
                       ) : null}
                       {recordId ? (

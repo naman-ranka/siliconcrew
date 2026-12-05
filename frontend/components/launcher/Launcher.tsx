@@ -3,14 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   BookOpen,
   ChevronDown,
-  CircleDot,
   Clock,
   Columns2,
   FolderPlus,
-  Folder,
-  Github,
   Hash,
   Layers,
   MessageSquare,
@@ -29,7 +27,8 @@ import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { sessionsApi, threadsApi } from "@/lib/api";
 import { openSession, type ViewMode } from "@/lib/nav";
 import { peekAuthIntent, stashAuthIntent, takeAuthIntent } from "@/lib/authIntent";
-import { performCreate } from "./createSessionAction";
+import { clearPendingFirstPrompt } from "@/lib/firstPrompt";
+import { performCreate, performPromptStart } from "./createSessionAction";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,25 +43,26 @@ import {
 import { AccountChip } from "@/components/auth/AccountChip";
 import { ThemeToggle } from "@/components/workbench/ThemeToggle";
 import { Logo } from "@/components/branding/Logo";
-import { Hero } from "@/components/branding/Hero";
 import { LandingFooter } from "@/components/branding/LandingFooter";
-import { REPO_URL, ISSUES_URL } from "@/components/branding/links";
 import { SessionCard } from "./SessionCard";
 import { ThreadDrawer } from "./ThreadDrawer";
-import { ExampleCard } from "./ExampleCard";
-import { TemplatePreview } from "./TemplatePreview";
+import { PromptComposer } from "./PromptComposer";
 import { CreateSessionModal } from "./CreateSessionModal";
 import { NamePrompt, type NamePromptProps } from "./NamePrompt";
 import { LauncherContextMenu, type MenuItem } from "./LauncherContextMenu";
 import { groupSwatch } from "./util";
-import type { Project, Session, TemplateSummary } from "@/types";
+import type { Project, Session } from "@/types";
 
 type SortMode = "recent" | "grouped";
 
 /**
- * The Launcher — the app's front door (`/`). A session IS a workspace IS one
- * design block; cards lead with recency (revision 1), groups are tags over
- * the existing projects API (revision 2), and opening ROUTES to /w/{id} (S1).
+ * The Launcher — the app's front door (`/`). Start-first: a prompt composer
+ * ("What are you building?") creates a workspace and opens it in the Agent
+ * view with that prompt as the first message; an empty workspace and the
+ * examples screen (`/examples`) are one click away; the user's workspaces
+ * follow. A session IS a workspace IS one design block; cards lead with
+ * recency (revision 1), groups are tags over the existing projects API
+ * (revision 2), and opening ROUTES to /w/{id} (S1).
  */
 export function Launcher() {
   const router = useRouter();
@@ -79,17 +79,15 @@ export function Launcher() {
     renameProject,
     createProject,
     moveSession,
-    templates,
-    templatesError,
-    loadTemplates,
-    forkTemplate,
+    models,
+    defaultModel,
+    loadModels,
   } = useStore();
   const { status: authStatus, enabled: authEnabled, signIn } = useAuth();
 
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<SortMode>("recent");
   const [selId, setSelId] = useState<string | null>(null);
-  const [selTemplate, setSelTemplate] = useState<TemplateSummary | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [prompt, setPrompt] = useState<Omit<NamePromptProps, "onCancel"> | null>(null);
@@ -108,11 +106,17 @@ export function Launcher() {
     loadProjects();
   }, [loadSessions, loadProjects, authStatus]);
 
-  // Templates are PUBLIC (no auth gate) — load once on mount so a brand-new user
-  // with no sessions still sees examples to fork.
+  // The composer states which model a new workspace gets (the catalog
+  // default). Public registry; loadModels no-ops once loaded.
   useEffect(() => {
-    loadTemplates();
-  }, [loadTemplates]);
+    void loadModels?.();
+  }, [loadModels]);
+
+  // A prompt parked for a workspace the user never reached (its load failed
+  // and they came back here) must not fire on some later visit to it.
+  useEffect(() => {
+    clearPendingFirstPrompt();
+  }, []);
 
   // E2 intent replay: after sign-in completes, finish what the signed-out
   // user started (create / fork / new group) in one motion. Driven by the
@@ -140,6 +144,9 @@ export function Launcher() {
         if (intent.kind === "create") {
           const sessionId = await performCreate(intent);
           openSession(router, sessionId, { chat: null, view: intent.posture });
+        } else if (intent.kind === "startPrompt") {
+          const sessionId = await performPromptStart(intent.prompt);
+          openSession(router, sessionId, { chat: null, view: "agent" });
         } else if (intent.kind === "openCreate") {
           setCreateGroup(intent.group);
           setCreating(true);
@@ -209,23 +216,24 @@ export function Launcher() {
     }
   };
 
-  // Session and template selection share the ONE right-hand slide-over, so
-  // selecting one dismisses the other.
-  const selectSessionCard = (id: string) => {
-    setSelTemplate(null);
-    setSelId(id);
-  };
-  const selectExample = (t: TemplateSummary) => {
-    setSelId(null);
-    setSelTemplate(t);
-  };
+  const selectSessionCard = (id: string) => setSelId(id);
 
-  // Fork → new user-owned session, then route straight into it. Errors bubble
-  // to the preview (e.g. a hosted deployment returns 400).
-  const forkExample = async (templateId: string) => {
-    const sessionId = await forkTemplate(templateId);
-    open(sessionId);
+  // Prompt-first start: a signed-out hosted visitor signs in first (the
+  // startPrompt intent replays above); everyone else creates the workspace
+  // now and lands in the Agent view, where the prompt is sent as the first
+  // message (lib/firstPrompt). Errors reject back into the composer.
+  const startFromPrompt = async (prompt: string) => {
+    if (authEnabled && authStatus === "anonymous") {
+      stashAuthIntent({ kind: "startPrompt", prompt });
+      void signIn();
+      return;
+    }
+    const sessionId = await performPromptStart(prompt);
+    openSession(router, sessionId, { chat: null, view: "agent" });
+    return "routed" as const;
   };
+  const defaultModelLabel =
+    (models ?? []).find((m) => m.id === defaultModel)?.label ?? null;
 
   // Drag-to-group: optimistic move, reverted on server failure.
   const moveToGroup = async (sessionId: string, projectId: string | null) => {
@@ -435,68 +443,6 @@ export function Launcher() {
   const isEmpty = !sessionsLoading && sessions.length === 0 && !sessionsError;
   const isBooting = sessionsLoading && sessions.length === 0;
 
-  // Examples gallery — shown above the sessions grid whenever bundles exist
-  // (including for a brand-new user with no sessions). SWR iron rule: the list
-  // is populated from the store and never blanks on a refresh error.
-  const examplesBlock =
-    templates.length > 0 ? (
-      <section data-testid="examples-section" className="mb-8">
-        <div className="flex items-center gap-2 mb-3">
-          <Sparkles className="h-3.5 w-3.5 text-primary" />
-          <span className="text-[12.5px] font-semibold text-foreground/90">Examples</span>
-          <span className="text-[11px] text-muted-foreground/50 tabular-nums">
-            {templates.length}
-          </span>
-          <span className="text-[11px] text-muted-foreground/60">
-            — fork a finished design into your own workspace
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {templates.map((t) => (
-            <ExampleCard
-              key={t.id}
-              template={t}
-              selected={selTemplate?.id === t.id}
-              onSelect={() => selectExample(t)}
-              onOpen={() => selectExample(t)}
-            />
-          ))}
-        </div>
-      </section>
-    ) : null;
-
-  // Honest offline (invariant 4 / §3D): an unreachable gallery reads as "unable
-  // to connect" with a Retry, NEVER a silent empty section. Cached templates
-  // always win (the store keeps last-good), so this shows ONLY when the error
-  // left us with nothing to display.
-  const examplesUnavailableBlock =
-    templatesError && templates.length === 0 ? (
-      <section data-testid="examples-unavailable" className="mb-8">
-        <div className="flex items-center gap-2 mb-3">
-          <Sparkles className="h-3.5 w-3.5 text-primary" />
-          <span className="text-[12.5px] font-semibold text-foreground/90">Examples</span>
-        </div>
-        <div className="rounded-lg border border-dashed border-border/70 py-6 px-4 text-center">
-          <p className="text-[12.5px] text-muted-foreground">
-            Couldn&rsquo;t reach the examples gallery.
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-3"
-            data-testid="retry-templates"
-            onClick={() => loadTemplates()}
-          >
-            Retry
-          </Button>
-        </div>
-      </section>
-    ) : null;
-
-  // One gallery slot: the populated list wins; otherwise the honest-offline
-  // panel (or nothing when simply empty/loading). Used in BOTH placements.
-  const galleryBlock = examplesBlock ?? examplesUnavailableBlock;
-
   return (
     <div data-testid="launcher" className="h-full flex bg-surface-0">
       <div className="flex-1 min-w-0 flex flex-col">
@@ -516,62 +462,11 @@ export function Launcher() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search workspaces…"
+              aria-label="Search workspaces"
               className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-surface-1 text-sm outline-none focus:border-primary/50 placeholder:text-muted-foreground/50"
             />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-surface-2">
-              <button
-                type="button"
-                onClick={() => setSort("recent")}
-                className={cn(
-                  "flex items-center gap-1.5 h-7 px-2.5 rounded text-[11.5px]",
-                  sort === "recent"
-                    ? "bg-surface-0 shadow-sm text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Clock className="h-3.5 w-3.5" /> Recent
-              </button>
-              <button
-                type="button"
-                onClick={() => setSort("grouped")}
-                className={cn(
-                  "flex items-center gap-1.5 h-7 px-2.5 rounded text-[11.5px]",
-                  sort === "grouped"
-                    ? "bg-surface-0 shadow-sm text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Layers className="h-3.5 w-3.5" /> Grouped
-              </button>
-            </div>
-            <Button size="sm" className="h-9 px-3.5" onClick={() => startCreate(null)}>
-              <Plus className="h-4 w-4 mr-1.5" /> New session
-            </Button>
-            {/* Open-source chrome: repo + issues, always visible. */}
-            <div className="flex items-center gap-0.5 pl-1 ml-0.5 border-l border-border">
-              <a
-                href={REPO_URL}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="GitHub repository"
-                title="GitHub repository"
-                className="h-8 w-8 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-surface-2"
-              >
-                <Github className="h-4 w-4" />
-              </a>
-              <a
-                href={ISSUES_URL}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="Issues"
-                title="Issues"
-                className="h-8 w-8 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-surface-2"
-              >
-                <CircleDot className="h-4 w-4" />
-              </a>
-            </div>
             <AccountChip />
             <ThemeToggle />
             <Button
@@ -616,186 +511,252 @@ export function Launcher() {
           </div>
         )}
 
-        {/* Content */}
-        {isBooting ? (
-          <div className="flex-1 overflow-y-auto px-6 py-6">
-            <div className="max-w-[860px] w-full mx-auto grid grid-cols-1 md:grid-cols-2 gap-3">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-[86px] rounded-lg" />
-              ))}
-            </div>
-          </div>
-        ) : sessionsError && sessions.length === 0 ? (
-          <div className="flex-1 grid place-items-center px-6 text-center">
-            <div>
-              <p className="text-sm text-muted-foreground">{sessionsError}</p>
-              <Button variant="outline" size="sm" className="mt-3" onClick={() => loadSessions()}>
-                Retry
-              </Button>
-            </div>
-          </div>
-        ) : isEmpty ? (
-          // Signed-out / empty account: sell the project first — identity + what
-          // it is + forkable examples — with the create CTA below, so an empty
-          // account is never a dead end.
-          <div className="flex-1 overflow-y-auto px-6 py-6" onContextMenu={openBgMenu}>
-            <div className="max-w-[860px] w-full mx-auto">
-              <Hero />
-              {galleryBlock}
-              <EmptyLauncher onCreate={() => startCreate(null)} inline />
-              <LandingFooter />
-            </div>
-          </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto px-6 py-6" onContextMenu={openBgMenu}>
-            <div className="max-w-[860px] w-full mx-auto">
-              {/* Signed-in with work: their workspaces come first; the examples
-                  gallery stays available below, and the OSS footer anchors it. */}
-              {filtered.length === 0 ? (
-                <div className="grid place-items-center py-24 text-center">
-                  <div className="w-11 h-11 rounded-xl bg-surface-2 grid place-items-center mb-3">
-                    <Search className="h-5 w-5 text-muted-foreground/60" />
-                  </div>
-                  <div className="text-sm font-medium">No workspaces match &ldquo;{q}&rdquo;</div>
+        {/* Content: start first, then the user's workspaces. */}
+        <div className="flex-1 overflow-y-auto px-6" onContextMenu={openBgMenu}>
+          <div className="max-w-[860px] w-full mx-auto pt-12 pb-6">
+            <section aria-labelledby="launcher-start-heading">
+              <h1
+                id="launcher-start-heading"
+                className="text-[22px] font-semibold tracking-tight"
+              >
+                What are you building?
+              </h1>
+              <p className="mt-1.5 mb-4 text-[13px] text-muted-foreground">
+                Describe a block. The agent writes the spec, RTL and testbench, then lints,
+                simulates and synthesizes it on open tools: Icarus, Verilator, Yosys, OpenROAD.
+              </p>
+              <PromptComposer
+                onStart={startFromPrompt}
+                modelLabel={defaultModelLabel}
+                signInNote={authEnabled && authStatus === "anonymous"}
+              />
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  data-testid="launcher-empty-workspace"
+                  onClick={() => startCreate(null)}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5" /> Empty workspace
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  data-testid="launcher-open-examples"
+                  onClick={() => router.push("/examples")}
+                >
+                  <Sparkles className="h-3.5 w-3.5 mr-1.5" /> Start from an example
+                </Button>
+              </div>
+            </section>
+
+            <section aria-label="Your workspaces" className="mt-12">
+              {isBooting ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {[0, 1, 2, 3].map((i) => (
+                    <Skeleton key={i} className="h-[86px] rounded-lg" />
+                  ))}
+                </div>
+              ) : sessionsError && sessions.length === 0 ? (
+                <div className="py-10 text-center">
+                  <p className="text-sm text-muted-foreground">{sessionsError}</p>
+                  <Button variant="outline" size="sm" className="mt-3" onClick={() => loadSessions()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : isEmpty ? (
+                // No workspaces yet: the composer above IS the empty state; one
+                // quiet line points at the finished examples.
+                <p data-testid="launcher-empty" className="text-[12.5px] text-muted-foreground">
+                  No workspaces yet. Describe a block above, or{" "}
                   <button
                     type="button"
-                    onClick={() => startCreate(null)}
-                    className="mt-2 text-[12px] text-primary hover:underline"
+                    onClick={() => router.push("/examples")}
+                    className="text-primary hover:underline"
                   >
-                    Create one →
+                    open a finished example
+                    <ArrowRight className="inline h-3 w-3 ml-0.5 -mt-px" />
                   </button>
-                </div>
-              ) : sort === "recent" ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filtered.map((s) => cardFor(s, true))}
-                </div>
+                </p>
               ) : (
-                <div className="space-y-7">
-                  {sections.map(({ key, project, list }) => {
-                    if (!project && list.length === 0 && !dragId) return null;
-                    const col = collapsed.has(key);
-                    return (
-                      <div
-                        key={key}
-                        onDragOver={(e) => {
-                          if (dragId) {
-                            e.preventDefault();
-                            setDropTarget(key);
-                          }
-                        }}
-                        onDragLeave={() => setDropTarget((t) => (t === key ? null : t))}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          if (dragId) void moveToGroup(dragId, project?.id ?? null);
-                          setDragId(null);
-                          setDropTarget(null);
-                        }}
-                        className={cn(
-                          "rounded-lg -mx-2 px-2 py-1 transition-colors",
-                          dragId && dropTarget === key && "bg-primary/5 ring-1 ring-primary/30"
-                        )}
-                      >
-                        <div className="flex items-center gap-2 mb-3 group/h">
-                          <button
-                            type="button"
-                            onClick={() => toggleSection(key)}
-                            onContextMenu={project ? (e) => openGroupMenu(e, project) : undefined}
-                            className="flex items-center gap-2 min-w-0"
-                          >
-                            <ChevronDown
-                              className={cn(
-                                "h-3.5 w-3.5 text-muted-foreground/60 transition-transform",
-                                col && "-rotate-90"
-                              )}
-                            />
-                            {project ? (
-                              <span
-                                className="h-2.5 w-2.5 rounded-full"
-                                style={{ background: groupColor(project.id) }}
-                              />
-                            ) : (
-                              <Hash className="h-3.5 w-3.5 text-muted-foreground/60" />
-                            )}
-                            <span className="text-[12.5px] font-semibold text-foreground/90">
-                              {project ? project.name : "Ungrouped"}
-                            </span>
-                            <span className="text-[11px] text-muted-foreground/50 tabular-nums">
-                              {list.length}
-                            </span>
-                          </button>
-                          {project && (
-                            <button
-                              type="button"
-                              aria-label={`Group actions for ${project.name}`}
-                              onClick={(e) => openGroupMenu(e, project)}
-                              className="h-6 w-6 grid place-items-center rounded-md text-muted-foreground opacity-0 group-hover/h:opacity-100 hover:bg-surface-2"
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </button>
+                <>
+                  <div className="flex items-center gap-2 mb-3">
+                    <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Workspaces
+                    </h2>
+                    <span className="text-[11px] text-muted-foreground/50 tabular-nums">
+                      {sessions.length}
+                    </span>
+                    <div className="ml-auto">
+                      <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-surface-2">
+                        <button
+                          type="button"
+                          onClick={() => setSort("recent")}
+                          className={cn(
+                            "flex items-center gap-1.5 h-7 px-2.5 rounded text-[11.5px]",
+                            sort === "recent"
+                              ? "bg-surface-0 shadow-sm text-foreground"
+                              : "text-muted-foreground hover:text-foreground"
                           )}
-                          <button
-                            type="button"
-                            onClick={() => startCreate(project?.name ?? null)}
-                            className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground/70 hover:text-foreground opacity-0 group-hover/h:opacity-100"
+                        >
+                          <Clock className="h-3.5 w-3.5" /> Recent
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSort("grouped")}
+                          className={cn(
+                            "flex items-center gap-1.5 h-7 px-2.5 rounded text-[11.5px]",
+                            sort === "grouped"
+                              ? "bg-surface-0 shadow-sm text-foreground"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <Layers className="h-3.5 w-3.5" /> Grouped
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  {filtered.length === 0 ? (
+                    <div className="grid place-items-center py-24 text-center">
+                      <div className="w-11 h-11 rounded-xl bg-surface-2 grid place-items-center mb-3">
+                        <Search className="h-5 w-5 text-muted-foreground/60" />
+                      </div>
+                      <div className="text-sm font-medium">No workspaces match &ldquo;{q}&rdquo;</div>
+                      <button
+                        type="button"
+                        onClick={() => startCreate(null)}
+                        className="mt-2 text-[12px] text-primary hover:underline"
+                      >
+                        Create one →
+                      </button>
+                    </div>
+                  ) : sort === "recent" ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {filtered.map((s) => cardFor(s, true))}
+                    </div>
+                  ) : (
+                    <div className="space-y-7">
+                      {sections.map(({ key, project, list }) => {
+                        if (!project && list.length === 0 && !dragId) return null;
+                        const col = collapsed.has(key);
+                        return (
+                          <div
+                            key={key}
+                            onDragOver={(e) => {
+                              if (dragId) {
+                                e.preventDefault();
+                                setDropTarget(key);
+                              }
+                            }}
+                            onDragLeave={() => setDropTarget((t) => (t === key ? null : t))}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragId) void moveToGroup(dragId, project?.id ?? null);
+                              setDragId(null);
+                              setDropTarget(null);
+                            }}
+                            className={cn(
+                              "rounded-lg -mx-2 px-2 py-1 transition-colors",
+                              dragId && dropTarget === key && "bg-primary/5 ring-1 ring-primary/30"
+                            )}
                           >
-                            <Plus className="h-3 w-3" /> Add
-                          </button>
-                        </div>
-                        {!col &&
-                          (list.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-border/70 py-6 text-center text-[11px] text-muted-foreground/60">
-                              Drop a workspace here, or{" "}
+                            <div className="flex items-center gap-2 mb-3 group/h">
+                              <button
+                                type="button"
+                                onClick={() => toggleSection(key)}
+                                onContextMenu={project ? (e) => openGroupMenu(e, project) : undefined}
+                                className="flex items-center gap-2 min-w-0"
+                              >
+                                <ChevronDown
+                                  className={cn(
+                                    "h-3.5 w-3.5 text-muted-foreground/60 transition-transform",
+                                    col && "-rotate-90"
+                                  )}
+                                />
+                                {project ? (
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ background: groupColor(project.id) }}
+                                  />
+                                ) : (
+                                  <Hash className="h-3.5 w-3.5 text-muted-foreground/60" />
+                                )}
+                                <span className="text-[12.5px] font-semibold text-foreground/90">
+                                  {project ? project.name : "Ungrouped"}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground/50 tabular-nums">
+                                  {list.length}
+                                </span>
+                              </button>
+                              {project && (
+                                <button
+                                  type="button"
+                                  aria-label={`Group actions for ${project.name}`}
+                                  onClick={(e) => openGroupMenu(e, project)}
+                                  className="h-6 w-6 grid place-items-center rounded-md text-muted-foreground opacity-0 group-hover/h:opacity-100 hover:bg-surface-2"
+                                >
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => startCreate(project?.name ?? null)}
-                                className="text-primary hover:underline"
+                                className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground/70 hover:text-foreground opacity-0 group-hover/h:opacity-100"
                               >
-                                add one
+                                <Plus className="h-3 w-3" /> Add
                               </button>
                             </div>
-                          ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              {list.map((s) => cardFor(s, false))}
-                            </div>
-                          ))}
-                      </div>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPrompt({
-                        title: "New group",
-                        placeholder: "group name",
-                        cta: "Create",
-                        onConfirm: (v) => {
-                          createGroupGated(v);
-                          setPrompt(null);
-                        },
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground/70 hover:text-foreground"
-                  >
-                    <FolderPlus className="h-3.5 w-3.5" /> New group
-                  </button>
-                </div>
+                            {!col &&
+                              (list.length === 0 ? (
+                                <div className="rounded-lg border border-dashed border-border/70 py-6 text-center text-[11px] text-muted-foreground/60">
+                                  Drop a workspace here, or{" "}
+                                  <button
+                                    type="button"
+                                    onClick={() => startCreate(project?.name ?? null)}
+                                    className="text-primary hover:underline"
+                                  >
+                                    add one
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                  {list.map((s) => cardFor(s, false))}
+                                </div>
+                              ))}
+                          </div>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrompt({
+                            title: "New group",
+                            placeholder: "group name",
+                            cta: "Create",
+                            onConfirm: (v) => {
+                              createGroupGated(v);
+                              setPrompt(null);
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground/70 hover:text-foreground"
+                      >
+                        <FolderPlus className="h-3.5 w-3.5" /> New group
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
-              {galleryBlock && <div className="mt-10">{galleryBlock}</div>}
-              <LandingFooter />
-            </div>
+            </section>
+            <LandingFooter />
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Right-hand slide-over — a template preview OR the session thread drawer
-          (mutually exclusive; one lazy hydration for the selected item only). */}
-      {selTemplate ? (
-        <TemplatePreview
-          template={selTemplate}
-          onClose={() => setSelTemplate(null)}
-          onFork={forkExample}
-        />
-      ) : selected ? (
+      {/* Right-hand slide-over — the selected session's thread drawer. */}
+      {selected ? (
         <ThreadDrawer
           session={selected}
           groupName={groupNameOf(selected.project_id)}
@@ -833,30 +794,6 @@ export function Launcher() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function EmptyLauncher({ onCreate, inline = false }: { onCreate: () => void; inline?: boolean }) {
-  return (
-    <div className={cn(inline ? "py-10 grid place-items-center" : "flex-1 grid place-items-center px-6")}>
-      <div className="max-w-[380px] text-center">
-        <div className="mx-auto w-16 h-16 rounded-2xl bg-primary/10 border border-primary/20 grid place-items-center mb-5 relative">
-          <Folder className="h-7 w-7 text-primary" />
-          <div className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-lg bg-primary text-primary-foreground grid place-items-center shadow-sm">
-            <Plus className="h-3.5 w-3.5" />
-          </div>
-        </div>
-        <h1 className="text-lg font-semibold tracking-tight">No workspaces yet</h1>
-        <p className="text-[13px] text-muted-foreground mt-1.5">
-          Create one to start designing with the agent.
-        </p>
-        <div className="mt-5">
-          <Button className="h-10 px-5" onClick={onCreate}>
-            <Plus className="h-4 w-4 mr-1.5" /> New session
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }
