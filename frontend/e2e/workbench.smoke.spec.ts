@@ -963,7 +963,7 @@ test("bare /w/{sid} opens the Agent view; the toggle reaches the IDE", async ({ 
 // rail is a closed-by-default overlay (☰/⌘O); the artifact panel is an
 // animated split whose home tab is the Runs/Files Index. NO command palette
 // (⌘K falls through); the mode toggle routes back to the IDE with the dock.
-test("agent shell: header + Index panel + nav rail, no ⌘K palette, file→tab, toggle → IDE", async ({ page }) => {
+test("agent shell: header + Index panel + nav rail, file→tab, toggle → IDE", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo?view=agent");
 
@@ -987,8 +987,8 @@ test("agent shell: header + Index panel + nav rail, no ⌘K palette, file→tab,
   await expect(page.getByTestId("agent-file-alu.v")).toBeVisible();
   await expect(page.getByTestId("agent-file-cpu_tb.v")).toBeVisible();
 
-  // ⌘K must NOT open a palette here (prompt + view only).
-  await page.keyboard.press("ControlOrMeta+k");
+  // The agent shell mounts no palette of its own (prompt + view only); ⌘K
+  // here routes to the IDE — see "⌘K in the Agent view switches to the IDE".
   await expect(page.getByPlaceholder("Run a command…")).toHaveCount(0);
 
   // Index file click → a code tab opens; "Back to index" returns home.
