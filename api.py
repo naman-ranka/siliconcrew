@@ -453,35 +453,20 @@ async def lifespan(app: FastAPI):
         print("[API] Hosted mode: initializing remote MCP server integration")
         from mcp_server import RTLDesignMCPServer
         mcp_server = RTLDesignMCPServer(codex_tools=True)
-        mcp_app, mcp_transport = mcp_server.get_http_app()
+        mcp_app, mcp_session_manager = mcp_server.get_http_app()
 
         # Store them on app.state
         app.state.mcp_server = mcp_server
-        app.state.mcp_transport = mcp_transport
+        app.state.mcp_session_manager = mcp_session_manager
 
-        # Enter the connection context
-        mcp_conn_context = mcp_transport.connect()
-        streams = await mcp_conn_context.__aenter__()
-
-        # Start the MCP server processing task.
-        # stateless=True MUST match get_http_app()'s session-less transport
-        # (mcp_session_id=None): the default leaves the long-lived ServerSession
-        # NotInitialized, so a client reusing its connection after a Cloud Run
-        # revision swap (no re-handshake) hits the SDK's pre-init guard, which
-        # its receive loop blanket-maps to -32602 "Invalid request parameters"
-        # — the bad-argument lie of F9c, and the reason every deploy broke the
-        # claude.ai connector until a manual reconnect (F15). See
-        # tests/test_mcp_preinit_error_mapping.py for the mechanism.
-        mcp_task = asyncio.create_task(
-            mcp_server.server.run(
-                streams[0],
-                streams[1],
-                mcp_server.server.create_initialization_options(),
-                stateless=True,
-            )
-        )
-        app.state.mcp_task = mcp_task
-        app.state.mcp_conn_context = mcp_conn_context
+        # Hold the stateless request handler open for the app's lifetime. It
+        # serves 2026-07-28 clients (no session, no handshake) and 2025-era
+        # clients statelessly, so a client reusing its connection after a
+        # Cloud Run revision swap is answered instead of refused (F9c/F15).
+        # See tests/test_mcp_stateless_http.py.
+        mcp_run_context = mcp_session_manager.run()
+        await mcp_run_context.__aenter__()
+        app.state.mcp_run_context = mcp_run_context
 
     yield
 
@@ -505,13 +490,9 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         print(f"[ERROR] shutdown workspace drain failed: {exc}")
     await close_checkpointer()
-    if hasattr(app.state, "mcp_task"):
+    if hasattr(app.state, "mcp_run_context"):
         print("[API] Stopping remote MCP server...")
-        app.state.mcp_task.cancel()
-        from contextlib import suppress
-        with suppress(asyncio.CancelledError):
-            await app.state.mcp_task
-        await app.state.mcp_conn_context.__aexit__(None, None, None)
+        await app.state.mcp_run_context.__aexit__(None, None, None)
 
 
 # =============================================================================
@@ -559,8 +540,8 @@ if get_settings().hosted:
 
     async def handle_mcp_asgi(scope, receive, send):
         parent_app_state = scope["app"].state.parent_app_state
-        transport = parent_app_state.mcp_transport
-        await transport.handle_request(scope, receive, send)
+        session_manager = parent_app_state.mcp_session_manager
+        await session_manager.handle_request(scope, receive, send)
 
     mcp_subapp = Starlette(
         debug=False,

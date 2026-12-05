@@ -441,9 +441,9 @@ def test_command_tool_runs_through_the_catalog_validation(tmp_path, ws, engine, 
 
 FAKE_SERVER = '''
 import os
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("fake-eda")
+mcp = MCPServer("fake-eda")
 
 @mcp.tool()
 def count_modules(filename: str) -> str:
@@ -635,9 +635,9 @@ def test_nullable_mcp_arguments_keep_their_null(tmp_path, ws):
     """, {"server.py": '''
         import json
         from typing import Optional
-        from mcp.server.fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
 
-        mcp = FastMCP("nul")
+        mcp = MCPServer("nul")
 
         @mcp.tool()
         def echo(a: Optional[str], b: str = "keep") -> str:
@@ -650,3 +650,18 @@ def test_nullable_mcp_arguments_keep_their_null(tmp_path, ws):
     sync_lock(load_manifest(d), timeout=60)
     tool = next(t for t in load_registry(user_root=user).tools() if t.name == "nul_echo")
     assert json.loads(tool.func(a=None, b=None)) == {"a": None, "b": "keep"}
+
+
+def test_tool_digest_is_taken_over_the_wire_form():
+    """Locks pin a digest of the tool as the WIRE shows it (camelCase
+    ``inputSchema``). mcp 2.x models dump snake_case attributes unless asked
+    for aliases, which would silently change every digest and refuse every
+    tool locked before the SDK upgrade."""
+    from mcp.types import Tool
+    from src.plugins.mcp_proxy import tool_digest
+
+    schema = {"type": "object", "properties": {"f": {"type": "string"}}}
+    wire = {"name": "t", "description": "d", "inputSchema": schema}
+    dumped = Tool(name="t", description="d", inputSchema=schema).model_dump(
+        mode="json", by_alias=True, exclude_none=True)
+    assert tool_digest(dumped) == tool_digest(wire)
