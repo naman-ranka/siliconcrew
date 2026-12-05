@@ -60,13 +60,17 @@ def test_a_newer_early_stopped_flow_does_not_hide_a_timing_pass(tmp_path):
     assert any(n.startswith("synth_0002:") and "flow stopped at place" in n for n in row["newer"])
 
 
-def test_a_newer_verdict_none_does_not_shadow_and_is_surfaced(tmp_path):
+def test_a_newer_synth_verdict_none_holds_the_row_and_the_older_pass_is_history(tmp_path):
+    # Review 2, finding 4 changed this test's intent: it used to pin the old
+    # fallback (an older synthesis run's pass stayed "current" over the newest
+    # netlist's undecidable timing). The newest synthesis run that reached the
+    # check holds the row; the older pass is listed as an earlier result.
     ws = str(tmp_path)
     seed.seed_synth(ws, "synth_0001", finished_at=seed.iso(0))
     seed.seed_synth(ws, "synth_0002", finished_at=seed.iso(30), finish=seed.CLAMPED_ONLY_FINISH)
     row = _row(design_report(ws), "timing")
-    assert row["run_id"] == "synth_0001" and row["verdict"] == "pass"
-    assert any(n.startswith("synth_0002: no verdict") for n in row["newer"])
+    assert row["run_id"] == "synth_0002" and row["verdict"] == "none" and "clamp" in row["detail"]
+    assert any(n.startswith("synth_0001: pass") for n in row["earlier"])
 
 
 def test_with_no_real_verdict_the_newest_none_is_shown_with_its_reason(tmp_path):

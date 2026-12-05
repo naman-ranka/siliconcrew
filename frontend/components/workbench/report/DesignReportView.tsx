@@ -290,6 +290,15 @@ export function DesignReportView({
                     ))}
                   </ul>
                 ) : null}
+                {c.earlier && c.earlier.length > 0 ? (
+                  <ul className="mb-1.5 ml-[26px] space-y-0.5" data-testid="report-earlier">
+                    {c.earlier.map((n) => (
+                      <li key={n} className="text-[11px] text-muted-foreground">
+                        earlier result, not the newest synthesis run · {n}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </div>
             );
           })}

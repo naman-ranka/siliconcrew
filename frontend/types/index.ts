@@ -293,6 +293,9 @@ export interface DesignReportCheckRow {
   freshness_reason: string | null;
   /** Newer runs that reached this check and gave no verdict. */
   newer: string[];
+  /** Real verdicts of older synthesis runs (or their re-times) that no longer
+   *  describe the newest netlist; older backends omit it. */
+  earlier?: string[];
 }
 
 export interface RecordBrief {

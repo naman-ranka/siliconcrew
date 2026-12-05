@@ -164,3 +164,36 @@ def test_cited_file_over_the_hash_cap_is_judged_by_size_and_mtime(tmp_path, monk
     file_ops.write_file(ws, "big.log", "0123456789abcdef-and-more\n")
     rep = design_report(ws)
     assert _file_ev(rep, "big.log")["state_now"] == "changed" and rep["notes"][0]["outdated"]
+
+
+# ---- finding 4: the newest synthesis run that reached a check holds its row ----
+
+def _clamped_newest(ws):
+    seed.seed_design(ws)
+    inp = ["rtl/demo.v"]
+    seed.seed_synth(ws, "synth_0001", finished_at=seed.iso(1), inputs=inp,
+                    auto_checks={"constraints": "pass", "timing": "pass", "signoff": "pass"})
+    seed.seed_synth(ws, "synth_0002", finished_at=seed.iso(5), inputs=inp, finish=seed.CLAMPED_ONLY_FINISH,
+                    meta={"clock_period_ns": 5.0, "effective_clock_period_ns": 5.0},
+                    auto_checks={"constraints": "pass", "signoff": "pass"})
+
+
+def test_newest_synth_with_no_verdict_is_shown_and_the_older_pass_is_history(tmp_path):
+    ws = str(tmp_path)
+    _clamped_newest(ws)
+    row = _row(design_report(ws), "timing")
+    assert (row["run_id"], row["verdict"], row["freshness"]) == ("synth_0002", "none", None)
+    assert "clamp" in row["detail"]
+    assert [n.split(":")[0] for n in row["earlier"]] == ["synth_0001"]
+
+
+def test_failing_sta_of_the_newest_synth_holds_the_row(tmp_path):
+    ws = str(tmp_path)
+    _clamped_newest(ws)
+    seed.seed_sta(ws, "synth_0002", "sta_0001", setup=-1.2, hold=0.1)
+    rep = design_report(ws)
+    row = _row(rep, "timing")
+    assert (row["run_id"], row["verdict"]) == ("synth_0002.sta_0001", "fail")
+    assert "not the newest synthesis run" not in json.dumps(rep["checks"]).replace(
+        "earlier result", "")  # the false label is gone
+    assert any(n.startswith("synth_0001: pass") for n in row["earlier"])

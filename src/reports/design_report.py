@@ -139,7 +139,19 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
     rows: List[Dict[str, Any]] = []
     for (cid, subject), cands in groups.items():
         cands.sort(key=lambda rc: _when(rc[0]), reverse=True)
-        chosen = next((rc for rc in cands if rc[1].verdict in _REAL), cands[0])
+        earlier: List[Tuple[Result, Check]] = []
+        head = holders.get(cid)
+        held = next(((hr, hc) for hr, hc in cands if hr.id == head), None)
+        if held is not None:
+            # The newest synthesis run that reached this check and its STA
+            # re-times speak for the design; an older run's verdict is history,
+            # never promoted over it (it is listed under the row instead).
+            lineage = [(xr, xc) for xr, xc in cands
+                       if xr.id == head or (xr.kind == "sta" and xr.parent_id == head)
+                       or (xr.kind not in ("synth", "sta") and _when(xr) >= _when(held[0]))]
+            earlier = [(xr, xc) for xr, xc in cands if (xr, xc) not in lineage and xc.verdict in _REAL]
+            cands = lineage
+        chosen = next((rc for rc in cands if rc[1].verdict in _REAL), held or cands[0])
         r, c = chosen
         # A newer run that reached this check and gave no verdict does not
         # replace a real one; it is said out loud under the row.
@@ -160,6 +172,10 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
             "detail": c.detail, "source": c.source,
             "run_id": r.id, "kind": r.kind, "finished_at": r.finished_at or r.started_at,
             "freshness": state, "freshness_reason": reason, "newer": notes,
+            # Real verdicts from older synthesis runs (or their re-times) that
+            # no longer describe the newest netlist: history, said out loud.
+            "earlier": [f"{er.id}: {ec.verdict}" + (f" ({ec.detail})" if ec.detail else "")
+                        for er, ec in earlier][:3],
         })
     core_order = {cid: i for i, (cid, _) in enumerate(CORE_CHECKS)}
     rows.sort(key=lambda row: (core_order.get(row["id"], len(core_order)), row["id"], row["subject"] or ""))
@@ -167,20 +183,17 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
 
 
 def _synth_holders(results: List[Result]) -> Dict[str, str]:
-    """``{check id: synth run id}``: the newest synthesis run that gave a real
-    verdict on that check about the whole design. When no run ever gave one
-    (every timing check so far was undecidable), the newest run that reached
-    the check at all, so an STA can still settle it on THAT netlist."""
+    """``{check id: synth run id}``: the newest synthesis run that REACHED that
+    check about the whole design, whatever its verdict (``none`` included: a
+    clamped slack on the newest netlist is still the newest netlist). Only that
+    run and its STA re-times can hold the row; an older run's verdict is about
+    a netlist the design no longer is."""
     synths = sorted((r for r in results if r.kind == "synth" and r.status in ("passed", "failed")),
                     key=_when, reverse=True)
     out: Dict[str, str] = {}
-    for real_only in (True, False):
-        for r in synths:
-            for c in r.checks:
-                if c.scope != "design" or c.id in out:
-                    continue
-                if real_only and c.verdict not in _REAL:
-                    continue
+    for r in synths:
+        for c in r.checks:
+            if c.scope == "design" and c.id not in out:
                 out[c.id] = r.id
     return out
 
