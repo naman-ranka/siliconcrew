@@ -261,6 +261,12 @@ def _waveform_availability(workspace: str, run: Dict[str, Any], example_fork: bo
     return {"available": False, "reason": "not_included" if example_fork else "missing"}
 
 
+def is_gds_path(path: str) -> bool:
+    """THE rule for "is this file a GDS layout" — case-insensitive, shared by
+    run layout availability and GET /layouts so they can never disagree."""
+    return path.lower().endswith(".gds")
+
+
 def _layout_availability(workspace: str, run_id: Optional[str], split_paths: List[str]) -> Dict[str, Any]:
     """Does this synth run have a GDS on disk RIGHT NOW? Same rule the layout
     viewer resolves with (a ``.gds`` under ``synth_runs/<run_id>/``).
@@ -272,10 +278,10 @@ def _layout_availability(workspace: str, run_id: Optional[str], split_paths: Lis
         return {"available": False, "reason": "not_produced"}
     run_dir = os.path.join(workspace, "synth_runs", run_id)
     for _root, _dirs, files in os.walk(run_dir):
-        if any(f.lower().endswith(".gds") for f in files):
+        if any(is_gds_path(f) for f in files):
             return {"available": True, "reason": None}
     prefix = f"synth_runs/{run_id}/"
-    if any(p.startswith(prefix) and p.lower().endswith(".gds") for p in split_paths):
+    if any(p.startswith(prefix) and is_gds_path(p) for p in split_paths):
         return {"available": False, "reason": "not_fetched"}
     return {"available": False, "reason": "not_produced"}
 

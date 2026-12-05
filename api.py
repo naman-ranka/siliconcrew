@@ -64,7 +64,7 @@ from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.actor_context import set_actor
 from src.tools.synthesis_manager import get_run_dir, list_synthesis_runs
 from src.tools import manifest as manifest_mod
-from src.api.actions import build_actions_router
+from src.api.actions import build_actions_router, is_gds_path
 from src.api import workspace_fs
 from src.utils import skills as skills_mod
 from src.utils import templates as templates_mod
@@ -3026,7 +3026,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
         gds_files = []
         for root, dirs, files in os.walk(workspace):
             for f in files:
-                if f.endswith(".gds"):
+                if is_gds_path(f):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)
                     gds_files.append(rel_path)
 
@@ -3039,7 +3039,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
                     manifest = json.load(mf)
                 for entry in (manifest.get("files") or []):
                     rel = entry.get("path") or ""
-                    if not rel.lower().endswith(".gds"):
+                    if not is_gds_path(rel):
                         continue
                     if not os.path.isfile(os.path.join(workspace, rel.replace("/", os.sep))):
                         missing_binaries.append(rel)

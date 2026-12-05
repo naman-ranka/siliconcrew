@@ -140,6 +140,32 @@ def test_synth_run_without_gds_is_not_produced(tmp_path):
     assert synth and synth[0]["layout"] == {"available": False, "reason": "not_produced"}
 
 
+def test_run_layout_and_layouts_endpoint_agree_on_gds_case(tmp_path, monkeypatch):
+    """One rule for "is a GDS": a run whose only layout is `top.GDS` must not be
+    'available' in the run list yet absent from GET /layouts (dead Open)."""
+    import asyncio
+    import api
+
+    c, ws = _client(tmp_path)
+    run_dir = os.path.join(ws, "synth_runs", "synth_0001")
+    os.makedirs(run_dir)
+    with open(os.path.join(run_dir, "run_meta.json"), "w") as f:
+        json.dump({"run_id": "synth_0001", "status": "completed", "top_module": "x"}, f)
+    with open(os.path.join(run_dir, "top.GDS"), "w") as f:
+        f.write("GDS")
+    with open(os.path.join(ws, "synth_runs", "index.json"), "w") as f:
+        json.dump({"runs": [{"run_id": "synth_0001", "status": "completed",
+                             "updated_at": "2026-12-01T00:00:00+00:00"}], "jobs": []}, f)
+    runs = c.get(f"/api/workspace/{SID}/runs").json()["runs"]
+    synth = [r for r in runs if r["id"] == "synth_0001"][0]
+
+    monkeypatch.setattr(api, "_resolve_workspace", lambda sid: ws)
+    body = asyncio.run(api.list_layout_files(SID, None))
+    listed = "synth_runs/synth_0001/top.GDS" in [p.replace(os.sep, "/") for p in body["layouts"]]
+    assert synth["layout"]["available"] is True
+    assert listed is True
+
+
 def test_run_report_lists_a_waveform_only_when_the_vcd_exists(tmp_path):
     """The run report's Artifacts row is another "Open waveform" entry point."""
     from src.reports.adapters import sim_result
