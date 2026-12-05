@@ -10,6 +10,7 @@ import {
   qualifierShown,
   rowStaleReason,
   staleReasonsByRun,
+  sourceSuffix,
   staleSummary,
   verdictMeta,
 } from "./format";
@@ -215,7 +216,9 @@ export function DesignReportView({
                       )}
                     >
                       {c.verdict === "none" ? `${v.label}${c.detail ? `: ${c.detail}` : ""}` : c.detail}
-                      {c.source ? <span className="text-muted-foreground/60"> · {c.source}</span> : null}
+                      {sourceSuffix(c.detail, c.source) ? (
+                        <span className="text-muted-foreground/60"> · {sourceSuffix(c.detail, c.source)}</span>
+                      ) : null}
                     </span>
                     {inline ? (
                       <span className="basis-full text-[11px] text-status-warn/90" data-testid="row-stale-reason">

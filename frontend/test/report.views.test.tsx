@@ -169,13 +169,19 @@ describe("ResultView", () => {
     expect(within(findings).getByText("MULTIDRIVEN")).toBeInTheDocument();
   });
 
-  it("artifacts open existing viewers; the output tail is collapsed", () => {
+  it("artifacts open existing viewers; a short output tail is open, a long one collapsed", () => {
     renderResult(clone(RUN_SIM));
     const arts = screen.getByTestId("result-artifacts");
     fireEvent.click(within(arts).getByText("w.vcd"));
     expect(useWorkbenchUiStore.getState().perSession["s1"].openTabs).toContain("wave:sim_0001");
-    const details = screen.getByTestId("result-output") as HTMLDetailsElement;
-    expect(details.open).toBe(false);
+    expect((screen.getByTestId("result-output") as HTMLDetailsElement).open).toBe(true);
+  });
+
+  it("a long output tail starts collapsed", () => {
+    const r = clone(RUN_SIM);
+    r.result.output_tail = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+    renderResult(r);
+    expect((screen.getByTestId("result-output") as HTMLDetailsElement).open).toBe(false);
   });
 
   it("a failed run's note is shown as its reason", () => {
@@ -258,5 +264,66 @@ describe("ReportArtifact (tab wrapper)", () => {
     render(<ReportArtifact recordId="lint-00000000" />);
     expect(screen.getByText("Couldn't load the report of lint-00000000")).toBeInTheDocument();
     expect(screen.getByText("Run lint-00000000 not found.")).toBeInTheDocument();
+  });
+});
+
+describe("ResultView reads like a run report", () => {
+  it("step durations, relative time with the absolute one in the title", () => {
+    const r = clone(RUN_SYNTH);
+    r.result.steps[0].elapsed_sec = 12;
+    renderResult(r);
+    expect(screen.getByTestId(`step-${r.result.steps[0].id}`)).toHaveTextContent(/passed · 12s/);
+    const when = screen.getByTestId("result-when");
+    expect(when).toHaveTextContent(/finished \d+[smhd] ago/);
+    expect(when.getAttribute("title")).toBeTruthy();
+  });
+
+  it("artifacts with a viewer are an explicit Open action", () => {
+    renderResult(clone(RUN_SYNTH));
+    const open = screen.getAllByTestId(/artifact-open-/);
+    expect(open.length).toBeGreaterThan(0);
+    for (const b of open) expect(b).toHaveTextContent("Open");
+  });
+
+  it("no checks: one quiet line, no Checks section", () => {
+    const r = clone(RUN_LINT);
+    r.result.checks = [];
+    renderResult(r);
+    expect(screen.getAllByText("This tool reports no pass/fail check.")).toHaveLength(1);
+    expect(screen.queryByTestId("result-checks")).toBeNull();
+  });
+
+  it("bookkeeping qualifiers ('last of 8') are hidden", () => {
+    const r = clone(RUN_LINT);
+    r.result.metrics = [{ id: "cells", label: "Cells", value: 297, unit: "", qualifier: "last of 8", source: "yosys_stat" }];
+    renderResult(r);
+    expect(screen.queryByText("last of 8")).toBeNull();
+  });
+
+  it("says whether this record is the one the design report shows", () => {
+    const dr = clone(DESIGN_REPORT);
+    useStore.setState({ designReport: { status: "ready", data: dr, error: null, fetchedAt: 1 } });
+    const lintRow = dr.checks.find((c) => c.id === "lint")!;
+    const r = clone(RUN_LINT);
+    r.result.id = lintRow.run_id;
+    renderResult(r);
+    expect(screen.getByTestId("result-placement")).toHaveTextContent("Shown in the design report as: Lint");
+  });
+
+  it("an older record names the newer one the design report shows instead", () => {
+    const dr = clone(DESIGN_REPORT);
+    const lintRow = dr.checks.find((c) => c.id === "lint")!;
+    lintRow.finished_at = "2099-01-01T00:00:00Z";
+    useStore.setState({ designReport: { status: "ready", data: dr, error: null, fetchedAt: 1 } });
+    const r = clone(RUN_LINT);
+    r.result.id = "lint-00000001";
+    renderResult(r);
+    const p = screen.getByTestId("result-placement");
+    expect(p).toHaveTextContent(`Not the result shown in the design report (newer: ${lintRow.run_id})`);
+  });
+
+  it("without a loaded design report it says nothing about placement (no fetch)", () => {
+    renderResult(clone(RUN_LINT));
+    expect(screen.queryByTestId("result-placement")).toBeNull();
   });
 });

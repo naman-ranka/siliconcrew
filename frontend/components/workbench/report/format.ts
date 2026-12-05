@@ -266,3 +266,43 @@ export function staleSummary(report: DesignReport): StaleSummary {
     .sort((a, b) => b.count - a.count);
   return { shared, total };
 }
+
+/** " · iverilog" after a detail that already says "iverilog" is noise. */
+export function sourceSuffix(detail: string | null | undefined, source: string | null | undefined): string | null {
+  if (!source) return null;
+  if (detail && detail.toLowerCase().includes(source.toLowerCase())) return null;
+  return source;
+}
+
+/** Output tails this short are shown open; longer ones start collapsed. */
+export const OUTPUT_OPEN_MAX_LINES = 12;
+export function outputStartsOpen(tail: string | null | undefined): boolean {
+  if (!tail) return false;
+  return tail.replace(/\n+$/, "").split("\n").length <= OUTPUT_OPEN_MAX_LINES;
+}
+
+/** Where (if anywhere) this record shows up in the design report.
+ *  `held`: labels of the rows/blocks it currently provides.
+ *  `instead`: for its own checks not shown, the run whose result is shown. */
+export function designReportPlacement(
+  report: DesignReport | null | undefined,
+  recordId: string,
+  recordFinishedAt: string | null | undefined,
+  checkIds: string[]
+): { held: string[]; instead: { runId: string; newer: boolean }[] } | null {
+  if (!report) return null;
+  const held: string[] = [];
+  for (const c of report.checks) if (c.run_id === recordId) held.push(c.subject ? `${c.label} (${c.subject})` : c.label);
+  for (const s of report.spec) if (s.run_id === recordId) held.push(s.label);
+  if (report.metrics?.run_id === recordId) held.push("Metrics");
+  const mine = parseUtc(recordFinishedAt);
+  const seen = new Set<string>();
+  const instead: { runId: string; newer: boolean }[] = [];
+  for (const c of report.checks) {
+    if (!checkIds.includes(c.id) || c.run_id === recordId || seen.has(c.run_id)) continue;
+    seen.add(c.run_id);
+    const theirs = parseUtc(c.finished_at);
+    instead.push({ runId: c.run_id, newer: mine != null && theirs != null ? theirs > mine : true });
+  }
+  return { held, instead };
+}
