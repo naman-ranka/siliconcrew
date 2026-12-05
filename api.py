@@ -1244,7 +1244,12 @@ async def codex_models(identity: Identity = Depends(get_identity)):
 # MODELS ENDPOINT (availability from usable provider keys; tenant-scoped)
 # =============================================================================
 
-_PROVIDER_ENV = {"gemini": "GOOGLE_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_PROVIDER_ENV = {
+    "gemini": "GOOGLE_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "xai": "XAI_API_KEY",
+}
 
 
 def _usable_providers(identity: Identity) -> set:

@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-type ProviderId = "anthropic" | "openai" | "gemini";
+type ProviderId = "anthropic" | "openai" | "gemini" | "xai";
 
 const PROVIDERS: {
   id: ProviderId;
@@ -43,6 +43,7 @@ const PROVIDERS: {
   { id: "anthropic", label: "Anthropic", env: "ANTHROPIC_API_KEY", console: "https://console.anthropic.com/settings/keys", hint: "Starts with sk-ant-" },
   { id: "openai", label: "OpenAI", env: "OPENAI_API_KEY", console: "https://platform.openai.com/api-keys", hint: "Starts with sk-" },
   { id: "gemini", label: "Google (Gemini)", env: "GOOGLE_API_KEY", console: "https://aistudio.google.com/apikey", hint: "Google AI Studio key" },
+  { id: "xai", label: "xAI (Grok)", env: "XAI_API_KEY", console: "https://console.x.ai", hint: "Starts with xai-" },
 ];
 
 type Mode = "loading" | "signin" | "self_host" | "vault_off" | "hosted" | "error";

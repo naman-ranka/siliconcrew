@@ -110,7 +110,7 @@ class _LoginJob:
             "CODEX_HOME": str(self.home),
             "CODEX_SQLITE_HOME": str(self.sqlite_home),
             # Scrub other providers' keys so the login is unambiguously ChatGPT.
-            "OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": "", "GOOGLE_API_KEY": "",
+            "OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": "", "GOOGLE_API_KEY": "", "XAI_API_KEY": "",
         }
         return Codex(CodexConfig(env=env))
 

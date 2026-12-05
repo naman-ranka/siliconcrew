@@ -35,6 +35,9 @@ PRICING = {
     "claude-opus-4-8": {"input": 5.00, "output": 25.00},
     "claude-sonnet-5": {"input": 3.00, "output": 15.00},
     "claude-haiku-4-5": {"input": 1.00, "output": 5.00},
+    # xAI (per 1M tokens for prompts under 200k; xAI bills larger prompts at 2x)
+    "grok-4.7": {"input": 2.00, "output": 6.00},
+    "grok-4.3": {"input": 1.25, "output": 2.50},
     # Previous generation (kept for threads that still pin them)
     "gpt-5-mini": {"input": 0.30, "output": 2.50},
     "gpt-5.4": {"input": 2.00, "output": 12.00},
@@ -80,9 +83,14 @@ CATALOG = [
      "tier": "balanced", "hint": "Previous-generation Sonnet."},
     {"id": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "provider": "anthropic",
      "tier": "fast", "hint": "Fastest Anthropic model for routine tasks."},
+    # xAI (verified against docs.grok.com/docs/models 2026-12)
+    {"id": "grok-4.7", "label": "Grok 4.7", "provider": "xai",
+     "tier": "capable", "hint": "xAI flagship for reasoning and coding."},
+    {"id": "grok-4.3", "label": "Grok 4.3", "provider": "xai",
+     "tier": "balanced", "hint": "Lower-cost Grok for everyday RTL work."},
 ]
 
-PROVIDER_LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google"}
+PROVIDER_LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "xai": "xAI"}
 
 
 # Codex runtime model registry — maintained SEPARATELY from CATALOG (the
