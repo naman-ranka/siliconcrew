@@ -147,6 +147,11 @@ class Freshness:
             return STALE, f"{parent.id} is stale ({p_reason})"
         if state == STALE:
             return state, reason
+        if result.inputs.files is not None and not result.inputs.files:
+            # Recorded, and empty: everything this run read came from its
+            # parent's results (an STA re-times the parent's netlist), so it
+            # is exactly as fresh as the parent.
+            return p_state, (f"{parent.id}: {p_reason}" if p_reason else "")
         if p_state == UNVERIFIED and result.kind != "synth":
             # The child's own inputs may be fine, but what it ran ON is unknown.
             return UNVERIFIED, f"{parent.id}: {p_reason}"

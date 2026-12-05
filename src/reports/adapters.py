@@ -82,23 +82,29 @@ def _timing_detail(m: Dict[str, Any], clock: Any) -> str:
 
 
 def _no_timing_reason(m: Dict[str, Any]) -> str:
+    if "no constrained timing paths" in str(m.get("timing_note") or ""):
+        return ("the design has no constrained timing paths (the report reads INF): "
+                "slack is undefined, not merely unknown")
     if _num(m.get("worst_slack_ns")) is None and _num(m.get("wns_ns")) is not None:
         return ("the reports carry no worst-slack line, and ORFS clamps a positive "
                 "WNS to 0, so the margin cannot be judged")
     return "the reports carry no slack to judge"
 
 
-def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str) -> List[Check]:
+def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str,
+                  timing_fail_note: str = "") -> List[Check]:
     auto = item.get("auto_checks") or {}
     m = item.get("summary_metrics") or {}
     max_stage = meta.get("max_stage") or meta.get("retry_max_stage") or "finish"
     reached_finish = max_stage == "finish"
     stage = item.get("current_stage")
+    notes = item.get("check_notes") or ""
     out: List[Check] = []
     if status == "running":
         return out  # a running flow has concluded nothing yet
 
-    def add(cid: str, label: str, detail_pass: str, none_reason: str, source: Optional[str] = None):
+    def add(cid: str, label: str, detail_pass: str, none_reason: str,
+            source: Optional[str] = None, detail_fail: str = ""):
         raw = auto.get(cid)
         if raw is None:
             return
@@ -108,7 +114,9 @@ def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str) -> Li
         elif verdict == "pass":
             detail = detail_pass
         else:
-            detail = detail_pass or (item.get("check_notes") or "")
+            # A fail never borrows the pass wording: say what failed, or the
+            # run's own notes, or nothing.
+            detail = detail_fail or notes
         # A check the flow never reached is not a statement about the design.
         scope = "design" if (reached_finish or cid == "constraints") else "partial"
         out.append(Check(id=cid, label=label, verdict=verdict, detail=detail,
@@ -116,17 +124,21 @@ def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str) -> Li
 
     stopped = (f"flow stopped at {max_stage}" if not reached_finish
                else (f"run failed at {stage}" if status == "failed" and stage else ""))
+    clock_source = meta.get("clock_source")
     add("constraints", "Constraints",
-        (meta.get("constraints_note") or f"clock from {meta.get('clock_source')}"
-         if meta.get("clock_source") else "constraints resolved"),
+        meta.get("constraints_note") or (f"clock from {clock_source}" if clock_source
+                                         else "constraints resolved"),
         "constraints were not checked")
     timing_detail = _timing_detail(m, meta.get("effective_clock_period_ns", meta.get("clock_period_ns")))
     add("timing", "Timing", timing_detail,
         stopped or _no_timing_reason(m),
-        source="6_finish.rpt")
+        source="6_finish.rpt",
+        # The failing MODE (setup slack, setup or hold violation counts) comes
+        # first: a hold failure next to a positive setup slack must not read
+        # as met.
+        detail_fail=" · ".join(x for x in (timing_fail_note, timing_detail) if x))
     add("signoff", "Signoff",
-        "final artifacts present, route DRC clean" if auto.get("signoff") == "pass"
-        else (item.get("check_notes") or ""),
+        "final artifacts present, route DRC clean",
         stopped or "signoff checks did not run")
     add("equiv", "Equivalence", "netlist equivalent to RTL",
         stopped or "this flow does not run an equivalence check")
@@ -137,14 +149,16 @@ def _synth_metrics(m: Dict[str, Any]) -> List[Metric]:
     out: List[Metric] = []
     corner = m.get("timing_corner")
 
-    def add(mid, label, key, unit, better=None, qualifier=None):
+    def add(mid, label, key, unit, better=None, qualifier=None, source="6_finish.rpt"):
         v = _num(m.get(key))
         if v is not None:
             out.append(Metric(id=mid, label=label, value=v, unit=unit, better=better,
-                              qualifier=qualifier, source="6_finish.rpt"))
+                              qualifier=qualifier, source=source))
 
-    add("area", "Area", "area_um2", "um2", "lower")
-    add("cells", "Cells", "cell_count", "", "lower")
+    # Area and cell count are parsed from yosys's synth_stat.txt, the rest
+    # from 6_finish.rpt (synthesis_manager._compute_summary_metrics).
+    add("area", "Area", "area_um2", "um2", "lower", source="synth_stat.txt")
+    add("cells", "Cells", "cell_count", "", "lower", source="synth_stat.txt")
     if _num(m.get("worst_slack_ns")) is not None:
         add("worst_slack", "Worst slack", "worst_slack_ns", "ns", "higher", corner)
     elif _num(m.get("wns_ns")) is not None:
@@ -201,6 +215,18 @@ def _synth_artifacts(workspace: str, run_dir: str, meta: Dict[str, Any]) -> List
     return out
 
 
+def _timing_fail_note(run_dir: str, meta: Dict[str, Any], item: Dict[str, Any]) -> str:
+    """Why timing failed, from the same guardrail that gave the verdict."""
+    if str((item.get("auto_checks") or {}).get("timing")) != "fail":
+        return ""
+    try:
+        from src.tools.synthesis_manager import _timing_guardrail
+
+        return str(_timing_guardrail(run_dir, meta).get("note") or "")
+    except Exception:
+        return ""
+
+
 def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
                  detail: bool = False) -> Optional[Result]:
     """One synthesis run. ``item`` is a ``list_synthesis_runs`` entry (already
@@ -227,7 +253,7 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
             note=note,
             inputs=_synth_inputs(workspace, run_dir, meta, roles),
             steps=_synth_steps(meta, status) if detail else [],
-            checks=_synth_checks(item, meta, status),
+            checks=_synth_checks(item, meta, status, _timing_fail_note(run_dir, meta, item)),
             metrics=_synth_metrics(item.get("summary_metrics") or {}) if status != "running" else [],
             artifacts=_synth_artifacts(workspace, run_dir, meta) if detail else [],
         )
@@ -237,7 +263,8 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
 
 # --------------------------------------------------------------- simulation --
 
-_SIM_VERDICT_STATES = {"test_passed", "test_failed", "sim_failed", "compile_failed"}
+# The simulator ran the testbench: whatever it concluded is about the design.
+_SIM_RAN_STATES = {"test_passed", "test_failed", "sim_failed"}
 
 
 def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
@@ -254,7 +281,14 @@ def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
     # Resolution failures (no netlist, no stdcell models, bad mode) are stored
     # with simStatus "compile_failed" too, but carry no compile command.
     outcome = run.get("outcome") or sim_status
-    reached_toolchain = passed or (outcome in _SIM_VERDICT_STATES and bool(run.get("compileCommand")))
+    reached_toolchain = (
+        passed
+        or sim_status in _SIM_RAN_STATES
+        or outcome in _SIM_RAN_STATES
+        # A real compile failure ran the compiler (it has a command); a
+        # resolution failure stored as compile_failed never did.
+        or ("compile_failed" in (sim_status, outcome) and bool(run.get("compileCommand")))
+    )
     checks: List[Check] = []
     findings: List[Finding] = []
     note = None
@@ -297,7 +331,7 @@ def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
     tail = (run.get("stdoutTail") or "") + (("\n" + run["stderrTail"]) if run.get("stderrTail") else "")
     try:
         return Result(
-            id=run_id, kind="sim", tool="simulation_tool", status=status,
+            id=run_id, kind="sim", tool="run_simulation", status=status,
             started_at=run.get("createdAt"), finished_at=run.get("finishedAt") or run.get("createdAt"),
             elapsed_sec=_num(run.get("elapsedSec")),
             parent_id=(run.get("resolvedRunId") or run.get("parentRunId") or None) if gate else None,

@@ -119,13 +119,13 @@ def _design_info(workspace: str) -> Dict[str, Any]:
 def _rows(results: List[Result], fresh: inputs_mod.Freshness,
           by_id: Dict[str, Result]) -> List[Dict[str, Any]]:
     groups: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
+    partial: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
     for r in results:
         if r.status not in ("passed", "failed"):
             continue
         for c in r.checks:
-            if c.scope != "design":
-                continue
-            groups.setdefault((c.id, c.subject), []).append((r, c))
+            target = groups if c.scope == "design" else partial
+            target.setdefault((c.id, c.subject), []).append((r, c))
     rows: List[Dict[str, Any]] = []
     for (cid, subject), cands in groups.items():
         cands.sort(key=lambda rc: _when(rc[0]), reverse=True)
@@ -133,8 +133,13 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
         r, c = chosen
         # A newer run that reached this check and gave no verdict does not
         # replace a real one; it is said out loud under the row.
-        notes = [f"{nr.id}: no verdict ({nc.detail})" if nc.detail else f"{nr.id}: no verdict"
-                 for nr, nc in cands if _when(nr) > _when(r) and nc.verdict == "none"][:3]
+        newer = [(nr, nc) for nr, nc in cands if _when(nr) > _when(r) and nc.verdict == "none"]
+        # A newer partial-scope result (a one-file lint, a flow stopped early)
+        # answers a narrower question: it never replaces the row, but it is
+        # said out loud under it.
+        newer += [(nr, nc) for nr, nc in partial.get((cid, subject), []) if _when(nr) > _when(r)]
+        newer.sort(key=lambda rc: _when(rc[0]), reverse=True)
+        notes = [_newer_note(nr, nc) for nr, nc in newer][:3]
         state, reason = fresh.of(r, by_id)
         rows.append({
             "id": cid, "label": c.label, "subject": subject, "verdict": c.verdict,
@@ -145,6 +150,13 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
     core_order = {cid: i for i, (cid, _) in enumerate(CORE_CHECKS)}
     rows.sort(key=lambda row: (core_order.get(row["id"], len(core_order)), row["id"], row["subject"] or ""))
     return rows
+
+
+def _newer_note(r: Result, c: Check) -> str:
+    what = "no verdict" if c.verdict == "none" else f"{c.verdict} (partial: not a whole-design verdict)"
+    if c.verdict == "none" and c.scope != "design":
+        what = "no verdict (partial)"
+    return f"{r.id}: {what}" + (f" ({c.detail})" if c.detail else "")
 
 
 def _metrics(results: List[Result], fresh: inputs_mod.Freshness,

@@ -52,7 +52,7 @@ def design_report_text(rep: Dict[str, Any]) -> str:
         if row["freshness"] != "current" and row.get("freshness_reason"):
             stale_reasons.append(f"{row['run_id']}: {row['freshness']} — {row['freshness_reason']}")
         for n in row.get("newer") or []:
-            stale_reasons.append(f"newer, no verdict — {n}")
+            stale_reasons.append(f"newer, did not replace the row — {n}")
     for nr in rep.get("not_run") or []:
         table.append([" -- ", nr["id"], "not run", "", ""])
     lines += _table(table) or ["(nothing has run yet)"]
