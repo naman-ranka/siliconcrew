@@ -806,6 +806,14 @@ class ManifestUnreadable(RuntimeError):
     """manifest.json exists but could not be parsed."""
 
 
+#: What an explicit write says when the file on disk cannot be read: it must
+#: not be replaced, because it may hold overrides we could not parse.
+UNREADABLE_WRITE = ("manifest.json exists but could not be read, so nothing was saved: "
+                    "saving now would replace the roles and tops it holds with derived "
+                    "ones. Fix or restore manifest.json (or wait for the writer that is "
+                    "rewriting it), then retry.")
+
+
 def _load_raw_strict(workspace: str) -> Optional[Dict[str, Any]]:
     """Like ``_load_raw`` but tells "absent" (None) apart from "unreadable".
 
@@ -929,7 +937,12 @@ def stored_pass_marker(workspace: str) -> str:
     return marker if isinstance(marker, str) else ""
 
 
-def _persist(workspace: str, manifest: DesignManifest) -> None:
+def _persist(workspace: str, manifest: DesignManifest, best_effort: bool = False) -> None:
+    """Write the manifest atomically. ``best_effort`` (a read's reconcile
+    write-back): when the move into place keeps failing (Windows refuses
+    ``os.replace`` onto a file another process holds open), skip the write
+    instead of raising; the next read reconciles again. An explicit write
+    raises."""
     # Written whole, then moved into place. A truncating write leaves a window
     # where a concurrent reader sees an empty file; every read reconciles and
     # writes back, so that window was hit in practice and the reader rebuilt
@@ -954,7 +967,17 @@ def _persist(workspace: str, manifest: DesignManifest) -> None:
             os.umask(umask)
             mode = 0o666 & ~umask
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    if not best_effort:
+                        raise
+                    os.unlink(tmp)
+                    return
+                time.sleep(0.02 * (attempt + 1))
     except BaseException:
         try:
             os.unlink(tmp)
@@ -1028,23 +1051,37 @@ def read_manifest(workspace: str, session_id: str = "") -> DesignManifest:
     — otherwise the first old-instance read makes the loss permanent, long after
     the traffic split is over. An explicit ``write_manifest`` still rewrites it;
     that is a user editing through an old client, which we cannot second-guess.
+
+    A write-back the filesystem keeps refusing (Windows: ``os.replace`` onto a
+    file another process holds open) is skipped, never raised: a read must not
+    fail because it could not save its reconcile.
     """
+    return _read_manifest(workspace, session_id, strict=False)
+
+
+def _read_manifest(workspace: str, session_id: str, strict: bool) -> DesignManifest:
+    """The read inside :func:`read_manifest` and :func:`write_manifest`.
+    ``strict`` (a write): an unreadable file raises ``ManifestUnreadable``
+    instead of being served derived, and the persist is not best-effort."""
     try:
         raw = _load_raw_strict(workspace)
     except ManifestUnreadable:
+        if strict:
+            # An explicit write: it would persist a rebuild over the file.
+            raise ManifestUnreadable(UNREADABLE_WRITE) from None
         # Serve a derived manifest for this read, but do NOT write it back: the
         # file on disk may hold overrides we could not parse this instant.
         return build_manifest(workspace, session_id=session_id)
     if raw is None:
         manifest = build_manifest(workspace, session_id=session_id)
-        _persist(workspace, manifest)
+        _persist(workspace, manifest, best_effort=not strict)
         return manifest
     stored, coerced = _manifest_from_raw(raw)
     if session_id and not stored.sessionId:
         stored.sessionId = session_id
     stored = _reconcile(workspace, stored)
     if not coerced:
-        _persist(workspace, stored)
+        _persist(workspace, stored, best_effort=not strict)
     return stored
 
 
@@ -1099,7 +1136,7 @@ def write_manifest(workspace: str, updates: Dict[str, Any], session_id: str = ""
             if isinstance(path, str) and path and isinstance(role, str) and role not in ROLES:
                 unknown_roles[path] = role
 
-    current = read_manifest(workspace, session_id=session_id)
+    current = _read_manifest(workspace, session_id, strict=True)
     explicitly_set: set = set()
 
     if "files" in updates and isinstance(updates["files"], list):

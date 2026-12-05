@@ -363,7 +363,7 @@ def update_manifest(updates_json: str) -> str:
         return f"Error: invalid updates_json ({exc})."
     try:
         m = manifest_mod.write_manifest(workspace, updates, session_id=current_session_id())
-    except ValueError as exc:
+    except (ValueError, manifest_mod.ManifestUnreadable) as exc:
         return f"Error: {exc}"
     return json.dumps(m.model_dump(), indent=2)
 

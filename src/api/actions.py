@@ -537,6 +537,9 @@ def build_actions_router(
             # Role validation lives in write_manifest (so every caller is covered);
             # here it just becomes a 400 instead of a 500.
             _err("invalid_role", str(exc), status=400)
+        except manifest_mod.ManifestUnreadable as exc:
+            # The file on disk could not be read: nothing was saved over it.
+            _err("manifest_unreadable", str(exc), status=409)
         return _ok({"manifest": manifest.model_dump()})
 
     @router.post("/files")
