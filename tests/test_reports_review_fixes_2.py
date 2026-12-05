@@ -436,3 +436,29 @@ def test_evidence_hidden_from_the_reader_is_not_evidence(tmp_path):
         N.write_note(ws, "p", "analysis", "Plot: ![[ plots/a.txt ]]")
     n = design_report(ws)["notes"][0]
     assert list(n["resolved"]) == ["plots/a.txt"] and n["resolved"]["plots/a.txt"]["available"]
+
+
+# ---- finding 13: a template fork never shows the template author's notes as "You" ----
+
+def test_fork_reattributes_the_template_authors_user_notes(tmp_path):
+    from src.utils import templates as T
+    from src.utils.session_manager import SessionManager
+    from tests.test_templates_fork import _make_bundle
+
+    examples = str(tmp_path / "examples")
+    _, bundle_ws = _make_bundle(examples)
+    with actor_scope("user", None, "ui"):
+        os.makedirs(bundle_ws, exist_ok=True)
+        N.write_note(bundle_ws, "mine", "question", "Do we need 4-wire mode?")
+        N.write_note(bundle_ws, "gone", "question", "removed later")
+        N.remove_note(bundle_ws, "gone")
+    with actor_scope("agent", "m", "chat"):
+        N.write_note(bundle_ws, "summary", "summary", "Looks fine.")
+    sm = SessionManager(base_dir=str(tmp_path / "workspace"), db_path=str(tmp_path / "state.db"))
+    fid = T.fork_from_template(sm, "demo_fifo", examples_dir=examples)
+    live = {(e.actor_kind, e.key): e for e in N.current_notes(sm.get_workspace_path(fid))}
+    assert set(live) == {("unknown", "mine"), ("agent", "summary")}
+    assert live[("unknown", "mine")].author.model_dump() == {"actor": "unknown", "model": None,
+                                                            "surface": "template"}
+    # the bundle itself is untouched
+    assert {e.actor_kind for e in N.current_notes(bundle_ws)} == {"user", "agent"}

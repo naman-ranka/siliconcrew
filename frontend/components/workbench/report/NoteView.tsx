@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
 import { openArtifact, artifactKeyForFile } from "@/lib/openArtifact";
 import { workspaceApi } from "@/lib/api";
-import type { ReportCheck, ReportFinding, ReportMetric, ReportNote, ResolvedRef } from "@/types";
+import type { ReportCheck, ReportFinding, ReportMetric, ReportNote, ReportNoteEvidence, ResolvedRef } from "@/types";
 import { ago, clock, verdictMeta } from "./format";
 import { MetricCards, Qty, RecordLink, VerdictMark } from "./ReportBits";
 import { embedBlockKind, remarkReportTokens } from "./noteTokens";
@@ -35,14 +35,43 @@ export function noteAuthorLabel(note: ReportNote): string {
   if (a.actor === "user") return "You";
   if (a.actor === "agent") return a.model ? `Agent · ${a.model}` : "Agent";
   if (a.actor === "mcp") return a.model ? `External agent (MCP) · ${a.model}` : "External agent (MCP)";
+  if (a.surface === "template") return "Template author";
   return "Unattributed";
 }
 
-function Stale({ freshness }: { freshness: string | null | undefined }) {
-  if (freshness !== "stale") return null;
+/** The quiet line saying who wrote it and that it is not a measurement. */
+export function noteSubtitle(note: ReportNote): string {
+  const a = note.author ?? { actor: "unknown", model: null, surface: null };
+  if (a.actor === "user") return "your note, not measured";
+  if (a.actor === "agent") return "written by the agent, not measured";
+  if (a.actor === "mcp") return "written over MCP, not measured";
+  if (a.surface === "template") return "from the template, author unknown, not measured";
+  return "author unknown, not measured";
+}
+
+/** How the run behind a chip stands: ``historical`` when the evidence was
+ *  already stale or unverified when the note was written (the note is about
+ *  history, quietly said), else the run's state now when it is not current. */
+function Freshness({ freshness, historical }: { freshness: string | null | undefined; historical?: boolean }) {
+  if (historical) {
+    return (
+      <span
+        className="ml-1 text-[9px] uppercase tracking-wide text-muted-foreground/70"
+        title="This evidence was already stale or unverified when the note was written"
+        data-testid="ref-historical"
+      >
+        historical
+      </span>
+    );
+  }
+  if (freshness !== "stale" && freshness !== "unverified") return null;
   return (
-    <span className="ml-1 text-[9px] uppercase tracking-wide text-status-warn" title="The run behind this value is stale" data-testid="ref-stale">
-      stale
+    <span
+      className={cn("ml-1 text-[9px] uppercase tracking-wide", freshness === "stale" ? "text-status-warn" : "text-muted-foreground")}
+      title={freshness === "stale" ? "The run behind this value is stale" : "The run behind this value is unverified: its inputs were not recorded"}
+      data-testid={`ref-${freshness}`}
+    >
+      {freshness}
     </span>
   );
 }
@@ -60,7 +89,7 @@ function Unavailable({ token }: { token: string }) {
 }
 
 /** `{{rec:metric.x}}` / `{{rec:check.x}}` as a live chip. */
-export function RefChip({ token, r }: { token: string; r: ResolvedRef | undefined }) {
+export function RefChip({ token, r, historical }: { token: string; r: ResolvedRef | undefined; historical?: boolean }) {
   if (!r) {
     // Not resolved by the backend: show the literal token, never a guess.
     return (
@@ -79,7 +108,7 @@ export function RefChip({ token, r }: { token: string; r: ResolvedRef | undefine
       >
         <Qty value={r.value} unit={r.unit} id={r.id} />
         <RecordLink id={r.run_id} className="text-[10px]" />
-        <Stale freshness={r.freshness} />
+        <Freshness freshness={r.freshness} historical={historical} />
       </span>
     );
   }
@@ -94,7 +123,7 @@ export function RefChip({ token, r }: { token: string; r: ResolvedRef | undefine
         <VerdictMark verdict={r.verdict} />
         <span>{r.label}</span>
         <RecordLink id={r.run_id} className="text-[10px]" />
-        <Stale freshness={r.freshness} />
+        <Freshness freshness={r.freshness} historical={historical} />
       </span>
     );
   }
@@ -145,7 +174,17 @@ function FileLink({ path }: { path: string }) {
 
 /** `![[…]]` as a block: the record's own metric/check/finding block, or a
  *  workspace image / file link. `inline` = embedded mid-sentence: a link. */
-export function Embed({ token, r, inline = false }: { token: string; r: ResolvedRef | undefined; inline?: boolean }) {
+export function Embed({
+  token,
+  r,
+  inline = false,
+  historical,
+}: {
+  token: string;
+  r: ResolvedRef | undefined;
+  inline?: boolean;
+  historical?: boolean;
+}) {
   if (!r) {
     return (
       <span className="font-mono text-[11px] text-muted-foreground" title="not resolved" data-testid="ref-unresolved">
@@ -174,7 +213,7 @@ export function Embed({ token, r, inline = false }: { token: string; r: Resolved
         <span className="uppercase tracking-wide">{r.type}</span>
         <span>from</span>
         <RecordLink id={r.run_id} className="text-[10px]" />
-        <Stale freshness={r.freshness} />
+        <Freshness freshness={r.freshness} historical={historical} />
       </div>
     );
     if (r.type === "metrics") {
@@ -233,11 +272,27 @@ export function Embed({ token, r, inline = false }: { token: string; r: Resolved
 
 /** The note body: Markdown (no raw HTML, react-markdown's URL sanitising)
  *  with tokens replaced by live chips/blocks from `resolved`. */
-export function NoteMarkdown({ body, resolved }: { body: string; resolved: Record<string, ResolvedRef> }) {
+export function NoteMarkdown({
+  body,
+  resolved,
+  evidence,
+}: {
+  body: string;
+  resolved: Record<string, ResolvedRef>;
+  /** The note's evidence: a run cited while already stale or unverified is
+   *  marked "historical" rather than with its state now. */
+  evidence?: ReportNoteEvidence[];
+}) {
+  const historicalRuns = new Set(
+    (evidence ?? []).filter((e) => e.ref && e.state_at_write !== "current").map((e) => e.ref as string),
+  );
+  const hist = (r: ResolvedRef | undefined) => !!r && "run_id" in r && historicalRuns.has(r.run_id as string);
   const components = {
-    "report-ref": ({ token }: { token: string }) => <RefChip token={token} r={resolved[token]} />,
-    "report-embed": ({ token }: { token: string }) => <Embed token={token} r={resolved[token]} />,
-    "report-embed-inline": ({ token }: { token: string }) => <Embed token={token} r={resolved[token]} inline />,
+    "report-ref": ({ token }: { token: string }) => <RefChip token={token} r={resolved[token]} historical={hist(resolved[token])} />,
+    "report-embed": ({ token }: { token: string }) => <Embed token={token} r={resolved[token]} historical={hist(resolved[token])} />,
+    "report-embed-inline": ({ token }: { token: string }) => (
+      <Embed token={token} r={resolved[token]} inline historical={hist(resolved[token])} />
+    ),
     a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
       <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
         {children}
@@ -312,8 +367,8 @@ export function NoteCard({
             no evidence linked
           </span>
         ) : null}
-        <span className="text-[10px] text-muted-foreground/70">
-          {mine ? "your note, not measured" : "written by the agent, not measured"}
+        <span className="text-[10px] text-muted-foreground/70" data-testid="note-subtitle">
+          {noteSubtitle(note)}
         </span>
         {actions ? <span className="ml-auto flex items-center gap-1">{actions}</span> : null}
       </header>
@@ -326,7 +381,7 @@ export function NoteCard({
         </p>
       ) : null}
       <div className={cn(note.outdated && "opacity-75")}>
-        <NoteMarkdown body={note.body} resolved={note.resolved ?? {}} />
+        <NoteMarkdown body={note.body} resolved={note.resolved ?? {}} evidence={note.evidence} />
       </div>
     </article>
   );
