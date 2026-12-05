@@ -4,13 +4,23 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { statusTextClass } from "@/components/workbench/runStatus";
 import type { DesignReport, RecordBrief } from "@/types";
-import { ago, clock, formatNumber, verdictMeta } from "./format";
+import {
+  ago,
+  clock,
+  qualifierShown,
+  rowStaleReason,
+  staleReasonsByRun,
+  staleSummary,
+  verdictMeta,
+} from "./format";
 import {
   FreshnessChip,
   MetricCards,
+  Qty,
   RecordLink,
   RefreshButton,
   SectionTitle,
+  sharedQualifierOf,
   useNow,
   VerdictMark,
 } from "./ReportBits";
@@ -20,27 +30,58 @@ import {
 // Deliberately NO overall verdict, score or status dot (invariant 4): a
 // session has many runs, and a roll-up of them would be a claim nobody made.
 
-const ROW = "grid grid-cols-[14px_minmax(90px,0.9fr)_minmax(0,2.2fr)_minmax(90px,0.9fr)_minmax(110px,1.3fr)] items-baseline gap-x-3 py-1.5";
+/** One grid for every row: verdict | what (label, subject, detail; wraps) |
+ *  run id (never wraps, truncates) | age | freshness chip. Fixed tracks so
+ *  the columns line up from row to row at any dock width. */
+export const REPORT_ROW =
+  "grid grid-cols-[14px_minmax(0,1fr)_minmax(4.5rem,8.5rem)_3.75rem_4.5rem] items-baseline gap-x-3 py-1.5";
 
 export function recordStatusClass(status: string): string {
   if (status === "error") return "text-status-fail";
   return statusTextClass(status as "passed" | "failed" | "running");
 }
 
-function RecordRow({ r, now }: { r: RecordBrief; now: number }) {
+/** A small "stale" chip for a run the design report says is stale. */
+export function RunStaleChip({ reason }: { reason: string }) {
   return (
-    <li className="flex items-baseline gap-2 py-0.5 text-xs">
+    <span
+      className="shrink-0 rounded border border-status-warn/40 px-1 text-[9px] leading-4 text-status-warn"
+      title={`stale: ${reason || "its inputs changed since it ran"} (from the design report)`}
+      data-testid="run-stale-chip"
+    >
+      stale
+    </span>
+  );
+}
+
+function RecordRow({ r, now, staleReason }: { r: RecordBrief; now: number; staleReason: string | undefined }) {
+  return (
+    <li className="flex items-baseline gap-2 py-0.5 text-xs" data-testid={`report-record-${r.id}`}>
       <RecordLink id={r.id} />
       <span className={cn("text-[11px]", recordStatusClass(r.status))}>{r.status}</span>
-      <span className="truncate text-[11px] text-muted-foreground">
+      {staleReason !== undefined ? <RunStaleChip reason={staleReason} /> : null}
+      <span className="min-w-0 truncate text-[11px] text-muted-foreground">
         {r.tool}
         {r.plugin ? ` · plugin ${r.plugin}` : ""}
         {r.note ? ` · ${r.note}` : ""}
       </span>
-      <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={clock(r.finished_at)}>
+      <span className="ml-auto shrink-0 whitespace-nowrap text-[10px] text-muted-foreground" title={clock(r.finished_at)}>
         {ago(r.finished_at, now)}
       </span>
     </li>
+  );
+}
+
+/** "spi_master.v changed" → "… changed after they ran". */
+function bannerReason(reason: string): string {
+  return /\bchanged$/.test(reason) ? `${reason} after they ran` : reason;
+}
+
+function Age({ iso, now }: { iso: string | null | undefined; now: number }) {
+  return (
+    <span className="whitespace-nowrap text-[10px] text-muted-foreground" title={clock(iso)}>
+      {ago(iso, now)}
+    </span>
   );
 }
 
@@ -60,6 +101,16 @@ export function DesignReportView({
   const now = useNow();
   const { design } = report;
   const empty = report.record_count === 0 && report.in_flight.length === 0;
+  const byRun = staleReasonsByRun(report);
+  const stale = staleSummary(report);
+  const sharedReasons = new Set(stale.shared.map((s) => s.reason));
+  /** Inline only when the banner doesn't already say it. */
+  const inlineReason = (runId: string, f: string | null | undefined, own: string | null | undefined) => {
+    if (f !== "stale") return null;
+    const r = rowStaleReason(byRun, runId, own);
+    return sharedReasons.has(r) ? null : r;
+  };
+  const metricsQualifier = report.metrics ? sharedQualifierOf(report.metrics.items) : null;
 
   return (
     <div className="h-full overflow-y-auto thin-scrollbar" data-testid="design-report">
@@ -71,14 +122,14 @@ export function DesignReportView({
               <span className="font-mono text-base font-semibold text-foreground">
                 {design.top ?? "no top set"}
               </span>
-              <span className="text-xs text-muted-foreground">
-                {[
-                  design.platform,
-                  design.files_changed_at ? `design files changed ${ago(design.files_changed_at, now)}` : null,
-                  `${design.file_count} design file${design.file_count === 1 ? "" : "s"}`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+              <span className="text-xs text-muted-foreground" data-testid="report-design-meta">
+                {design.platform ? <>{design.platform} · </> : null}
+                <span title="RTL, include and SDC files listed in manifest.json">
+                  {design.file_count} design file{design.file_count === 1 ? "" : "s"} in the manifest
+                </span>
+                {design.files_changed_at ? (
+                  <span title={clock(design.files_changed_at)}> · last changed {ago(design.files_changed_at, now)}</span>
+                ) : null}
               </span>
             </div>
             <p className="mt-0.5 text-[11px] text-muted-foreground/80">
@@ -92,6 +143,20 @@ export function DesignReportView({
           <p className="mt-3 rounded border border-status-fail/30 bg-status-fail/5 px-2 py-1 text-[11px] text-status-fail">
             Couldn&apos;t refresh ({error}). Showing the report as last read.
           </p>
+        ) : null}
+
+        {stale.shared.length > 0 ? (
+          <div
+            className="mt-3 space-y-0.5 rounded border border-status-warn/30 bg-status-warn/5 px-2.5 py-1.5 text-[11px] text-foreground/90"
+            data-testid="report-stale-banner"
+          >
+            {stale.shared.map((s) => (
+              <p key={s.reason}>
+                <span className="font-medium text-status-warn">{s.count} results are stale:</span>{" "}
+                {bannerReason(s.reason)}. Re-run to refresh.
+              </p>
+            ))}
+          </div>
         ) : null}
 
         {report.in_flight.length > 0 ? (
@@ -122,29 +187,52 @@ export function DesignReportView({
         <div className="divide-y divide-border/60" data-testid="report-checks">
           {report.checks.map((c) => {
             const v = verdictMeta(c.verdict);
+            const isStale = c.freshness === "stale";
+            const inline = inlineReason(c.run_id, c.freshness, c.freshness_reason);
+            const chipReason = isStale ? rowStaleReason(byRun, c.run_id, c.freshness_reason) : c.freshness_reason;
             return (
               <div
                 key={`${c.id}:${c.subject ?? ""}`}
-                className={cn("text-xs", c.freshness === "stale" && "opacity-70")}
+                className="text-xs"
                 data-testid={`report-check-${c.id}`}
+                data-stale={isStale ? "true" : undefined}
               >
-                <div className={ROW}>
-                  <VerdictMark verdict={c.verdict} />
-                  <span className="min-w-0 text-foreground">
-                    {c.label}
-                    {c.subject ? <span className="ml-1 font-mono text-[11px] text-muted-foreground">{c.subject}</span> : null}
-                  </span>
-                  <span className="min-w-0 break-words text-muted-foreground">
-                    {c.verdict === "none" ? `${v.label}${c.detail ? `: ${c.detail}` : ""}` : c.detail}
-                    {c.source ? <span className="text-muted-foreground/60"> · {c.source}</span> : null}
-                  </span>
-                  <span className="flex min-w-0 items-baseline gap-1.5">
-                    <RecordLink id={c.run_id} />
-                    <span className="text-[10px] text-muted-foreground" title={clock(c.finished_at)}>
-                      {ago(c.finished_at, now)}
+                <div className={REPORT_ROW}>
+                  <VerdictMark verdict={c.verdict} muted={isStale} />
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <span className={cn("w-[8.5rem] shrink-0", isStale ? "text-muted-foreground" : "text-foreground")}>
+                      {c.label}
+                      {c.subject ? (
+                        <span className="block truncate font-mono text-[11px] text-muted-foreground" title={c.subject}>
+                          {c.subject}
+                        </span>
+                      ) : null}
                     </span>
+                    <span
+                      className={cn(
+                        "min-w-[10rem] flex-1 break-words",
+                        isStale ? "text-muted-foreground/70" : "text-muted-foreground"
+                      )}
+                    >
+                      {c.verdict === "none" ? `${v.label}${c.detail ? `: ${c.detail}` : ""}` : c.detail}
+                      {c.source ? <span className="text-muted-foreground/60"> · {c.source}</span> : null}
+                    </span>
+                    {inline ? (
+                      <span className="basis-full text-[11px] text-status-warn/90" data-testid="row-stale-reason">
+                        stale: {inline}
+                      </span>
+                    ) : null}
+                    {c.freshness === "unverified" && c.freshness_reason ? (
+                      <span className="basis-full text-[11px] text-muted-foreground/80" data-testid="row-unverified-reason">
+                        unverified: {c.freshness_reason}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="min-w-0">
+                    <RecordLink id={c.run_id} truncate />
                   </span>
-                  <FreshnessChip freshness={c.freshness} reason={c.freshness_reason} />
+                  <Age iso={c.finished_at} now={now} />
+                  <FreshnessChip freshness={c.freshness} reason={chipReason} showReason={false} />
                 </div>
                 {c.newer.length > 0 ? (
                   <ul className="mb-1.5 ml-[26px] space-y-0.5" data-testid="report-newer">
@@ -159,10 +247,12 @@ export function DesignReportView({
             );
           })}
           {report.not_run.map((c) => (
-            <div key={`not-run:${c.id}`} className={cn(ROW, "text-xs text-muted-foreground")} data-testid={`report-notrun-${c.id}`}>
+            <div key={`not-run:${c.id}`} className={cn(REPORT_ROW, "text-xs text-muted-foreground")} data-testid={`report-notrun-${c.id}`}>
               <span className="inline-block w-3 text-center font-mono" aria-label="not run">○</span>
-              <span>{c.label}</span>
-              <span>not run</span>
+              <span className="flex min-w-0 flex-wrap gap-x-3">
+                <span className="w-[8.5rem] shrink-0">{c.label}</span>
+                <span>not run</span>
+              </span>
             </div>
           ))}
         </div>
@@ -170,21 +260,44 @@ export function DesignReportView({
         {report.spec.length > 0 ? (
           <>
             <SectionTitle>Spec vs measured</SectionTitle>
-            <div className="divide-y divide-border/60">
-              {report.spec.map((s) => (
-                <div key={s.id} className={cn(ROW, "text-xs", s.freshness === "stale" && "opacity-70")}>
-                  <VerdictMark verdict={s.verdict} />
-                  <span className="text-foreground">{s.label}</span>
-                  <span className="text-muted-foreground">
-                    target <span className="font-mono">{formatNumber(s.target)} {s.unit}</span> · {s.derived ? "derived" : "achieved"}{" "}
-                    <span className="font-mono">{formatNumber(s.measured)} {s.unit}</span>
-                    {s.derived ? " (target − slack)" : ""}
-                    {s.qualifier ? <span className="text-muted-foreground/70"> · {s.qualifier}</span> : null}
-                  </span>
-                  <span><RecordLink id={s.run_id} /></span>
-                  <FreshnessChip freshness={s.freshness} />
-                </div>
-              ))}
+            <div className="divide-y divide-border/60" data-testid="report-spec">
+              {report.spec.map((s) => {
+                const isStale = s.freshness === "stale";
+                const inline = inlineReason(s.run_id, s.freshness, s.freshness_reason);
+                const q = qualifierShown(s.qualifier);
+                return (
+                  <div key={s.id} className="text-xs" data-testid={`report-spec-${s.id}`} data-stale={isStale ? "true" : undefined}>
+                    <div className={REPORT_ROW}>
+                      <VerdictMark verdict={s.verdict} muted={isStale} />
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                        <span className={cn("w-[8.5rem] shrink-0", isStale ? "text-muted-foreground" : "text-foreground")}>
+                          {s.label}
+                        </span>
+                        <span className={cn("min-w-[10rem] flex-1", isStale ? "text-muted-foreground/70" : "text-muted-foreground")}>
+                          target <Qty value={s.target} unit={s.unit} id="clock_period" /> · min period{" "}
+                          <Qty value={s.measured} unit={s.unit} id="min_period" />
+                          {s.derived ? " (target − slack)" : ""}
+                          {q ? <span className="text-muted-foreground/70"> · {q}</span> : null}
+                        </span>
+                        {inline ? (
+                          <span className="basis-full text-[11px] text-status-warn/90" data-testid="row-stale-reason">
+                            stale: {inline}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="min-w-0">
+                        <RecordLink id={s.run_id} truncate />
+                      </span>
+                      <span />
+                      <FreshnessChip
+                        freshness={s.freshness}
+                        reason={isStale ? rowStaleReason(byRun, s.run_id, s.freshness_reason) : s.freshness_reason}
+                        showReason={false}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </>
         ) : null}
@@ -193,22 +306,37 @@ export function DesignReportView({
           <>
             <SectionTitle
               aside={
-                <span className="inline-flex flex-wrap items-baseline gap-1">
+                <span className="inline-flex flex-wrap items-baseline gap-x-1.5" data-testid="report-metrics-aside">
                   <RecordLink id={report.metrics.run_id} />
+                  {metricsQualifier ? <span>· {metricsQualifier} corner</span> : null}
                   {report.metrics.baseline_run_id ? (
-                    <>
-                      against <RecordLink id={report.metrics.baseline_run_id} />
-                    </>
+                    <span>
+                      · Δ vs <RecordLink id={report.metrics.baseline_run_id} />
+                    </span>
                   ) : (
-                    "· no baseline run to compare"
+                    <span>· no earlier synthesis to compare</span>
                   )}
-                  <FreshnessChip freshness={report.metrics.freshness} reason={report.metrics.freshness_reason} />
+                  <FreshnessChip
+                    freshness={report.metrics.freshness}
+                    reason={
+                      report.metrics.freshness === "stale"
+                        ? rowStaleReason(byRun, report.metrics.run_id, report.metrics.freshness_reason)
+                        : report.metrics.freshness_reason
+                    }
+                    showReason={
+                      inlineReason(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason) != null
+                    }
+                  />
                 </span>
               }
             >
               Metrics
             </SectionTitle>
-            <MetricCards items={report.metrics.items} />
+            <MetricCards
+              items={report.metrics.items}
+              baselineRunId={report.metrics.baseline_run_id}
+              sharedQualifier={metricsQualifier}
+            />
           </>
         ) : null}
 
@@ -225,15 +353,17 @@ export function DesignReportView({
             </SectionTitle>
             <ul data-testid="report-records">
               {report.records.map((r) => (
-                <RecordRow key={r.id} r={r} now={now} />
+                <RecordRow key={r.id} r={r} now={now} staleReason={byRun.get(r.id)} />
               ))}
             </ul>
           </>
         ) : null}
 
-        <p className="mt-5 text-[11px] text-muted-foreground/70">
-          Stale rows keep their verdict but are dimmed: the result is real, it describes older inputs.
-        </p>
+        {stale.total > 0 ? (
+          <p className="mt-5 text-[11px] text-muted-foreground/70" data-testid="report-stale-footnote">
+            Stale rows keep their verdict but are dimmed: the result is real, it describes older inputs.
+          </p>
+        ) : null}
       </div>
     </div>
   );

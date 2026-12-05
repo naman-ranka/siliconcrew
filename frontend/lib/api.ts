@@ -663,6 +663,7 @@ export const workbenchApi = {
       freshness: r.freshness,
       freshness_reason: r.freshness_reason,
       baseline_run_id: r.baseline_run_id ?? null,
+      ...(Array.isArray(r.notes) ? { notes: r.notes } : {}),
     })),
 
   getRun: (sessionId: string, runId: string) =>

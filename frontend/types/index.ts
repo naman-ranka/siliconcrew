@@ -274,6 +274,8 @@ export interface RunReport {
   freshness: Freshness;
   freshness_reason: string;
   baseline_run_id: string | null;
+  /** Notes anchored to this record (Phase 2). Absent on older backends. */
+  notes?: ReportNote[];
 }
 
 export interface DesignReportCheckRow {
@@ -286,8 +288,9 @@ export interface DesignReportCheckRow {
   run_id: string;
   kind: string;
   finished_at: string | null;
-  freshness: Freshness;
-  freshness_reason: string;
+  /** null = the check never ran (e.g. skipped): there is nothing to be fresh. */
+  freshness: Freshness | null;
+  freshness_reason: string | null;
   /** Newer runs that reached this check and gave no verdict. */
   newer: string[];
 }
@@ -313,7 +316,9 @@ export interface DesignReportSpecRow {
   qualifier: string | null;
   verdict: Verdict;
   run_id: string;
-  freshness: Freshness;
+  freshness: Freshness | null;
+  /** Not sent by every backend: the view falls back to its run's reason. */
+  freshness_reason?: string | null;
 }
 
 /** GET /report — deliberately carries NO overall verdict (invariant 4). */
@@ -338,6 +343,69 @@ export interface DesignReport {
   } | null;
   records: RecordBrief[];
   record_count: number;
+  /** Agent / user notes (Phase 2). Absent on backends without notes. */
+  notes?: ReportNote[];
+}
+
+// --- Report notes (the agent's and the user's voice; never a measurement) ---
+export type ReportNoteKind = "summary" | "analysis" | "risk" | "recommendation" | "question";
+export type NoteActor = "agent" | "user" | "mcp" | "unknown";
+
+export interface ReportNoteEvidence {
+  ref?: string;
+  file?: string;
+  line?: number;
+  state_at_write: string;
+  state_now: string;
+}
+
+/** A token's value as the backend resolved it at read time. */
+export type ResolvedRef =
+  | {
+      type: "metric";
+      run_id: string;
+      id: string;
+      label: string;
+      value: number;
+      unit: string;
+      qualifier?: string | null;
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | {
+      type: "check";
+      run_id: string;
+      id: string;
+      label: string;
+      verdict: Verdict;
+      detail: string;
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | {
+      type: "metrics" | "checks" | "findings";
+      run_id: string;
+      items: unknown[];
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | { type: "file"; path: string; available: boolean };
+
+export interface ReportNote {
+  key: string;
+  kind: ReportNoteKind;
+  /** Markdown, ≤ 4000 chars, with {{ref}} tokens and ![[embed]]s. */
+  body: string;
+  /** `<record id>`, `<record id>:check.<id>` or `path:line`; null = unanchored. */
+  anchor: string | null;
+  author: { actor: NoteActor; model: string | null; surface: string | null };
+  written_at: string;
+  outdated: boolean;
+  outdated_reason: string | null;
+  no_evidence: boolean;
+  evidence: ReportNoteEvidence[];
+  /** Keyed by the token text without braces/brackets. */
+  resolved: Record<string, ResolvedRef>;
 }
 
 // --- Design manifest (mirrors plans/phase0/data-model.md) -------------------

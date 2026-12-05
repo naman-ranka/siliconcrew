@@ -72,13 +72,18 @@ describe("DesignReportView", () => {
     expect(lint.querySelector("[data-freshness]")!.getAttribute("data-freshness")).toBe("current");
     const sim = screen.getByTestId("report-check-sim.rtl");
     expect(within(sim).getByText("stale")).toBeInTheDocument();
-    expect(within(sim).getByText("counter.v changed")).toBeInTheDocument();
-    // Stale rows are dimmed, not hidden and not re-verdicted.
-    expect(sim.className).toContain("opacity-70");
-    expect(sim.querySelector("[data-verdict]")!.getAttribute("data-verdict")).toBe("pass");
+    // One stale row with its own reason: said inline, no banner.
+    expect(within(sim).getByTestId("row-stale-reason")).toHaveTextContent("stale: counter.v changed");
+    expect(screen.queryByTestId("report-stale-banner")).toBeNull();
+    // Stale rows are dimmed (muted mark + text), not hidden and not re-verdicted.
+    expect(sim.getAttribute("data-stale")).toBe("true");
+    const mark = sim.querySelector("[data-verdict]")!;
+    expect(mark.getAttribute("data-verdict")).toBe("pass");
+    expect(mark.className).toContain("text-muted-foreground");
+    expect(mark.className).not.toContain("text-status-pass");
     const signoff = screen.getByTestId("report-check-signoff");
     expect(within(signoff).getByText("unverified")).toBeInTheDocument();
-    expect(within(signoff).getByText("this run did not record its input files")).toBeInTheDocument();
+    expect(within(signoff).getByText("unverified: this run did not record its input files")).toBeInTheDocument();
   });
 
   it("has no overall verdict, score or session-level status element (invariant 4)", () => {

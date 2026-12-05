@@ -19,7 +19,9 @@ import { openArtifact } from "@/lib/openArtifact";
 import { groupRuns } from "@/lib/runsGrouping";
 import { refreshRunStatus, relativeTime, statusDotClass, statusTextClass } from "./runStatus";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { RunSummary } from "@/types";
+import type { PpaMetrics, RunSummary } from "@/types";
+import { staleReasonsByRun, formatQuantity } from "./report/format";
+import { RunStaleChip } from "./report/DesignReportView";
 
 const KIND_FILTERS: { id: "all" | "sim" | "synth"; label: string }[] = [
   { id: "all", label: "All" },
@@ -29,6 +31,35 @@ const KIND_FILTERS: { id: "all" | "sim" | "synth"; label: string }[] = [
 
 // Shared column template: Run | Top | Result | Age | Artifacts | Pin
 const GRID = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_60px_72px_28px] items-center gap-2 px-2";
+
+/** The timing pill: the honest worst slack when the run has one (the same
+ *  number the report leads with); the ORFS WNS only as a fallback, and then
+ *  labelled as clamped, since ORFS reports a positive slack as 0. */
+export function SlackPill({ ppa }: { ppa: PpaMetrics | null | undefined }) {
+  if (!ppa) return null;
+  const worst = ppa.worstSlackNs;
+  const value = worst ?? ppa.wnsNs;
+  if (value == null) return null;
+  const clamped = worst == null && value === 0;
+  const title =
+    worst != null
+      ? `Worst slack${ppa.timingCorner ? ` (${ppa.timingCorner})` : ""}`
+      : clamped
+        ? "WNS from ORFS (clamped: a positive slack reads 0)"
+        : "Worst negative slack (WNS)";
+  return (
+    <span
+      title={title}
+      data-testid="run-slack-pill"
+      className={cn(
+        "shrink-0 rounded px-1 font-mono text-[10px]",
+        value >= 0 ? "bg-status-pass/10 text-status-pass" : "bg-status-fail/10 text-status-fail"
+      )}
+    >
+      {clamped ? "WNS 0" : `${value > 0 ? "+" : ""}${formatQuantity(value, "ns", "worst_slack").replace(/^\+/, "")}`} ns
+    </span>
+  );
+}
 
 function primaryArtifactKey(r: RunSummary): string {
   return r.kind === "sim" ? `wave:${r.id}` : `report:${r.id}`;
@@ -68,6 +99,13 @@ export function RunsPane() {
   const runsLoading = useStore((s) => s.runsLoading);
   const pinRun = useStore((s) => s.pinRun);
   const synthJob = useStore((s) => s.synthJob);
+  // Staleness comes only from a design report already read (never fetched
+  // here, never polled): a run it says is stale gets a small chip.
+  const designReport = useStore((s) => s.designReport.data);
+  const staleByRun = useMemo(
+    () => (designReport ? staleReasonsByRun(designReport) : new Map<string, string>()),
+    [designReport]
+  );
   const sid = currentSession?.id ?? null;
   const { unreadRunIds, clearUnread } = useSessionUi(sid);
 
@@ -131,6 +169,7 @@ export function RunsPane() {
             {r.kind === "sim" ? <Waves className="h-3 w-3" /> : <Cpu className="h-3 w-3" />}
           </span>
           <span className="truncate font-mono text-xs">{r.id}</span>
+          {staleByRun.has(r.id) ? <RunStaleChip reason={staleByRun.get(r.id) ?? ""} /> : null}
           {unread ? (
             <span
               title="new"
@@ -195,20 +234,7 @@ export function RunsPane() {
               </button>
             </>
           ) : null}
-          {r.kind === "synth" && r.status === "passed" && r.ppa?.wnsNs != null ? (
-            <span
-              title="Worst negative slack"
-              className={cn(
-                "shrink-0 rounded px-1 font-mono text-[10px]",
-                r.ppa.wnsNs >= 0
-                  ? "bg-status-pass/10 text-status-pass"
-                  : "bg-status-fail/10 text-status-fail"
-              )}
-            >
-              {r.ppa.wnsNs >= 0 ? "+" : ""}
-              {r.ppa.wnsNs}ns
-            </span>
-          ) : null}
+          {r.kind === "synth" && r.status === "passed" ? <SlackPill ppa={r.ppa} /> : null}
         </span>
 
         {/* Age */}

@@ -1,6 +1,6 @@
 import type { ArtifactKey } from "@/lib/artifactKeys";
 import { artifactKeyForFile, runIdFromPath } from "@/lib/openArtifact";
-import type { Freshness, ReportArtifactRef, ReportMetric, Verdict } from "@/types";
+import type { DesignReport, Freshness, ReportArtifactRef, ReportMetric, Verdict } from "@/types";
 
 // Pure formatting for the report views. Every label here is a statement the
 // UI makes about the design, so each one says exactly what the backend said:
@@ -72,6 +72,7 @@ export const FRESHNESS_META: Record<Freshness, { label: string; className: strin
 };
 
 export function freshnessMeta(f: string | null | undefined) {
+  // null = never ran (a skipped check): callers show no chip at all.
   return FRESHNESS_META[(f as Freshness) in FRESHNESS_META ? (f as Freshness) : "unverified"];
 }
 
@@ -84,15 +85,91 @@ export function formatNumber(v: number): string {
   return Number(v.toPrecision(4)).toString();
 }
 
+/** The unit as a designer writes it: um2 / um^2 → µm². */
+export function formatUnit(unit: string | null | undefined): string {
+  const u = (unit ?? "").trim();
+  if (/^(um|µm|micron)\^?2$/i.test(u)) return "µm²";
+  if (/^mm\^?2$/i.test(u)) return "mm²";
+  return u;
+}
+
+const SLACK_IDS = /(^|[._])(worst_slack|wns|tns|slack|setup|hold)($|[._])/i;
+
+/** Is this metric a slack (signed, read to the picosecond)? */
+export function isSlackMetric(id: string): boolean {
+  return SLACK_IDS.test(id);
+}
+
+/** A measured value at the precision a designer reads it with:
+ *  area as whole µm², slack to 3 decimals (ps) with its sign, power and
+ *  other floats to 3 significant figures, counts with grouping. */
+export function formatQuantity(value: number, unit: string | null | undefined, id = ""): string {
+  if (!Number.isFinite(value)) return String(value);
+  const u = formatUnit(unit);
+  if (isSlackMetric(id)) {
+    if (value === 0) return "0";
+    return `${value > 0 && /slack|wns|setup|hold/i.test(id) ? "+" : ""}${value.toFixed(3)}`;
+  }
+  if (u === "µm²" || u === "mm²") {
+    const abs = Math.abs(value);
+    if (abs >= 100) return Math.round(value).toLocaleString("en-US");
+    return Number(value.toPrecision(3)).toLocaleString("en-US", { maximumFractionDigits: 3 });
+  }
+  if (Number.isInteger(value)) return value.toLocaleString("en-US");
+  const abs = Math.abs(value);
+  if (abs >= 1000) return Math.round(value).toLocaleString("en-US");
+  return Number(value.toPrecision(3)).toString();
+}
+
+/** "2,828 µm²" / "+7.540 ns" / "171". */
+export function formatValueUnit(value: number, unit: string | null | undefined, id = ""): string {
+  const u = formatUnit(unit);
+  return `${formatQuantity(value, unit, id)}${u ? ` ${u}` : ""}`;
+}
+
+/** Qualifiers that change how the number must be read (a clamp, a limit, a
+ *  corner) are shown; bookkeeping ones ("last of 8": which sample a plugin
+ *  kept) are not — they stay in the card's tooltip. */
+export function qualifierShown(q: string | null | undefined): string | null {
+  if (!q) return null;
+  const s = q.trim();
+  if (/^(first|last|min|max|mean|median|avg|average|sum)\s+of\s+\d+$/i.test(s)) return null;
+  return s;
+}
+
+/** Key metrics first, in the order a designer scans them. */
+const METRIC_ORDER = ["area", "cells", "worst_slack", "wns", "fmax", "power"];
+export function orderMetrics<T extends { id: string }>(items: T[]): T[] {
+  const rank = (id: string) => {
+    const i = METRIC_ORDER.indexOf(id);
+    return i === -1 ? METRIC_ORDER.length : i;
+  };
+  return items
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => rank(a.m.id) - rank(b.m.id) || a.i - b.i)
+    .map(({ m }) => m);
+}
+
+/** Columns for `n` cards so every row holds the same count (±1): never a
+ *  5 + 2 orphan row. `fit` = how many cards the width can hold. */
+export function evenColumns(n: number, fit: number): number {
+  if (n <= 0) return 1;
+  const max = Math.max(1, Math.min(n, fit));
+  const rows = Math.ceil(n / max);
+  return Math.ceil(n / rows);
+}
+
 /** "−3.1%" (or the absolute delta when there is no percentage). */
 export function formatDelta(m: ReportMetric): string | null {
   if (m.delta == null) return null;
   if (m.delta === 0) return "no change";
   const sign = m.delta > 0 ? "+" : "−";
-  if (m.delta_pct != null && Number.isFinite(m.delta_pct)) {
+  // A slack's change is read in ns, never as a percentage of the slack.
+  if (!isSlackMetric(m.id) && m.delta_pct != null && Number.isFinite(m.delta_pct)) {
     return `${sign}${Math.abs(m.delta_pct).toFixed(1)}%`;
   }
-  return `${sign}${formatNumber(Math.abs(m.delta))}${m.unit ? ` ${m.unit}` : ""}`;
+  const mag = formatQuantity(Math.abs(m.delta), m.unit, m.id).replace(/^\+/, "");
+  return `${sign}${mag}${formatUnit(m.unit) ? ` ${formatUnit(m.unit)}` : ""}`;
 }
 
 /** Tailwind class for a delta: green/red only when the metric says which way
@@ -132,4 +209,60 @@ export function elapsedLabel(sec: number | null | undefined): string | null {
   const s = Math.round(sec % 60);
   if (m < 60) return `${m}m ${s}s`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+// --- Staleness, said once ----------------------------------------------------
+// Many rows usually go stale for one reason ("spi_master.v changed"). The view
+// says that reason once in a banner and keeps only the chip on each row; a row
+// whose reason differs says its own inline. Every stale row has a reason: a
+// row whose payload lacks one borrows the reason of the run it came from.
+
+/** Reason each run is stale for, read from the rows that carry one. */
+export function staleReasonsByRun(report: DesignReport): Map<string, string> {
+  const out = new Map<string, string>();
+  const take = (runId: string | undefined, f: string | null | undefined, reason: string | null | undefined) => {
+    if (!runId || f !== "stale") return;
+    if (reason && !out.get(runId)) out.set(runId, reason);
+    else if (!out.has(runId)) out.set(runId, "");
+  };
+  for (const c of report.checks) take(c.run_id, c.freshness, c.freshness_reason);
+  if (report.metrics) take(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason);
+  for (const s of report.spec) take(s.run_id, s.freshness, (s as { freshness_reason?: string | null }).freshness_reason);
+  return out;
+}
+
+/** The reason to show for one stale row: its own, else its run's. */
+export function rowStaleReason(
+  byRun: Map<string, string>,
+  runId: string,
+  own: string | null | undefined
+): string {
+  return (own && own.trim()) || byRun.get(runId) || "inputs changed since it ran";
+}
+
+export interface StaleSummary {
+  /** Reasons shared by two or more stale rows, with their row counts. */
+  shared: { reason: string; count: number }[];
+  /** Total stale rows (checks + spec + the metrics block). */
+  total: number;
+}
+
+export function staleSummary(report: DesignReport): StaleSummary {
+  const byRun = staleReasonsByRun(report);
+  const counts = new Map<string, number>();
+  let total = 0;
+  const add = (runId: string, f: string | null | undefined, own: string | null | undefined) => {
+    if (f !== "stale") return;
+    total += 1;
+    const r = rowStaleReason(byRun, runId, own);
+    counts.set(r, (counts.get(r) ?? 0) + 1);
+  };
+  for (const c of report.checks) add(c.run_id, c.freshness, c.freshness_reason);
+  for (const s of report.spec) add(s.run_id, s.freshness, (s as { freshness_reason?: string | null }).freshness_reason);
+  if (report.metrics) add(report.metrics.run_id, report.metrics.freshness, report.metrics.freshness_reason);
+  const shared = Array.from(counts.entries())
+    .filter(([, n]) => n >= 2)
+    .map(([reason, count]) => ({ reason, count }))
+    .sort((a, b) => b.count - a.count);
+  return { shared, total };
 }

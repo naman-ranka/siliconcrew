@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { openArtifact } from "@/lib/openArtifact";
@@ -9,9 +9,13 @@ import type { ReportMetric } from "@/types";
 import {
   agoFromMs,
   deltaClass,
+  evenColumns,
   formatDelta,
-  formatNumber,
+  formatQuantity,
+  formatUnit,
   freshnessMeta,
+  orderMetrics,
+  qualifierShown,
   verdictMeta,
 } from "./format";
 
@@ -38,12 +42,13 @@ export function SectionTitle({ children, aside }: { children: React.ReactNode; a
   );
 }
 
-/** ✓ ✗ ! – : the verdict mark. `none` carries an accessible "no verdict". */
-export function VerdictMark({ verdict }: { verdict: string }) {
+/** ✓ ✗ ! – : the verdict mark. `none` carries an accessible "no verdict".
+ *  `muted` (a stale row) keeps the mark and its label, drops the colour. */
+export function VerdictMark({ verdict, muted = false }: { verdict: string; muted?: boolean }) {
   const m = verdictMeta(verdict);
   return (
     <span
-      className={cn("inline-block w-3 shrink-0 text-center font-mono", m.className)}
+      className={cn("inline-block w-3 shrink-0 text-center font-mono", muted ? "text-muted-foreground/70" : m.className)}
       aria-label={m.label}
       title={m.label}
       data-verdict={verdict}
@@ -53,34 +58,45 @@ export function VerdictMark({ verdict }: { verdict: string }) {
   );
 }
 
-/** current / stale / unverified, with the backend's reason beside it. */
-export function FreshnessChip({ freshness, reason }: { freshness: string; reason?: string | null }) {
+/** current / stale / unverified. The reason is the chip's tooltip; pass
+ *  `showReason` to also print it beside the chip. `null` freshness (a check
+ *  that never ran) renders nothing: there is nothing to be fresh about. */
+export function FreshnessChip({
+  freshness,
+  reason,
+  showReason = true,
+}: {
+  freshness: string | null | undefined;
+  reason?: string | null;
+  showReason?: boolean;
+}) {
+  if (freshness == null) return null;
   const m = freshnessMeta(freshness);
+  const title = reason ? `${m.label}: ${reason}. ${m.hint}` : m.hint;
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1" data-freshness={freshness}>
-      <span
-        className={cn("shrink-0 rounded border px-1 text-[10px] leading-4", m.className)}
-        title={m.hint}
-      >
+      <span className={cn("shrink-0 rounded border px-1 text-[10px] leading-4", m.className)} title={title}>
         {m.label}
       </span>
-      {reason ? <span className="min-w-0 break-words text-[11px] text-muted-foreground">{reason}</span> : null}
+      {reason && showReason ? <span className="min-w-0 break-words text-[11px] text-muted-foreground">{reason}</span> : null}
     </span>
   );
 }
 
-/** A run/record id as a link to its run report. */
-export function RecordLink({ id, className }: { id: string; className?: string }) {
+/** A run/record id as a link to its run report. `truncate` keeps it on one
+ *  line in a narrow column (the full id stays in the tooltip). */
+export function RecordLink({ id, className, truncate = false }: { id: string; className?: string; truncate?: boolean }) {
   const sid = useStore((s) => s.currentSession?.id ?? null);
   return (
     <button
       type="button"
       onClick={() => openArtifact(sid, `report:${id}`)}
       className={cn(
-        "font-mono text-[11px] text-primary outline-none hover:underline focus-visible:ring-1 focus-visible:ring-primary/60",
+        "whitespace-nowrap font-mono text-[11px] text-primary outline-none hover:underline focus-visible:ring-1 focus-visible:ring-primary/60",
+        truncate && "block max-w-full truncate text-left",
         className
       )}
-      title={`Open the report of ${id}`}
+      title={`${id} · open its report`}
     >
       {id}
     </button>
@@ -117,26 +133,109 @@ export function RefreshButton({
   );
 }
 
-/** Metric cards: value + unit, then the delta vs baseline or the qualifier. */
-export function MetricCards({ items }: { items: ReportMetric[] }) {
+/** A number in mono with its unit in the text face: "10 ns", never the wide
+ *  mono gap that read as "10  ns". */
+export function Qty({ value, unit, id = "" }: { value: number; unit?: string | null; id?: string }) {
+  const u = formatUnit(unit);
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2" data-testid="report-metrics">
-      {items.map((m) => {
+    <span className="whitespace-nowrap">
+      <span className="font-mono">{formatQuantity(value, unit, id)}</span>
+      {u ? <span>{"\u00a0"}{u}</span> : null}
+    </span>
+  );
+}
+
+/** Columns that fill every row evenly for the width we actually have. */
+function useEvenColumns(n: number, minPx: number, gapPx: number) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [cols, setCols] = useState(() => evenColumns(n, n));
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (!w) return;
+      const fit = Math.max(1, Math.floor((w + gapPx) / (minPx + gapPx)));
+      setCols(evenColumns(n, fit));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [n, minPx, gapPx]);
+  return { ref, cols };
+}
+
+/** Metric cards: value + unit, then the delta vs baseline and any qualifier
+ *  that changes how the number reads. Key metrics first; rows always even.
+ *  `sharedQualifier` is said once by the caller (e.g. the corner) and not
+ *  repeated on each card. */
+export function MetricCards({
+  items,
+  baselineRunId,
+  sharedQualifier,
+}: {
+  items: ReportMetric[];
+  baselineRunId?: string | null;
+  sharedQualifier?: string | null;
+}) {
+  const ordered = orderMetrics(items);
+  const { ref, cols } = useEvenColumns(ordered.length, 128, 8);
+  return (
+    <div
+      ref={ref}
+      className="grid gap-2"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+      data-testid="report-metrics"
+      data-cols={cols}
+    >
+      {ordered.map((m) => {
         const delta = formatDelta(m);
+        const q = qualifierShown(m.qualifier);
+        const shownQ = q && q !== sharedQualifier ? q : null;
+        const tip = [m.source ? `from ${m.source}` : null, m.qualifier && !shownQ ? m.qualifier : null]
+          .filter(Boolean)
+          .join(" · ");
+        const unit = formatUnit(m.unit);
         return (
-          <div key={m.id} className="rounded-md border border-border bg-surface-1 px-3 py-2" title={m.source ?? undefined}>
-            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{m.label}</div>
-            <div className="mt-0.5 font-mono text-base font-semibold text-foreground">
-              {formatNumber(m.value)}
-              {m.unit ? <span className="ml-1 text-[11px] font-normal text-muted-foreground">{m.unit}</span> : null}
+          <div
+            key={m.id}
+            className="min-w-0 rounded-md border border-border bg-surface-1 px-3 py-2"
+            title={tip || undefined}
+            data-metric={m.id}
+          >
+            <div className="truncate text-[10px] uppercase tracking-wide text-muted-foreground">{m.label}</div>
+            <div className="mt-0.5 truncate font-mono text-base font-semibold text-foreground">
+              {formatQuantity(m.value, m.unit, m.id)}
+              {unit ? <span className="ml-1 text-[11px] font-normal text-muted-foreground">{unit}</span> : null}
             </div>
-            {delta ? <div className={cn("font-mono text-[11px]", deltaClass(m))}>{delta}</div> : null}
-            {m.qualifier ? (
-              <div className="mt-0.5 text-[10px] leading-snug text-muted-foreground">{m.qualifier}</div>
+            {delta ? (
+              <div
+                className={cn("truncate font-mono text-[11px]", deltaClass(m))}
+                title={baselineRunId ? `change vs ${baselineRunId}` : "change vs the baseline run"}
+                data-testid={`metric-delta-${m.id}`}
+              >
+                Δ {delta}
+              </div>
+            ) : null}
+            {shownQ ? (
+              <div className="mt-0.5 text-[10px] leading-snug text-muted-foreground" data-testid={`metric-qualifier-${m.id}`}>
+                {shownQ}
+              </div>
             ) : null}
           </div>
         );
       })}
     </div>
   );
+}
+
+/** The one qualifier every card that has one shares (typically the timing
+ *  corner), so a section header can say it once. */
+export function sharedQualifierOf(items: ReportMetric[]): string | null {
+  const qs = new Set(items.map((m) => qualifierShown(m.qualifier)).filter((q): q is string => !!q));
+  if (qs.size !== 1) return null;
+  const q = Array.from(qs)[0];
+  return /clamp|limit/i.test(q) ? null : q;
 }
