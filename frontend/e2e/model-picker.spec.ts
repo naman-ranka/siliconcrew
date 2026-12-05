@@ -54,7 +54,7 @@ function installMocks(page: import("@playwright/test").Page) {
       return json(route, {
         ok: true,
         manifest: { sessionId: "demo", files: [{ name: "alu.v", role: "rtl", path: "alu.v" }], synthTop: "t", simTop: "tb", clockPeriodNs: 10, platform: "sky130hd" },
-        runs: [], files: [], spec: null, code: [], report: null, synthesisRuns: [], activity: [],
+        runs: [], files: [], spec: null, code: [], synthesisRuns: [], activity: [],
         rootDir: [{ name: "alu.v", path: "alu.v", kind: "file", size: 22, modified: "2026-07-01T10:00:00" }],
       });
     if (p.endsWith("/dir") && m === "GET")

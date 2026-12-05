@@ -53,7 +53,7 @@ function installMocks(page: Page) {
       return json(route, {
         ok: true,
         manifest: { sessionId: "demo", files: [], synthTop: null, simTop: null, clockPeriodNs: 10, platform: "sky130hd", ignore: [], testbenches: [] },
-        runs: [], files: [], spec: null, code: [], report: null, synthesisRuns: [], activity: [],
+        runs: [], files: [], spec: null, code: [], synthesisRuns: [], activity: [],
         rootDir,
       });
     if (p.endsWith("/dir") && m === "GET") {
