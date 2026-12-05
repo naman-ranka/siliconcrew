@@ -13,6 +13,7 @@ from src.tools import file_ops
 from src.tools.file_patch import apply_unified_patch
 from src.utils.actor_context import actor_scope
 from tests.support import report_seed as seed
+from tests.test_plugins import engine, ws  # noqa: F401  (fixtures)
 
 _LINE = '{"v":1,"op":"put","key":"k","actor_kind":"agent","kind":"analysis","body":"orig"}'
 _FORGED = '{"v":1,"op":"put","key":"summary","actor_kind":"user","kind":"summary","body":"forged"}'
@@ -313,3 +314,97 @@ def test_stored_header_fields_and_bidi_bodies_are_escaped_in_the_text_form(tmp_p
     assert not any(ln.startswith("[summary]") for ln in notes.splitlines())
     # every body line is still behind the quote marker
     assert '  | line two' in notes and '  | forged' in notes
+
+
+# ---- findings 9 + 10: plugin success regexes run in the one bounded child ----
+
+class _Succ:
+    fail_regex = r"^(?P<m>(\w+\s?)*)FATAL$"   # catastrophic on 'aaaa...!'
+    pass_regex = None
+    exit_codes = [0]
+
+
+class _SuccSpec:
+    name = "t"
+    timeout = 10
+    success = _Succ()
+    report = None
+
+
+def test_a_catastrophic_success_regex_is_bounded_and_the_status_is_error(monkeypatch):
+    import time
+
+    from src.plugins import command_tool
+
+    monkeypatch.setattr(command_tool, "REPORT_PARSE_TIMEOUT_SEC", 1.0)
+    t = time.time()
+    status = command_tool._verdict(_SuccSpec, {"stdout": "a" * 40 + "!", "returncode": 0})
+    assert time.time() - t < 4 and status == "error"
+    ev = command_tool.evaluate_bounded(_SuccSpec, {"stdout": "a" * 40 + "!"})
+    assert ev["success"] is None and "timed out" in ev["success_problem"]
+
+
+def test_success_regexes_still_decide_the_verdict():
+    from src.plugins import command_tool
+
+    class S(_SuccSpec):
+        success = type("X", (), {"fail_regex": r"^%Error", "pass_regex": r"DONE$", "exit_codes": [0]})()
+
+    assert command_tool._verdict(S, {"stdout": "x\n%Error: y\nDONE", "returncode": 0}) == "failed"
+    assert command_tool._verdict(S, {"stdout": "x\nDONE", "returncode": 0}) == "ok"
+    assert command_tool._verdict(S, {"stdout": "x", "returncode": 0}) == "failed"
+
+
+def test_a_slow_report_regex_costs_the_metrics_never_the_verdict(monkeypatch):
+    from src.plugins import command_tool
+    from tests.test_reports_review_fixes import _redos_spec
+
+    spec = _redos_spec()
+    spec.success = type("X", (), {"fail_regex": r"^%Error", "pass_regex": None, "exit_codes": [0]})()
+    ev = command_tool.evaluate_bounded(spec, {"stdout": "N=3\nWarning: " + "a" * 40 + "!"}, timeout=1.0)
+    assert ev["success"] == {"fail_regex": False} and ev["success_problem"] is None
+    assert "timed out" in ev["problem"]
+
+
+def test_one_child_per_tool_run_and_its_isolated_environment(tmp_path, ws, engine, monkeypatch):
+    import subprocess
+    import sys
+
+    from src.platform_engines import sandbox
+    from tests.test_plugins import _cmd_tool
+
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    real = subprocess.run
+    calls = []
+
+    def spy(argv, *a, **k):
+        if argv[:1] == [sys.executable]:
+            calls.append((argv, k))
+        return real(argv, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    tool = _cmd_tool(tmp_path)
+    engine.result = {"success": True, "returncode": 0, "stdout": "%Error: x\n", "stderr": "",
+                     "timed_out": False}
+    assert json.loads(tool.func(files=["alu"], top="alu"))["status"] == "failed"
+    assert len(calls) == 1
+    argv, kw = calls[0]
+    assert argv[1] == "-I" and argv[2].endswith(os.path.join("plugins", "report_parse.py"))
+    env = kw["env"]
+    assert env.get("SYSTEMROOT") == r"C:\Windows" and "OPENAI_API_KEY" not in env
+    assert set(env) <= set(sandbox._ENV_KEEP) | {"HOME", "PYTHONDONTWRITEBYTECODE"}
+
+
+def test_the_child_imports_nothing_of_the_server():
+    import subprocess
+    import sys
+
+    from src.plugins import command_tool
+
+    proc = subprocess.run([sys.executable, "-I", "-X", "importtime", command_tool._CHILD],
+                          input=json.dumps({"output": "x", "success": {"fail_regex": "y"}}),
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0 and json.loads(proc.stdout) == {"success": {"fail_regex": False}}
+    mods = [ln.rsplit("|", 1)[-1].strip() for ln in proc.stderr.splitlines() if "|" in ln]
+    assert mods and not [m for m in mods if m == "src" or m.startswith(("src.", "pydantic", "langchain"))]

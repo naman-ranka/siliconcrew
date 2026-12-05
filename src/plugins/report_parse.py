@@ -1,14 +1,18 @@
-"""Apply a command plugin's ``report:`` regexes to a tool's output.
+"""Apply a command plugin's manifest regexes to a tool's output: the
+``success:`` pass/fail regexes and the ``report:`` metric/finding regexes.
 
 A manifest regex is third-party input, and Python's ``re`` can backtrack
 exponentially on a short line (``(\\w+\\s?)*$`` against 30 characters). It
 also holds the GIL while it does, so a thread with a timeout cannot stop it:
-the server would hang. So the platform runs this module in a short-lived
-child process (``python -m src.plugins.report_parse``, JSON on stdin and
-stdout) and kills it at a hard deadline; see ``command_tool.parse_report_bounded``.
+the server would hang. So the platform runs THIS FILE as a short-lived child
+process, by path and isolated (``python -I .../report_parse.py``: no package
+import, no ``PYTHONPATH``, no user site), with JSON on stdin and one JSON line
+per answer on stdout, and kills it at a hard deadline; see
+``command_tool.evaluate_bounded``.
 
 Pure standard library on purpose: the child must start fast and import
-nothing of the server. ``parse`` is also called in-process by unit tests.
+nothing of the server (run by path, it never imports ``src`` or
+``src.plugins``). ``parse`` is also called in-process by unit tests.
 """
 from __future__ import annotations
 
@@ -75,9 +79,24 @@ def parse(spec: Dict[str, Any], output: str) -> Dict[str, List[Dict[str, Any]]]:
     return {"metrics": metrics, "findings": findings}
 
 
+def success_hits(success: Dict[str, Any], output: str) -> Dict[str, bool]:
+    """``{"fail_regex": hit?, "pass_regex": hit?}`` for the regexes given,
+    searched over the whole output in MULTILINE mode."""
+    return {k: re.search(rx, output, re.MULTILINE) is not None
+            for k, rx in (success or {}).items() if rx}
+
+
 def main() -> None:
+    """Reads ``{"output", "success"?, "spec"?}``; writes one line
+    ``{"success": {...}}`` (flushed first, so a report regex that runs out the
+    deadline cannot take the verdict with it), then ``{"report": {...}}``."""
     payload = json.load(sys.stdin)
-    json.dump(parse(payload["spec"], payload["output"]), sys.stdout)
+    if payload.get("success") is not None:
+        sys.stdout.write(json.dumps({"success": success_hits(payload["success"], payload["output"])}) + "\n")
+        sys.stdout.flush()
+    if payload.get("spec") is not None:
+        sys.stdout.write(json.dumps({"report": parse(payload["spec"], payload["output"])}) + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":
