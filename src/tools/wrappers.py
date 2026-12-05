@@ -538,6 +538,8 @@ def start_synthesis(
     max_stage: Literal[
         "constraints", "synth", "floorplan", "place", "cts", "grt", "route", "finish"
     ] = "finish",
+    orfs_overrides_json: str = "",
+    io_delay_pct: float = 0.0,
 ) -> str:
     """
     Starts an ORFS run and returns immediately with `run_id` — the one durable
@@ -581,6 +583,17 @@ def start_synthesis(
             'synth' is a fast area/cell-count estimate with no place-and-route
             timing or power. Later stages are recorded as "skipped"; continue a
             partial run toward GDS with retry_pd.
+        orfs_overrides_json: JSON object of extra ORFS make variables for the
+            whole flow, synthesis included, e.g.
+            {"PLACE_DENSITY_LB_ADDON": 0.2, "TNS_END_PERCENT": 100,
+            "SYNTH_HIERARCHICAL": 1}. Same rules as retry_pd: UPPER_SNAKE_CASE
+            keys, scalar knob values; file/path/script variables are refused.
+            Retries of this run inherit these and layer their own on top.
+        io_delay_pct: Constrain the I/O too: set_input_delay on every non-clock
+            input and set_output_delay on every output, at this percent of the
+            clock period (20 is a common budget). 0 (default) leaves ports
+            unconstrained, so input-to-register and register-to-output paths
+            are not timed — set it when a block's I/O timing matters.
     """
     workspace = get_workspace_path()
     verilog_files = _normalize_verilog_files_arg(verilog_files)
@@ -613,6 +626,8 @@ def start_synthesis(
         run_equiv=run_equiv,
         constraints_mode=constraints_mode,
         max_stage=max_stage,
+        orfs_overrides_json=orfs_overrides_json,
+        io_delay_pct=io_delay_pct,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, abs_files, extra_notes=notes), indent=2
@@ -648,7 +663,8 @@ def retry_pd(
             scalar. Validated in this repo: CORE_UTILIZATION with
             start_stage='floorplan', PLACE_DENSITY with 'place',
             CTS_BUF_DISTANCE with 'cts'. Anything else is passed to ORFS
-            unchecked.
+            unchecked. The child keeps the parent's own overrides (from
+            start_synthesis or an earlier retry); these are layered on top.
         timeout_sec: Seconds. 0 uses the stage-aware ceiling for this run. A
             positive value only LOWERS it; a larger request is capped at the
             ceiling.
