@@ -87,6 +87,10 @@ function singleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return p;
 }
 
+// Design-report flights that were asked to revalidate while in flight: they
+// read once more after settling instead of answering with the older read.
+const _designReportRerun = new Set<string>();
+
 // Which artifact tab a file type maps to (initial-load tab selection).
 const _fileTypeToTab: Record<string, ArtifactTab | undefined> = {
   spec: "spec",
@@ -2561,19 +2565,34 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({
       designReport: { ...s.designReport, status: populated ? "revalidating" : "loading", error: null },
     }));
-    await singleFlight(`design-report:${sid}`, async () => {
-      try {
-        const data = await workbenchApi.getDesignReport(sid);
-        // Switched away mid-flight: A's report must never land in B.
-        if (get().currentSession?.id !== sid) return;
-        set({ designReport: { status: "ready", data, error: null, fetchedAt: Date.now() } });
-      } catch (e) {
-        if (get().currentSession?.id !== sid) return;
-        // Populated data never blanks: keep the last report, say it failed.
-        set((s) => ({
-          designReport: { ...s.designReport, status: "error", error: errMsg(e) },
-        }));
-      }
+    // A revalidate that lands while a read is in flight must NOT merge into
+    // it: that read started before whatever prompted the revalidate (a lint
+    // finished, a file changed), so its answer can predate the change and
+    // "checked 0s ago" would vouch for old data. Same idea as P3-6
+    // (schedulePathIndexRefresh): mark the flight dirty and let it read once
+    // more after it settles; every caller awaits the trailing read.
+    const key = `design-report:${sid}`;
+    if (_inflight.has(key)) _designReportRerun.add(key);
+    await singleFlight(key, async () => {
+      do {
+        _designReportRerun.delete(key);
+        try {
+          const data = await workbenchApi.getDesignReport(sid);
+          // Switched away mid-flight: A's report must never land in B.
+          if (get().currentSession?.id !== sid) return;
+          // A newer request arrived while this one was out: its answer is
+          // already behind, so don't stamp it "checked now"; read again.
+          if (_designReportRerun.has(key)) continue;
+          set({ designReport: { status: "ready", data, error: null, fetchedAt: Date.now() } });
+        } catch (e) {
+          if (get().currentSession?.id !== sid) return;
+          if (_designReportRerun.has(key)) continue;
+          // Populated data never blanks: keep the last report, say it failed.
+          set((s) => ({
+            designReport: { ...s.designReport, status: "error", error: errMsg(e) },
+          }));
+        }
+      } while (_designReportRerun.has(key));
     });
   },
 

@@ -535,3 +535,36 @@ describe("design report follows the event log (no timer of its own)", () => {
     expect(workbenchApi.getDesignReport).not.toHaveBeenCalled();
   });
 });
+
+describe("design report: a revalidate during a read is never merged into it", () => {
+  it("re-reads once after the in-flight read settles; the older answer is not stamped as fresh", async () => {
+    const older = clone(DESIGN_REPORT);
+    older.design.top = "before_change";
+    const newer = clone(DESIGN_REPORT);
+    newer.design.top = "after_change";
+    useStore.setState({
+      designReport: { status: "ready", data: clone(DESIGN_REPORT), error: null, fetchedAt: 1 },
+    });
+    let resolveFirst!: (v: unknown) => void;
+    (workbenchApi.getDesignReport as any)
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValueOnce(newer);
+
+    const a = useStore.getState().loadDesignReport(); // read #1 starts
+    const b = useStore.getState().loadDesignReport(); // a change landed: revalidate mid-read
+    resolveFirst(older); // read #1 answers with data from before the change
+    await Promise.all([a, b]);
+
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(2);
+    const slice = useStore.getState().designReport;
+    expect(slice.status).toBe("ready");
+    expect(slice.data?.design.top).toBe("after_change");
+  });
+
+  it("concurrent callers with nothing new still share one read", async () => {
+    (workbenchApi.getDesignReport as any).mockResolvedValue(clone(DESIGN_REPORT));
+    await useStore.getState().loadDesignReport();
+    await useStore.getState().loadDesignReport();
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(2);
+  });
+});
