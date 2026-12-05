@@ -88,7 +88,6 @@ describe("FileExplorer — platform files hidden by default", () => {
             { name: "sim_runs", path: "sim_runs", kind: "dir" },
             { name: "attempt_events.jsonl", path: "attempt_events.jsonl", kind: "file" },
             { name: "manifest.json", path: "manifest.json", kind: "file" },
-            { name: ".sc_binaries.json", path: ".sc_binaries.json", kind: "file" },
             { name: "decoder.v", path: "decoder.v", kind: "file" },
           ],
           error: null,
@@ -99,13 +98,13 @@ describe("FileExplorer — platform files hidden by default", () => {
     const wSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
     render(<FileExplorer />);
     expect(screen.getByText("decoder.v")).toBeInTheDocument();
-    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json", ".sc_binaries.json"]) {
+    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json"]) {
       expect(screen.queryByText(n)).toBeNull();
     }
     const toggle = screen.getByRole("button", { name: "Show all files" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(toggle);
-    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json", ".sc_binaries.json"]) {
+    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json"]) {
       expect(screen.getByText(n)).toBeInTheDocument();
     }
     expect(screen.getByRole("button", { name: "Hide platform files" })).toHaveAttribute("aria-pressed", "true");

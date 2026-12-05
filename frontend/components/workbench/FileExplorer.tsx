@@ -164,7 +164,7 @@ function NewFileRow({ prefix }: { prefix: string }) {
       if (isFolder) {
         // Folders exist through their first file (git-style; the workspace
         // tarball has no empty dirs). `.gitkeep` is the standard marker — and
-        // dotfiles are hidden in the tree, so the user just sees the folder.
+        // the dir listing never returns dotfiles, so the user sees the folder.
         await saveCodeFile(`${path}/.gitkeep`, "");
         invalidateDirs(dirPrefixesForPath(`${path}/.gitkeep`));
         pushToast({ kind: "success", title: "Folder created", detail: path });
@@ -252,8 +252,8 @@ export function FileExplorer() {
   const { expandedDirs, activeTab, toggleDir, showAllFiles, setShowAllFiles } =
     useSessionUi(sessionId);
 
-  // Platform plumbing (event log, manifest.json, run dirs) and dotfiles stay
-  // out of the tree unless "Show all files" is on; manifest files always show.
+  // Platform plumbing (event log, manifest.json, run dirs) stays out of the
+  // tree unless "Show all files" is on; manifest files always show.
   const rows = useMemo(() => {
     if (showAllFiles) return flattenTree(dirCache, expandedDirs);
     const listed = new Set((manifest?.files ?? []).map((f) => f.path));

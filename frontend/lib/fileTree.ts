@@ -83,7 +83,8 @@ const PLATFORM_ROOT_ENTRIES = new Set([
 
 /**
  * Whether the explorer hides this entry by default: platform plumbing at the
- * workspace root, and dotfiles anywhere. Never a file the manifest lists (or
+ * workspace root. (Dotfiles need no rule here — the dir listing never returns
+ * them; src/api/workspace_fs.py `_excluded`.) Never a file the manifest lists (or
  * a folder holding one) — design files always show. "Show all files" turns
  * the rule off; ⌘P and run/activity links open hidden files regardless.
  */
@@ -94,7 +95,7 @@ export function isPlumbingEntry(entry: DirEntry, manifestPaths: ReadonlySet<stri
     for (const p of Array.from(manifestPaths)) if (p.startsWith(`${path}/`)) return false;
   }
   const isRoot = !path.includes("/");
-  return (isRoot && PLATFORM_ROOT_ENTRIES.has(entry.name)) || entry.name.startsWith(".");
+  return isRoot && PLATFORM_ROOT_ENTRIES.has(entry.name);
 }
 
 const RUN_DIR_RE = /^(sim_runs|synth_runs)\/((sim|synth)_\d+)$/;

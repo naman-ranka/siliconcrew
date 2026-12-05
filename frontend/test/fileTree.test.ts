@@ -195,7 +195,7 @@ describe("dirPrefixesForPath", () => {
 
 describe("isPlumbingEntry — what the explorer hides by default", () => {
   const none = new Set<string>();
-  it("hides the platform's own root files and run dirs, and dotfiles anywhere", () => {
+  it("hides the platform's own root files and run dirs", () => {
     for (const e of [
       file("attempt_events.jsonl"),
       file("attempt_log.json"),
@@ -203,9 +203,6 @@ describe("isPlumbingEntry — what the explorer hides by default", () => {
       file("manifest.json"),
       dir("sim_runs"),
       dir("synth_runs"),
-      file(".sc_binaries.json"),
-      file("rtl/.gitkeep"),
-      dir(".git"),
     ]) {
       expect(isPlumbingEntry(e, none)).toBe(true);
     }
@@ -214,7 +211,11 @@ describe("isPlumbingEntry — what the explorer hides by default", () => {
     for (const e of [file("uart_tx.v"), file("spec.md"), dir("rtl"), file("rtl/manifest.json"), dir("tb/sim_runs")]) {
       expect(isPlumbingEntry(e, none)).toBe(false);
     }
-    expect(isPlumbingEntry(file(".hidden_tb.v"), new Set([".hidden_tb.v"]))).toBe(false);
+    // Dotfiles have no rule of their own: the backend's dir listing never
+    // returns them (src/api/workspace_fs.py _excluded), so one here would be
+    // dead code claiming a behaviour the listing already owns.
+    expect(isPlumbingEntry(file(".sc_binaries.json"), none)).toBe(false);
+    expect(isPlumbingEntry(file("rtl/.gitkeep"), none)).toBe(false);
     // A folder holding a manifest file stays visible so the file is reachable.
     expect(isPlumbingEntry(dir("sim_runs"), new Set(["sim_runs/golden.v"]))).toBe(false);
   });
