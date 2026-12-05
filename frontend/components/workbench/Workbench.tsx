@@ -12,7 +12,7 @@ import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
-import { arriveAtWorkspace } from "@/lib/workspaceArrival";
+import { arriveAtWorkspace, showIdeView } from "@/lib/workspaceArrival";
 import { Button } from "@/components/ui/button";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
@@ -80,6 +80,12 @@ export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: W
   // The session the arrival rules (first prompt, report-on-open) last ran
   // for — keyed by id, see arriveAtWorkspace.
   const arrivedFor = useRef<string | null>(null);
+  // The session whose IDE view has shown this visit (report-on-open decided).
+  const ideShownFor = useRef<string | null>(null);
+  // The view as of now — the load effect is async and must not act on the
+  // view it started under if the user toggled meanwhile.
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
@@ -159,7 +165,9 @@ export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: W
       if (cancelled) return;
       // Once per arrival: the launcher's first prompt, and (IDE) the design
       // report when nothing is open (lib/workspaceArrival).
-      arriveAtWorkspace(sessionId, view, arrivedFor);
+      if (arriveAtWorkspace(sessionId, arrivedFor) && viewRef.current === "ide") {
+        showIdeView(sessionId, ideShownFor);
+      }
     })();
 
     return () => {
@@ -167,6 +175,13 @@ export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: W
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authStatus, sessionId, threadId, retryNonce]);
+
+  // Arrival is the Agent view by default: the first switch to the IDE in this
+  // visit gets the same report-on-open rule an IDE arrival does. Only once the
+  // workspace has arrived (loaded) — before that the load effect decides.
+  useEffect(() => {
+    if (view === "ide" && arrivedFor.current === sessionId) showIdeView(sessionId, ideShownFor);
+  }, [view, sessionId]);
 
   // Only ever shown for the id it was recorded against (see the state decl).
   if (loadFailure && loadFailure.sessionId === sessionId) {
