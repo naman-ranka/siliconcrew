@@ -525,6 +525,8 @@ export interface ActivityEvent {
   resultSummary: string;
   durationMs: number | null;
   runId: string | null;
+  /** Report record this call left (tools without a run directory). */
+  recordId?: string | null;
   threadId: string | null;
 }
 

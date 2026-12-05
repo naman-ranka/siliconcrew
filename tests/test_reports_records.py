@@ -202,3 +202,19 @@ def test_record_ids_in_replies_are_citable():
 
     assert re.fullmatch(r"\n\(record: lint-[0-9a-f]{8}\)", record_line("lint-0123abcd"))
     assert record_line(None) == ""
+
+
+def test_activity_event_names_its_record_even_when_the_reply_is_cut():
+    """The reply text is truncated in the log; the row must still open its report."""
+    from src.api.activity import build_activity_events
+
+    events = build_activity_events([
+        {"event_type": "tool_call", "tool": "linter_tool", "ts": "2026-01-01T00:00:00+00:00", "tool_call_id": "c1"},
+        {"event_type": "tool_record", "tool": "linter_tool", "ts": "2026-01-01T00:00:01+00:00",
+         "record_id": "lint-0a1b2c3d", "record": {}},
+        {"event_type": "tool_result", "tool": "linter_tool", "ts": "2026-01-01T00:00:02+00:00",
+         "tool_call_id": "c1", "result": "x" * 5000},
+        {"event_type": "tool_result", "tool": "cocotb_tool", "ts": "2026-01-01T00:00:03+00:00",
+         "result": '{"ok": true, "record": "sim.cocotb-11223344"}'},
+    ])
+    assert [e["recordId"] for e in events] == ["lint-0a1b2c3d", "sim.cocotb-11223344"]

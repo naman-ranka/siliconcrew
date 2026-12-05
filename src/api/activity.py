@@ -35,6 +35,21 @@ _SUBAGENT_SOURCE = "subagent"
 
 _RUN_ID_PAT = re.compile(r"\b(?:sim|synth)_\d{1,6}\b")
 _RESULT_SUMMARY_MAX = 500
+# A tool without a run directory cites its report record in its reply.
+_RECORD_PATS = (
+    re.compile(r"\(record: ([A-Za-z0-9_][A-Za-z0-9_.\-]{0,79})\)"),
+    re.compile(r'"record"\s*:\s*"([A-Za-z0-9_][A-Za-z0-9_.\-]{0,79})"'),
+)
+
+
+def _record_id_from_text(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    for pat in _RECORD_PATS:
+        found = pat.findall(text)
+        if found:
+            return found[-1]
+    return None
 
 
 def _map_source(raw: Any) -> str:
@@ -119,6 +134,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "resultSummary": "",
                 "durationMs": None,
                 "runId": _extract_run_id(args, None),
+                "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": ts,
             }
@@ -127,6 +143,18 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 by_call_id[str(cid)] = ev
             else:
                 open_by_tool.setdefault(tool, []).append(ev)
+            continue
+
+        if etype == "tool_record":
+            # The record is written while its tool call is still open: name it
+            # on that call, so the row can open the report even when the reply
+            # text is cut before its "(record: ...)" line.
+            rid = rec.get("record_id")
+            if isinstance(rid, str) and rid:
+                for prev in reversed(events):
+                    if prev["tool"] == tool and prev["status"] == "running":
+                        prev["recordId"] = rid
+                        break
             continue
 
         if etype != "tool_result":
@@ -153,6 +181,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "resultSummary": "",
                 "durationMs": None,
                 "runId": _extract_run_id(args, rec.get("result")),
+                "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": None,
             }
@@ -165,6 +194,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         if not ev["args"] and args:
             ev["args"] = args
         ev["runId"] = _extract_run_id(args, result_text) or ev["runId"]
+        ev["recordId"] = ev.get("recordId") or _record_id_from_text(result_text)
         ev["durationMs"] = _iso_delta_ms(ev.get("_callTs"), ts)
 
     for ev in events:

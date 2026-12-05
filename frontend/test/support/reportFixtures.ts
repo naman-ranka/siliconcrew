@@ -126,7 +126,7 @@ export const DESIGN_REPORT: DesignReport = {
     {
       "id": "sim_0001",
       "kind": "sim",
-      "tool": "simulation_tool",
+      "tool": "run_simulation",
       "plugin": null,
       "status": "passed",
       "finished_at": "2026-12-05T00:54:53.386769+00:00",
@@ -210,7 +210,7 @@ export const RUN_SIM: RunReport = {
     "schema_version": 1,
     "id": "sim_0001",
     "kind": "sim",
-    "tool": "simulation_tool",
+    "tool": "run_simulation",
     "plugin": null,
     "status": "passed",
     "started_at": "2026-12-05T00:54:53.373371+00:00",

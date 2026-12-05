@@ -219,7 +219,7 @@ export function ActivityFeed() {
             const run = e.runId ? runs.find((r) => r.id === e.runId) : undefined;
             // A tool with no run dir (lint, formal, cocotb, plugins) cites the
             // report record it left in its own reply.
-            const recordId = run ? null : recordIdFromText(e.resultSummary);
+            const recordId = run ? null : e.recordId ?? recordIdFromText(e.resultSummary);
             // A delegated child is the agent working, not the human. Without
             // "subagent" here its rows were attributed to "You".
             const isAgent =
