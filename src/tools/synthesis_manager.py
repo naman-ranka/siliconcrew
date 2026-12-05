@@ -1429,7 +1429,11 @@ def _parse_orfs_lec_log(run_dir: str) -> Optional[Dict[str, str]]:
     if re.search(r"Circuits are IDENTICAL|Equivalence successfully proven", text, re.IGNORECASE):
         return {
             "status": "pass",
-            "note": "ORFS final LEC passed (6_final_lec_check.log: Circuits are IDENTICAL)",
+            "note": (
+                "ORFS post-synth-to-final LEC passed (6_final_lec_check.log: "
+                "1_synth_lec.v vs 6_final_lec.v IDENTICAL; RTL-to-synth not checked "
+                "because bare yosys lacks PDK cell models)"
+            ),
         }
     if re.search(r"Circuits are NOT identical|Circuits differ|SAT solver finished:\s*SAT\b|ERROR:", text, re.IGNORECASE):
         return {
@@ -4151,10 +4155,14 @@ def get_congestion_summary(workspace: str, run_id: Optional[str] = None) -> Dict
             re.MULTILINE,
         )
         if cugr_total:
+            import math
+
             cong_m = re.search(r"^Total congestion:\s*([0-9.eE+-]+)", text, re.MULTILINE)
-            total_overflow = int(round(float(cong_m.group(1)))) if cong_m else sum(
-                row["total_overflow"] for row in layer_rows
-            )
+            if cong_m:
+                cong_val = float(cong_m.group(1))
+                total_overflow = int(math.ceil(cong_val)) if cong_val > 0.0 else 0
+            else:
+                total_overflow = sum(row["total_overflow"] for row in layer_rows)
             total = {
                 "resource": float(cugr_total.group(1)),
                 "demand": float(cugr_total.group(4)),

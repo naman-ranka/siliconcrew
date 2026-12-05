@@ -67,8 +67,52 @@ X_SCAN_MAX_SIGNAL_SAMPLE = 10
 _XZ_CHARS = set("xXzZ")
 
 
+_NON_HW_SCOPE_TYPES = frozenset({"function", "task", "fork"})
+_HW_VAR_TYPES = frozenset({
+    "reg", "wire", "logic", "tri", "tri0", "tri1", "triand", "trior",
+    "trireg", "wand", "wor", "supply0", "supply1",
+})
+
+
+def _parse_vcd_header_with_hw_codes(
+    lines: Iterable[str],
+) -> tuple[list[tuple[str, str]], set[str]]:
+    """Stream the VCD header like :func:`_parse_vcd_header`, also returning the
+    set of identifier codes that belong to hardware net/reg signals outside
+    ``function``/``task``/``fork`` scopes (so elaboration-only locals such as
+    ``function integer clog2`` do not false-positive as stuck-X hardware)."""
+    var_paths: list[tuple[str, str]] = []
+    hw_codes: set[str] = set()
+    scope_stack: list[tuple[str, str]] = []  # (scope_type, scope_name)
+    for line in lines:
+        line = line.strip()
+        if line.startswith("$scope"):
+            parts = line.split()
+            if len(parts) >= 3:
+                scope_stack.append((parts[1].lower(), parts[2]))
+        elif line.startswith("$upscope"):
+            if scope_stack:
+                scope_stack.pop()
+        elif line.startswith("$var"):
+            # $var <type> <size> <code> <ref> [$end]
+            parts = line.split()
+            if len(parts) >= 6:
+                vtype = parts[1].lower()
+                code = parts[3]
+                ref = parts[4]
+                var_paths.append((code, ".".join([n for _, n in scope_stack] + [ref])))
+                in_non_hw = any(t in _NON_HW_SCOPE_TYPES for t, _ in scope_stack)
+                if not in_non_hw and vtype in _HW_VAR_TYPES:
+                    hw_codes.add(code)
+        if line.startswith("$enddefinitions"):
+            break
+    return var_paths, hw_codes
+
+
 def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str, Any]:
-    """Scan a VCD for x/z value changes AFTER time 0 — a warning surface.
+    """Scan a VCD for x/z value changes AFTER time 0, plus hardware nets/regs
+    that start x/z at t=0 and remain x/z for the entire simulation — a warning
+    surface.
 
     Why (dev#76): ``x !== x`` evaluates FALSE, so a testbench comparing an
     undefined expected value against an undefined output silently counts the
@@ -77,16 +121,17 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     fields on the run record. It is NOT a verdict: the pass/fail stays what
     the testbench printed.
 
-    The t=0 initial dump is excluded on purpose: every uninitialized reg dumps
-    as x there, so counting it would flag literally every 4-state run and the
-    warning would mean nothing. Known limit, stated honestly: a signal that is
-    x from t=0 and NEVER changes emits no later value change and is not seen
-    here.
+    Signals initialized to x at t=0 that later transition to a defined 0/1
+    value (normal reset) are NOT flagged. Only signals that transition to x/z
+    after t=0, OR hardware nets/regs (outside function/task scopes) that stay
+    stuck at x/z from t=0 through the end of a completed non-zero-time sim,
+    set ``xDetected = True``.
 
     Returns one of:
       * ``{"status": "scanned", "xDetected": bool, "xEventCount": int,
           "xSignalCount": int, "xSignals": [dotted paths, bounded sample]}``
-        — plus ``"partial": True, "scannedBytes", "sizeBytes",
+        — plus ``"stuckXCount"`` / ``"stuckXSignals"`` when stuck-at-X signals
+        were found, and ``"partial": True, "scannedBytes", "sizeBytes",
         "scannedUntilTime"`` when the VCD exceeded ``max_bytes`` and X was
         found in the part scanned (a real finding, but the counts are a floor);
       * ``{"status": "partial", "xDetected": None, "scannedBytes", "sizeBytes",
@@ -105,10 +150,10 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     event_count = 0
     seen_codes: list[str] = []
     seen: set[str] = set()
-    # Signals initialized to X/Z at t=0 (universal before reset). Any signal
-    # driven to a defined 0/1 value after t=0 is cleared; any signal still in
-    # this set at EOF of a non-zero-time sim stayed stuck at X/Z the whole run
-    # (e.g. missing reset) and emitted zero post-#0 value-change lines.
+    # Hardware net/reg codes initialized to X/Z at t=0 (universal before reset).
+    # Any code driven to a defined 0/1 value after t=0 is cleared; any code
+    # still in this set at EOF of a non-zero-time sim stayed stuck at X/Z the
+    # whole run (e.g. missing reset) and emitted zero post-#0 value-change lines.
     t0_x_order: list[str] = []
     t0_x_codes: set[str] = set()
     in_dumpoff = False
@@ -120,7 +165,7 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
         # the body loop continues it line by line; the size guard above is now
         # purely a time bound.
         with open(vcd_file, "r", encoding="utf-8", errors="ignore") as f:
-            var_paths, _ = _parse_vcd_header(f)
+            var_paths, hw_codes = _parse_vcd_header_with_hw_codes(f)
             path_by_code: Dict[str, str] = {}
             for code, path in var_paths:
                 path_by_code.setdefault(code, path)  # first (outermost) path per code
@@ -167,7 +212,7 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
                 has_xz = bool(_XZ_CHARS.intersection(val_str))
                 if current_time <= 0:
                     if has_xz:
-                        if sig_code not in t0_x_codes:
+                        if sig_code in hw_codes and sig_code not in t0_x_codes:
                             t0_x_codes.add(sig_code)
                             t0_x_order.append(sig_code)
                     else:

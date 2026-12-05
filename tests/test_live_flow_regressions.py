@@ -48,6 +48,30 @@ def test_scan_vcd_for_x_catches_signal_stuck_x_from_t0(tmp_path):
     assert res["xSignals"] == ["tb.stuck_q"]
 
 
+def test_scan_vcd_for_x_ignores_function_scope_locals(tmp_path):
+    """Elaboration-only function scopes like `function integer clog2` dump
+    variables as X at t=0 and never toggle at runtime; they must not trigger
+    a false-positive x-blind-pass warning."""
+    vcd = tmp_path / "clog2.vcd"
+    vcd.write_text(
+        "$timescale 1ns $end\n"
+        "$scope module tb $end\n"
+        "$var wire 1 ! clk $end\n"
+        "$scope function clog2 $end\n"
+        "$var integer 32 \" value $end\n"
+        "$upscope $end\n"
+        "$upscope $end\n"
+        "$enddefinitions $end\n"
+        "#0\n$dumpvars\n0!\nbx \"\n$end\n"
+        "#5\n1!\n",
+        encoding="utf-8",
+    )
+    res = scan_vcd_for_x(str(vcd))
+    assert res["status"] == "scanned"
+    assert res["xDetected"] is False
+    assert res["xSignals"] == []
+
+
 def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_path):
     """Clean OpenROAD runs write a 0-byte congestion.rpt and put the CUGR table
     plus wirelength/routed-nets in 5_1_grt.log."""
@@ -61,7 +85,8 @@ def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_pa
         encoding="utf-8",
     )
     (rpt_dir / "congestion.rpt").write_text("", encoding="utf-8")
-    (log_dir / "5_1_grt.log").write_text(
+    grt_log = log_dir / "5_1_grt.log"
+    grt_log.write_text(
         "Routing statistics\n"
         "Total congestion:      0.00\n"
         "[INFO GRT-0130] CUGR congestion report:\n"
@@ -87,6 +112,12 @@ def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_pa
     assert out["wirelength_um"] == 11385.0
     assert out["routed_nets"] == 321
     assert out["has_overflow"] is False
+
+    # Fractional non-zero CUGR congestion must not round down to 0 / clean.
+    grt_log.write_text(grt_log.read_text(encoding="utf-8").replace("0.00", "0.35"), encoding="utf-8")
+    out2 = sm.get_congestion_summary(workspace=str(tmp_path), run_id="synth_0001")
+    assert out2["has_overflow"] is True
+    assert out2["total"]["total_overflow"] == 1
 
 
 def test_parse_orfs_lec_log_pass_and_fail(tmp_path):
