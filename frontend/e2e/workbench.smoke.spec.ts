@@ -243,6 +243,22 @@ const DESIGN_REPORT_MOCK = {
   metrics: null,
   records: [],
   record_count: 2,
+  // The agent's summary note (Phase 2): prose with a live reference chip.
+  notes: [
+    {
+      key: "summary", kind: "summary", anchor: null,
+      body: "**Lint fails** on {{lint-0000abcd:check.lint}}; fix it before re-running synthesis.",
+      author: { actor: "agent", model: "claude-opus-5-5", surface: "chat" },
+      written_at: "2026-12-05T10:01:00+00:00", outdated: false, outdated_reason: null, no_evidence: false,
+      evidence: [{ ref: "lint-0000abcd", state_at_write: "current", state_now: "current" }],
+      resolved: {
+        "lint-0000abcd:check.lint": {
+          type: "check", run_id: "lint-0000abcd", id: "lint", label: "Lint", verdict: "fail",
+          detail: "1 error · 0 warnings · iverilog", freshness: "current", available: true,
+        },
+      },
+    },
+  ],
 };
 
 // Real-shaped subset of the backend's introspected tool catalog (GET /tools) —
@@ -638,7 +654,11 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
   await expect(design.getByText("alu.v changed")).toBeVisible({ timeout: 10_000 });
   await expect(design.getByText("no verdict: ORFS clamps a positive WNS to 0")).toBeVisible();
   await expect(design.getByText("not run")).toBeVisible();
-  await design.getByRole("button", { name: "lint-0000abcd" }).click();
+  // The agent's summary leads, attributed, with a live chip — not a verdict.
+  const lead = design.getByTestId("report-lead-notes");
+  await expect(lead.getByText("Agent · claude-opus-5-5")).toBeVisible();
+  await expect(lead.getByTestId("ref-check")).toBeVisible();
+  await design.getByTestId("report-check-lint").getByRole("button", { name: "lint-0000abcd", exact: true }).click();
   await expect(page.getByText("Report · lint-0000abcd")).toBeVisible();
   await expect(page.getByTestId("result-findings").getByText("syntax error near endmodule")).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/wb2-design-report.png", fullPage: true });
