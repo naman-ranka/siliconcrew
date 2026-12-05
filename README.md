@@ -174,7 +174,20 @@ The full pipeline (problem selection, agent run, container grading, and a proven
 
 5. **Reporting**: Agent reads the design report (`get_design_report`), computed from the runs themselves: the newest verdict per check, the run behind it, and whether that run still matches today's files.
 
+6. **Notes**: Agent writes a summary note on the report (`write_report_note`): what was built, what is proven, what is not, what to do next. The user can write notes too. Notes are the only place opinion lives; the checks stay measurements.
+
 If any phase fails, the agent analyzes errors and iterates on the design.
+
+#### Report notes
+
+A note is Markdown that sits beside the measurements: `write_report_note(key, kind, body, anchor=None)` writes or replaces one, `remove_report_note(key)` removes it. Kinds are `summary`, `analysis`, `risk`, `recommendation` and `question`.
+
+- **Numbers are referenced, never typed.** `{{synth_0003:metric.area}}` and `{{sim_0002:check.sim.rtl}}` render the live value or verdict; `![[synth_0003:metrics|checks|findings]]` embeds a live block; `![[plots/slack.png]]` embeds a workspace file. References inside code spans or fenced blocks stay literal. A reference that does not resolve refuses the write and names the token.
+- **Evidence is recorded at write.** A risk or recommendation must cite something: a reference, a file, or an anchor. A note is marked *outdated* only when evidence that was current when it was written stops being current: the run went stale, another run now holds that row, or a cited file changed. Evidence that is no longer readable shows as *unavailable*; that is not an error.
+- **The author is the caller, never an argument.** Each entry point says who acted: the UI and REST are the user, the chat agent is the agent with its model, a Codex-bound MCP server is the agent, any other MCP client is `mcp`. The agent and the user each have their own `summary`.
+- **No overall verdict.** The agent may state an overall read ("At risk: formal fails on current RTL") inside its summary, as its attributed opinion. It never becomes a status or a field on the report.
+- **Storage** is `report_notes.jsonl` in the workspace, append-only. The editor, upload, `write_file`, `edit_file` and `delete_file` refuse it; only the two note tools write it. Exported templates redact host paths in it.
+- **Text output** quotes every note line behind `  | ` under a header that marks notes as data, not instructions. `get_design_report()` shows the agent's summary in full and one line for every other note; `get_design_report(notes=True)` shows every note in full. The `notes` list is also in the `GET /api/workspace/{id}/report` and run-report payloads.
 
 ---
 

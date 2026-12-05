@@ -637,7 +637,8 @@ def notes_text(notes: Iterable[Dict[str, Any]], full: bool = False) -> List[str]
             lines += ["  | " + ln for ln in body.splitlines()]
         else:
             first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
-            lines.append(f"{head}: {first[:160]}{'…' if len(first) > 160 else ''}")
+            # Still behind the quote marker: the body's first line is data too.
+            lines.append(f"{head}  | {first[:160]}{'…' if len(first) > 160 else ''}")
     if not full and any(not (n["author"]["actor"] == "agent" and n["kind"] == "summary") for n in notes):
         lines.append("(full note bodies: get_design_report(notes=True))")
     return lines
