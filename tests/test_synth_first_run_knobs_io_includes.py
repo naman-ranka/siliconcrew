@@ -184,3 +184,19 @@ def test_first_run_core_override_is_what_gets_recorded(monkeypatch, tmp_path):
     assert res["status"] == "queued"
     assert captured["utilization"] == 30 and captured["core_margin"] == 4.0
     assert captured["orfs_overrides"] == {"CORE_UTILIZATION": 30, "CORE_MARGIN": 4}
+
+
+def test_include_collision_fails_the_run_before_orfs(monkeypatch, tmp_path):
+    ws = tmp_path / "ws"
+    _w(str(ws / "a" / "x.v"), '`include "defs.vh"\nmodule x(input clk); endmodule\n'); _w(str(ws / "a" / "defs.vh"), "`define W 8\n")
+    _w(str(ws / "b" / "y.v"), '`include "defs.vh"\nmodule y; endmodule\n'); _w(str(ws / "b" / "defs.vh"), "`define W 16\n")
+    ran = []
+    monkeypatch.setattr(sm, "_run_orfs", lambda **kw: ran.append(1))
+    rd = tmp_path / "run"; rd.mkdir()
+    meta = sm._job_worker(str(ws), str(rd), {
+        "run_id": "synth_0001", "verilog_files": [str(ws / "a" / "x.v"), str(ws / "b" / "y.v")],
+        "top_module": "x", "platform": "sky130hd", "clock_period_ns": 5.0, "utilization": 40,
+        "aspect_ratio": 1.0, "core_margin": 2.0, "timeout": 60, "constraints_mode": "bypass",
+        "max_stage": "finish"})
+    assert meta["status"] == "failed" and not ran
+    assert "collision" in meta["check_notes"] and meta["include_conflicts"] == ["b/defs.vh"]

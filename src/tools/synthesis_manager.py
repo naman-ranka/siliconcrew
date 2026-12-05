@@ -2581,6 +2581,15 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         platform=platform,
         io_delay_pct=args.get("io_delay_pct"),
     )
+    if include_conflicts:
+        # Two different headers reached by one include string would share one
+        # staged path, so one module would silently synthesize against the
+        # other's header. Refuse before ORFS rather than pick one.
+        constraints = {**constraints, "status": "fail", "note": (
+            f"`include name collision: {', '.join(include_conflicts)} differ from the "
+            f"header already staged under the same include path ({', '.join(staged_includes)}). "
+            "Rename one header or give the includes distinct paths, then rerun."
+        )}
     auto_checks = GuardrailSummary(constraints=constraints["status"], signoff="skip", equiv="skip")
 
     run_meta: Dict[str, Any] = {
@@ -2624,10 +2633,7 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
             "core_margin": args["core_margin"],
         },
         "auto_checks": asdict(auto_checks),
-        "check_notes": constraints["note"] + (
-            f" | `include name collision: {', '.join(include_conflicts)} not staged (a different "
-            "file with the same include path was staged first)." if include_conflicts else ""
-        ),
+        "check_notes": constraints["note"],
         # check_notes is rewritten at finalization; the constraints verdict must
         # survive the run that produced it (an unverified default clock changes
         # how every timing number should be read).
