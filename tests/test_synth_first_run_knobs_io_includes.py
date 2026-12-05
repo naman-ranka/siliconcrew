@@ -116,8 +116,8 @@ def test_included_headers_are_staged_not_compiled(tmp_path):
     _w(str(ws / "timescale.v"), "`timescale 1ns/1ps\n")
     _w(str(ws / "inc" / "defs.vh"), '`include "more.vh"\n`define W 8\n')
     _w(str(ws / "inc" / "more.vh"), "`define D 2\n")
-    staged = sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd))
-    assert sorted(staged) == ["inc/defs.vh", "inc/more.vh", "timescale.v"]
+    staged, conflicts = sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd))
+    assert sorted(staged) == ["inc/defs.vh", "inc/more.vh", "timescale.v"] and conflicts == []
     assert (rd / "includes" / "timescale.v").is_file()
     assert (rd / "includes" / "inc" / "defs.vh").is_file()
     assert (rd / "includes" / "more.vh").is_file()  # nested include, relative to its includer
@@ -131,7 +131,7 @@ def test_includes_never_escape_the_workspace(tmp_path):
     ws = tmp_path / "ws"; rd = tmp_path / "run"; rd.mkdir()
     _w(str(tmp_path / "secret.vh"), "x")
     _w(str(ws / "top.v"), '`include "../secret.vh"\n`include "/etc/passwd"\n`include "missing.vh"\n')
-    assert sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd)) == []
+    assert sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd)) == ([], [])
     assert not sm._has_staged_includes(str(rd))
 
 
@@ -140,7 +140,7 @@ def test_include_symlink_out_of_workspace_is_refused(tmp_path):
     _w(str(tmp_path / "secret.vh"), "x")
     _w(str(ws / "top.v"), '`include "link.vh"\n')
     os.symlink(str(tmp_path / "secret.vh"), str(ws / "link.vh"))
-    assert sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd)) == []
+    assert sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd)) == ([], [])
 
 
 def test_retry_copies_parent_includes(tmp_path):
@@ -150,3 +150,37 @@ def test_retry_copies_parent_includes(tmp_path):
     inputs, _ = sm._copy_retry_inputs(str(parent), str(child))
     assert [os.path.basename(x) for x in inputs] == ["top.v"]
     assert (child / "includes" / "timescale.v").is_file()
+
+
+def test_include_name_collision_is_reported(tmp_path):
+    ws = tmp_path / "ws"; rd = tmp_path / "run"; rd.mkdir()
+    _w(str(ws / "a" / "x.v"), '`include "defs.vh"\n'); _w(str(ws / "a" / "defs.vh"), "`define W 8\n")
+    _w(str(ws / "b" / "y.v"), '`include "defs.vh"\n'); _w(str(ws / "b" / "defs.vh"), "`define W 16\n")
+    staged, conflicts = sm._stage_included_files(str(ws), [str(ws / "a" / "x.v"), str(ws / "b" / "y.v")], str(rd))
+    assert staged == ["a/defs.vh"] and conflicts == ["b/defs.vh"]
+
+
+def test_commented_out_includes_are_ignored(tmp_path):
+    ws = tmp_path / "ws"; rd = tmp_path / "run"; rd.mkdir()
+    _w(str(ws / "h.vh"), "x"); _w(str(ws / "g.vh"), "y")
+    _w(str(ws / "top.v"), '// `include "h.vh"\n/* `include "g.vh" */\nmodule top; endmodule\n')
+    assert sm._stage_included_files(str(ws), [str(ws / "top.v")], str(rd)) == ([], [])
+
+
+def test_first_run_core_override_is_what_gets_recorded(monkeypatch, tmp_path):
+    ws = tmp_path / "ws"; ws.mkdir(); _w(str(ws / "a.v"), "module top(input clk); endmodule")
+    captured = {}
+
+    def fake_submit(reservation, fn, workspace, run_dir, args):
+        captured.update(args)
+
+        class F:
+            def done(self): return True
+        return F()
+
+    monkeypatch.setattr(sm, "_submit_with_quota_release", fake_submit)
+    res = sm.start_synthesis_job(str(ws), [str(ws / "a.v")], "top", utilization=5,
+                                 orfs_overrides_json='{"CORE_UTILIZATION": 30, "CORE_MARGIN": 4}')
+    assert res["status"] == "queued"
+    assert captured["utilization"] == 30 and captured["core_margin"] == 4.0
+    assert captured["orfs_overrides"] == {"CORE_UTILIZATION": 30, "CORE_MARGIN": 4}

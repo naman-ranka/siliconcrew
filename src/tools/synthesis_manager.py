@@ -676,7 +676,14 @@ def _has_staged_includes(run_dir: str) -> bool:
     return os.path.isdir(inc) and any(files for _, _, files in os.walk(inc))
 
 
-def _stage_included_files(workspace: str, source_files: List[str], run_dir: str) -> List[str]:
+def _strip_verilog_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _stage_included_files(
+    workspace: str, source_files: List[str], run_dir: str
+) -> tuple[List[str], List[str]]:
     """Copy files the sources `include into <run_dir>/includes/.
 
     ORFS only sees what is staged into the run dir, so a design whose RTL does
@@ -687,10 +694,19 @@ def _stage_included_files(workspace: str, source_files: List[str], run_dir: str)
     next to the including file first, then at the workspace root, and only
     ever from inside the workspace; nested includes are followed. Returns the
     workspace-relative paths staged (unresolvable includes are left for yosys
-    to report, unchanged)."""
+    to report, unchanged) and the conflicts: two different files reached by
+    the same include string. They share one staged path, so only the first is
+    staged; the others are named so the caller can say so. Includes inside
+    comments are ignored; `ifdef'd-out ones are still staged (harmless: the
+    header is only read if the branch is taken). Only the quoted form
+    `include "x" is handled.
+
+    Example: a.v and b.v both doing `include "defs.vh" from different dirs
+    stage only the first defs.vh, and the second is returned as a conflict."""
     ws = os.path.realpath(workspace)
     inc_root = os.path.join(run_dir, INCLUDES_DIRNAME)
     staged: List[str] = []
+    conflicts: List[str] = []
     seen: set = set()
     queue = [(os.path.realpath(f), 0) for f in source_files]
     while queue:
@@ -703,7 +719,7 @@ def _stage_included_files(workspace: str, source_files: List[str], run_dir: str)
                 text = fh.read()
         except OSError:
             continue
-        for name in _INCLUDE_RE.findall(text):
+        for name in _INCLUDE_RE.findall(_strip_verilog_comments(text)):
             name = name.strip().replace("\\", "/")
             if not name or os.path.isabs(name) or ".." in name.split("/"):
                 continue
@@ -712,13 +728,18 @@ def _stage_included_files(workspace: str, source_files: List[str], run_dir: str)
                 if not (cand == ws or cand.startswith(ws + os.sep)) or not os.path.isfile(cand):
                     continue
                 dst = os.path.join(inc_root, name)
+                rel = os.path.relpath(cand, ws)
                 if not os.path.exists(dst):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(cand, dst)
-                    staged.append(os.path.relpath(cand, ws))
+                    staged.append(rel)
+                elif rel not in staged and rel not in conflicts:
+                    with open(cand, "rb") as a, open(dst, "rb") as b:
+                        if a.read() != b.read():
+                            conflicts.append(rel)
                 queue.append((cand, depth + 1))
                 break
-    return staged
+    return staged, conflicts
 
 
 def _find_latest_spec(workspace: str) -> Optional[str]:
@@ -2547,7 +2568,7 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
 
     inputs_dir = _ensure_dir(os.path.join(run_dir, "inputs"))
     copied_inputs = _copy_inputs(args["verilog_files"], inputs_dir)
-    staged_includes = _stage_included_files(workspace, args["verilog_files"], run_dir)
+    staged_includes, include_conflicts = _stage_included_files(workspace, args["verilog_files"], run_dir)
     copied_spec = _copy_active_spec(workspace, run_dir)
     orfs_overrides = args.get("orfs_overrides") or {}
 
@@ -2588,9 +2609,12 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         # normalization of report times back to ns; absent on legacy runs.
         "sdc_time_unit": constraints.get("sdc_time_unit"),
         "constraints_mode": args.get("constraints_mode", "auto"),
-        "io_delay_pct": args.get("io_delay_pct") or 0,
+        # Every SDC-writing branch of the guardrail applies it; a failed
+        # guardrail writes none, so record 0 rather than a delay never applied.
+        "io_delay_pct": (args.get("io_delay_pct") or 0) if constraints["status"] == "pass" else 0,
         "orfs_overrides": orfs_overrides,
         "staged_includes": staged_includes,
+        "include_conflicts": include_conflicts,
         "utilization": args["utilization"],
         "aspect_ratio": args["aspect_ratio"],
         "core_margin": args["core_margin"],
@@ -2600,7 +2624,10 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
             "core_margin": args["core_margin"],
         },
         "auto_checks": asdict(auto_checks),
-        "check_notes": constraints["note"],
+        "check_notes": constraints["note"] + (
+            f" | `include name collision: {', '.join(include_conflicts)} not staged (a different "
+            "file with the same include path was staged first)." if include_conflicts else ""
+        ),
         # check_notes is rewritten at finalization; the constraints verdict must
         # survive the run that produced it (an unverified default clock changes
         # how every timing number should be read).
@@ -2871,6 +2898,21 @@ def start_synthesis_job(
         return {"status": "error", "message": f"io_delay_pct must be a number, got {io_delay_pct!r}."}
     if not 0 <= io_delay_pct < 100:
         return {"status": "error", "message": "io_delay_pct must be >= 0 and < 100 (percent of the clock period)."}
+    # A CORE_* override is what make runs with (it is exported after the
+    # dedicated argument), so it is what this run records — same rule as
+    # retry_pd_job.
+    for key, out_key, cast in _PD_PARAMETER_KEYS:
+        if key in orfs_overrides:
+            try:
+                value = cast(orfs_overrides[key])
+            except (TypeError, ValueError):
+                continue
+            if out_key == "utilization":
+                utilization = value
+            elif out_key == "aspect_ratio":
+                aspect_ratio = value
+            else:
+                core_margin = value
 
     # Quota gate (hosted): reject before doing any work if the user is over a cap
     # (concurrency / runs-per-day / monthly-compute). No-op in self-host.
