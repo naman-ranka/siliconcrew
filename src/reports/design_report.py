@@ -151,6 +151,10 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
         newer.sort(key=lambda rc: _when(rc[0]), reverse=True)
         notes = [_newer_note(nr, nc) for nr, nc in newer][:3]
         state, reason = fresh.of(r, by_id)
+        if c.verdict == "none":
+            # No verdict (equivalence not run, slack undecidable): there is no
+            # claim about the design for "current" or "stale" to qualify.
+            state, reason = None, None
         rows.append({
             "id": cid, "label": c.label, "subject": subject, "verdict": c.verdict,
             "detail": c.detail, "source": c.source,
@@ -234,6 +238,9 @@ def _spec_rows(metrics: Optional[Dict[str, Any]], by_id: Dict[str, Result]) -> L
     return [{
         "id": "clock_period", "label": "Clock period", "target": float(target),
         "measured": value, "unit": "ns",
+        # What "measured" is: the minimum period the timing report states,
+        # or the target minus the worst slack when the report has no such line.
+        "measured_label": "min period" if measured is not None else "target minus slack",
         "derived": measured is None,   # target - slack, not read from a report
         "qualifier": (measured or slack).qualifier,
         "verdict": timing.verdict if timing else "none",

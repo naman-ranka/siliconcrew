@@ -453,12 +453,16 @@ def test_sby_record_lists_the_basename_resolved_source(tmp_path, monkeypatch):
                "[options]\nmode prove\n[engines]\nsmtbmc z3\n[script]\nread -formal fifo.v\n"
                "prep -top fifo\n[files]\nrtl/fifo_wrong/fifo.v\n")
     tools = plugin_module("sby", "tools")
+    # The plugin module binds get_workspace_path at import; another test may
+    # have imported it under a monkeypatch. Bind this workspace explicitly.
+    monkeypatch.setattr(tools, "get_workspace_path", lambda: ws, raising=False)
     te.set_tool_engine(_Eng())
     try:
         with session_scope(SessionContext(session_id="s", workspace=ws)):
             out = tools.sby_tool.func(sby_file="formal/fifo.sby")
     finally:
         te.set_tool_engine(None)
+    assert "(record: " in out, out
     rid = out.rsplit("(record: ", 1)[1].rstrip(")\n ")
     paths = [f.path for f in read_result(ws, rid).inputs.files]
     assert paths == ["formal/fifo.sby", "rtl/fifo.v"]
@@ -620,3 +624,36 @@ def test_paths_that_escape_the_workspace_are_still_dropped(tmp_path):
     assert _rel(str(ws), str(outside)) is None
     assert _rel(str(ws), "rtl/out.v") is None          # link target outside
     assert _rel(str(ws), "rtl/../rtl/x.v") == "rtl/x.v"
+
+
+# ---- extras: honest spec label, area unit, no freshness on a no-verdict row ----
+
+def test_spec_row_says_min_period_not_achieved(tmp_path):
+    from src.reports.text import design_report_text
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, inputs=["rtl/demo.v"], finish=seed.VIOLATING_FINISH)
+    rep = design_report(ws)
+    (spec,) = rep["spec"]
+    assert spec["measured_label"] == "min period"
+    assert "min period 12.5 ns" in design_report_text(rep)
+
+
+def test_area_unit_is_square_micrometres(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, inputs=["rtl/demo.v"])
+    area = next(m for m in design_report(ws)["metrics"]["items"] if m["id"] == "area")
+    assert area["unit"] == "µm²"
+
+
+def test_a_no_verdict_row_carries_no_freshness(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, inputs=["rtl/demo.v"],
+                    auto_checks={"constraints": "pass", "timing": "pass", "signoff": "pass", "equiv": "skip"})
+    rep = design_report(ws)
+    equiv = _row(rep, "equiv")
+    assert equiv["verdict"] == "none" and equiv["freshness"] is None and equiv["freshness_reason"] is None
+    assert _row(rep, "timing")["freshness"] == "current"

@@ -47,9 +47,9 @@ def design_report_text(rep: Dict[str, Any]) -> str:
     stale_reasons: List[str] = []
     for row in rep.get("checks") or []:
         name = row["id"] + (f"[{row['subject']}]" if row.get("subject") else "")
-        fresh = row["freshness"].upper() if row["freshness"] != "current" else "current"
+        fresh = (row["freshness"] or "").upper() if row["freshness"] != "current" else "current"
         table.append([_MARK[row["verdict"]], name, row.get("detail") or "", row["run_id"], fresh])
-        if row["freshness"] != "current" and row.get("freshness_reason"):
+        if row["freshness"] not in ("current", None) and row.get("freshness_reason"):
             stale_reasons.append(f"{row['run_id']}: {row['freshness']} — {row['freshness_reason']}")
         for n in row.get("newer") or []:
             stale_reasons.append(f"newer, did not replace the row — {n}")
@@ -63,8 +63,8 @@ def design_report_text(rep: Dict[str, Any]) -> str:
         lines += ["", "RUNNING: " + ", ".join(r["id"] for r in rep["in_flight"])]
     for s in rep.get("spec") or []:
         lines += ["", f"SPEC  {s['label'].lower()}: target {_num(s['target'])} {s['unit']}, "
-                      f"measured {_num(s['measured'])} {s['unit']}"
-                      f"{' (target minus slack)' if s.get('derived') else ''} — {s['verdict']} ({s['run_id']})"]
+                      f"{s.get('measured_label') or 'measured'} {_num(s['measured'])} {s['unit']}"
+                      f" — {s['verdict']} ({s['run_id']})"]
     m = rep.get("metrics")
     if m and m.get("items"):
         against = f", vs {m['baseline_run_id']}" if m.get("baseline_run_id") else ""

@@ -167,7 +167,7 @@ def _synth_metrics(m: Dict[str, Any]) -> List[Metric]:
 
     # Area and cell count are parsed from yosys's synth_stat.txt, the rest
     # from 6_finish.rpt (synthesis_manager._compute_summary_metrics).
-    add("area", "Area", "area_um2", "um2", "lower", source="synth_stat.txt")
+    add("area", "Area", "area_um2", "µm²", "lower", source="synth_stat.txt")
     add("cells", "Cells", "cell_count", "", "lower", source="synth_stat.txt")
     if _num(m.get("worst_slack_ns")) is not None:
         add("worst_slack", "Worst slack", "worst_slack_ns", "ns", "higher", corner)
