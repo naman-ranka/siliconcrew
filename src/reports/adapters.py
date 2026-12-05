@@ -237,6 +237,21 @@ def _timing_fail_note(run_dir: str, meta: Dict[str, Any], item: Dict[str, Any]) 
         return ""
 
 
+# Old runs predate the ``infra_error`` marker: their notes are the only trace.
+_INFRA_NOTES = ("Job execution error", "orchestrator lost")
+
+
+def _infra_error(meta: Dict[str, Any], item: Dict[str, Any]) -> Optional[str]:
+    marker = meta.get("infra_error") or item.get("infra_error")
+    if marker:
+        return str(marker)
+    notes = str(meta.get("check_notes") or item.get("check_notes") or "")
+    for marker in _INFRA_NOTES:
+        if marker in notes:
+            return notes[notes.index(marker):][:400]
+    return None
+
+
 def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
                  detail: bool = False) -> Optional[Result]:
     """One synthesis run. ``item`` is a ``list_synthesis_runs`` entry (already
@@ -251,6 +266,12 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
     if status == "failed":
         stage = item.get("current_stage")
         note = item.get("check_notes") or (f"failed at {stage}" if stage else None)
+    infra = _infra_error(meta, item) if status == "failed" else None
+    if infra:
+        # The worker (or the orchestrator) died before the flow wrote its own
+        # verdicts: the auto_checks on disk are placeholders. That is a tool
+        # that could not run, never a FAIL row about the design.
+        status, note = "error", infra
     try:
         return Result(
             id=run_id, kind="synth",
@@ -263,7 +284,7 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
             note=note,
             inputs=_synth_inputs(workspace, run_dir, meta, roles),
             steps=_synth_steps(meta, status) if detail else [],
-            checks=_synth_checks(item, meta, status, _timing_fail_note(run_dir, meta, item)),
+            checks=[] if infra else _synth_checks(item, meta, status, _timing_fail_note(run_dir, meta, item)),
             metrics=_synth_metrics(item.get("summary_metrics") or {}) if status != "running" else [],
             artifacts=_synth_artifacts(workspace, run_dir, meta) if detail else [],
         )

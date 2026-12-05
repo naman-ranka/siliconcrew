@@ -538,3 +538,50 @@ def test_a_timed_out_parse_leaves_a_record_with_a_note_and_no_metrics(tmp_path, 
     r = read_result(ws, rid)
     assert r.status == "passed" and r.metrics == []
     assert [f.message for f in r.findings.items][0].startswith("report parsing timed out")
+
+
+# ---- finding 10: a worker that died is an error with no checks ----
+
+@pytest.mark.parametrize("meta", [
+    {"infra_error": "job execution error: [Errno 2] No such file"},
+    {"check_notes": "Job execution error: [Errno 2] No such file or directory: 'rtl/demo.v'"},
+    {"check_notes": "Synthesis in progress. | orchestrator lost (backend restarted or instance "
+                    "recycled); no progress past the 3600s ceiling"},
+])
+def test_an_infra_failure_is_an_error_record_and_never_a_fail_row(tmp_path, meta):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", inputs=["rtl/demo.v"], finished_at=seed.iso(1),
+                    auto_checks={"constraints": "pass", "timing": "pass", "signoff": "pass", "equiv": "skip"})
+    seed.seed_synth(ws, "synth_0002", finish=None, stat=None, status="failed", finished_at=seed.iso(2),
+                    auto_checks={"constraints": "fail", "signoff": "fail", "equiv": "skip", "timing": "skip"},
+                    meta=meta)
+    rep = design_report(ws)
+    assert {r["run_id"] for r in rep["checks"]} == {"synth_0001"}
+    assert all(r["verdict"] != "fail" for r in rep["checks"])
+    rec = run_report(ws, "synth_0002")["result"]
+    assert rec["status"] == "error" and rec["checks"] == [] and rec["note"]
+
+
+def test_the_status_path_writes_the_infra_marker_when_the_worker_raises(tmp_path, monkeypatch):
+    import time
+
+    from src.tools import synthesis_manager as sm
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+
+    def boom(*a, **k):
+        raise RuntimeError("worker exploded")
+
+    monkeypatch.setattr(sm, "_job_worker", boom)
+    started = sm.start_synthesis_job(workspace=ws, verilog_files=[os.path.join(ws, "rtl/demo.v")],
+                                     top_module="demo", clock_period_ns=10.0)
+    for _ in range(200):
+        st = sm.get_synthesis_status(started["run_id"], workspace=ws)
+        if st["status"] == "failed":
+            break
+        time.sleep(0.02)
+    with open(os.path.join(ws, "synth_runs", started["run_id"], "run_meta.json")) as f:
+        assert "worker exploded" in json.load(f)["infra_error"]
+    assert run_report(ws, started["run_id"])["result"]["status"] == "error"

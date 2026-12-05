@@ -3296,6 +3296,10 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
             if meta.get("status") not in _TERMINAL_SYNTH_STATES:
                 meta["status"] = "failed"
                 meta["check_notes"] = f"Job execution error: {exc}"
+                # Explicit marker: the worker died before writing its own
+                # verdicts, so the auto_checks below are placeholders, not
+                # statements about the design (src/reports reads this).
+                meta["infra_error"] = f"job execution error: {exc}"[:500]
                 meta["auto_checks"] = meta.get(
                     "auto_checks",
                     {"constraints": "fail", "signoff": "fail", "equiv": "skip", "timing": "skip"},
@@ -3580,6 +3584,9 @@ def _reconcile_stale_status(
         "orchestrator lost (backend restarted or instance recycled); "
         f"no progress past the {timeout_sec}s ceiling"
     )
+    # The flow never concluded: whatever auto_checks the dispatch wrote are
+    # placeholders, not verdicts (src/reports maps this run to "error").
+    meta["infra_error"] = note
     meta["check_notes"] = f"{meta.get('check_notes')} | {note}" if meta.get("check_notes") else note
     if not meta.get("finished_at"):
         meta["finished_at"] = _now_iso()
