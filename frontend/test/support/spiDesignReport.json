@@ -1,0 +1,253 @@
+{
+ "schema_version": 1,
+ "design": {
+  "top": "spi_master",
+  "platform": "sky130hd",
+  "file_count": 2,
+  "files_changed_at": "2026-12-05T01:25:49.707555+00:00"
+ },
+ "checks": [
+  {
+   "id": "lint",
+   "label": "Lint",
+   "subject": null,
+   "verdict": "pass",
+   "detail": "0 errors \u00b7 0 warnings \u00b7 iverilog \u00b7 syntax and elaboration only, no lint rules ran",
+   "source": "iverilog",
+   "run_id": "lint-f9764d09",
+   "kind": "lint",
+   "finished_at": "2026-12-05T01:24:24.936636+00:00",
+   "freshness": "stale",
+   "freshness_reason": "spi_master.v changed",
+   "newer": []
+  },
+  {
+   "id": "sim.rtl",
+   "label": "RTL sim",
+   "subject": "spi_master_tb",
+   "verdict": "pass",
+   "detail": "printed \"TEST PASSED\"",
+   "source": null,
+   "run_id": "sim_0001",
+   "kind": "sim",
+   "finished_at": "2026-12-05T01:24:24.957839+00:00",
+   "freshness": "stale",
+   "freshness_reason": "spi_master.v changed",
+   "newer": []
+  },
+  {
+   "id": "timing",
+   "label": "Timing (STA)",
+   "subject": null,
+   "verdict": "pass",
+   "detail": "setup +7.925 ns \u00b7 hold +0.453 ns \u00b7 finish stage",
+   "source": "sta.log",
+   "run_id": "synth_0001.sta_0001",
+   "kind": "sta",
+   "finished_at": "2026-12-05T01:25:32.034055+00:00",
+   "freshness": "stale",
+   "freshness_reason": "synth_0001 is stale (spi_master.v changed)",
+   "newer": []
+  },
+  {
+   "id": "signoff",
+   "label": "Signoff",
+   "subject": null,
+   "verdict": "pass",
+   "detail": "final artifacts present, route DRC clean",
+   "source": null,
+   "run_id": "synth_0001",
+   "kind": "synth",
+   "finished_at": "2026-12-05T01:25:01.135636+00:00",
+   "freshness": "stale",
+   "freshness_reason": "spi_master.v changed",
+   "newer": []
+  },
+  {
+   "id": "sim.gate",
+   "label": "Gate sim",
+   "subject": "spi_master_tb_gate",
+   "verdict": "pass",
+   "detail": "printed \"TEST PASSED\"",
+   "source": null,
+   "run_id": "sim_0002",
+   "kind": "sim",
+   "finished_at": "2026-12-05T01:25:08.519219+00:00",
+   "freshness": "stale",
+   "freshness_reason": "synth_0001 is stale (spi_master.v changed)",
+   "newer": []
+  },
+  {
+   "id": "constraints",
+   "label": "Constraints",
+   "subject": null,
+   "verdict": "pass",
+   "detail": "Explicit requested clock override applied on spec clock port 'clk'.",
+   "source": null,
+   "run_id": "synth_0001",
+   "kind": "synth",
+   "finished_at": "2026-12-05T01:25:01.135636+00:00",
+   "freshness": "stale",
+   "freshness_reason": "spi_master.v changed",
+   "newer": []
+  },
+  {
+   "id": "equiv",
+   "label": "Equivalence",
+   "subject": null,
+   "verdict": "none",
+   "detail": "this flow does not run an equivalence check",
+   "source": null,
+   "run_id": "synth_0001",
+   "kind": "synth",
+   "finished_at": "2026-12-05T01:25:01.135636+00:00",
+   "freshness": "stale",
+   "freshness_reason": "spi_master.v changed",
+   "newer": []
+  }
+ ],
+ "not_run": [],
+ "in_flight": [],
+ "spec": [
+  {
+   "id": "clock_period",
+   "label": "Clock period",
+   "target": 10.0,
+   "measured": 2.07,
+   "unit": "ns",
+   "derived": false,
+   "qualifier": "TT (typical)",
+   "verdict": "pass",
+   "run_id": "synth_0001",
+   "freshness": "stale"
+  }
+ ],
+ "metrics": {
+  "run_id": "synth_0001",
+  "baseline_run_id": null,
+  "freshness": "stale",
+  "freshness_reason": "spi_master.v changed",
+  "items": [
+   {
+    "id": "area",
+    "label": "Area",
+    "value": 1577.7632,
+    "unit": "um2",
+    "better": "lower",
+    "qualifier": null,
+    "source": "synth_stat.txt"
+   },
+   {
+    "id": "cells",
+    "label": "Cells",
+    "value": 171.0,
+    "unit": "",
+    "better": "lower",
+    "qualifier": null,
+    "source": "synth_stat.txt"
+   },
+   {
+    "id": "worst_slack",
+    "label": "Worst slack",
+    "value": 7.93,
+    "unit": "ns",
+    "better": "higher",
+    "qualifier": "TT (typical)",
+    "source": "6_finish.rpt"
+   },
+   {
+    "id": "tns",
+    "label": "TNS",
+    "value": 0.0,
+    "unit": "ns",
+    "better": "higher",
+    "qualifier": null,
+    "source": "6_finish.rpt"
+   },
+   {
+    "id": "fmax",
+    "label": "Fmax",
+    "value": 482.0,
+    "unit": "MHz",
+    "better": "higher",
+    "qualifier": "TT (typical)",
+    "source": "6_finish.rpt"
+   },
+   {
+    "id": "min_period",
+    "label": "Min period",
+    "value": 2.07,
+    "unit": "ns",
+    "better": "lower",
+    "qualifier": "TT (typical)",
+    "source": "6_finish.rpt"
+   },
+   {
+    "id": "power",
+    "label": "Power",
+    "value": 0.297,
+    "unit": "mW",
+    "better": "lower",
+    "qualifier": null,
+    "source": "6_finish.rpt"
+   }
+  ]
+ },
+ "records": [
+  {
+   "id": "synth_0001.sta_0001",
+   "kind": "sta",
+   "tool": "run_sta",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:25:32.034055+00:00",
+   "note": null
+  },
+  {
+   "id": "sim_0002",
+   "kind": "sim",
+   "tool": "run_simulation",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:25:08.519219+00:00",
+   "note": null
+  },
+  {
+   "id": "synth_0001",
+   "kind": "synth",
+   "tool": "start_synthesis",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:25:01.135636+00:00",
+   "note": null
+  },
+  {
+   "id": "sim_0001",
+   "kind": "sim",
+   "tool": "run_simulation",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:24:24.957839+00:00",
+   "note": null
+  },
+  {
+   "id": "lint-f9764d09",
+   "kind": "lint",
+   "tool": "linter_tool",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:24:24.936636+00:00",
+   "note": null
+  },
+  {
+   "id": "lint-6d3174d2",
+   "kind": "lint",
+   "tool": "linter_tool",
+   "plugin": null,
+   "status": "passed",
+   "finished_at": "2026-12-05T01:24:24.923806+00:00",
+   "note": null
+  }
+ ],
+ "record_count": 6
+}

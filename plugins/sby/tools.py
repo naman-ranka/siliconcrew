@@ -35,6 +35,14 @@ def _sby_detail(result: dict, full_output: str) -> str:
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
+def _sby_resolved_files(result: dict, workspace: str) -> list:
+    """The sources the engine actually resolved and gave sby (its basename
+    fallback included), as absolute paths: what the proof was about, so the
+    report can tell when it goes stale. Never a re-parse of ``[files]``,
+    which would miss a file the engine found by basename."""
+    return [os.path.join(workspace, rel) for rel in (result.get("files") or [])]
+
+
 @tool(parse_docstring=True)
 @policy(category="verification", protected=True, mutates=True, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True)
@@ -103,6 +111,46 @@ def sby_tool(sby_file: str) -> str:
                  or "property" in n or "sequence" in n]
     if sva_notes:
         tail = "Notes:\n" + "\n".join(f"  - {n}" for n in sva_notes) + "\n" + tail
+
+    # Report record (src/reports): one `sby.formal` check per .sby file. PASS
+    # and FAIL are verdicts; a timeout is inconclusive (no verdict, with the
+    # reason); an engine ERROR says nothing about the design (no check).
+    try:
+        from src.reports.model import Artifact, Check, Finding
+        from src.reports.producers import emit_generic
+        from src.reports.record import record_line
+
+        tasks = result.get("tasks") or {}
+        task_txt = ", ".join(f"{t or 'default'}={v}" for t, v in tasks.items())
+        failed_props = list(dict.fromkeys(
+            ln.split("summary:", 1)[1].strip() for ln in full.splitlines()
+            if "summary:" in ln and ("failed assertion" in ln or "unreached cover" in ln)))
+        checks = []
+        if status in ("PASS", "FAIL", "TIMEOUT"):
+            checks.append(Check(
+                id="sby.formal", label="Formal", subject=rel_file,
+                verdict={"PASS": "pass", "FAIL": "fail", "TIMEOUT": "none"}[status],
+                detail={"PASS": "properties proven", "FAIL": "property violated",
+                        "TIMEOUT": "did not finish within the time budget: inconclusive"}[status]
+                       + (f" · {task_txt}" if task_txt else ""),
+                source="sby",
+            ))
+        tail = tail + record_line(emit_generic(
+            workspace, kind="formal", tool="sby_tool", plugin="sby",
+            status={"PASS": "passed", "FAIL": "failed", "TIMEOUT": "failed"}.get(status, "error"),
+            note=None if status in ("PASS", "FAIL") else (
+                "did not finish within the time budget" if status == "TIMEOUT"
+                else "the proof engine did not complete"),
+            files=[rel_file] + _sby_resolved_files(result, workspace),
+            checks=checks,
+            findings=[Finding(severity="error", message=p[:500]) for p in failed_props[:50]],
+            artifacts=[Artifact(role="waveform", label=os.path.basename(t["path"]), path=t["path"])
+                       for t in (result.get("traces") or [])
+                       if t.get("kind") == "counterexample" and t.get("path")][:8],
+            output_tail=full.strip()[-3500:],
+        ))
+    except Exception:
+        pass
 
     if status == "PASS":
         return f"SBY Formal PASSED ✅ — property proven.{detail}\nOutput:\n{tail}"

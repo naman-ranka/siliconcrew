@@ -656,6 +656,38 @@ def _read_json(path: str) -> Dict[str, Any]:
         return json.load(f)
 
 
+def _input_snapshot(workspace: str, sources: List[str], copies: List[str],
+                    spec_copy: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    """``[{path, role, sha256}]`` for a run's sources. None when it cannot be
+    built — the report then says "unverified" instead of guessing.
+
+    ``spec_copy``: the run's copy of the spec YAML the constraints guardrail
+    read (its clock target and clock port). It is an input like the RTL:
+    editing the clock target must make this run's timing stale, naming the
+    file. Workspace ``.sdc`` files never reach synthesis (constraints flow
+    through the spec; ``compile_sources`` drops them), so there is no other
+    constraints file to record. A clock period passed as an explicit override
+    is recorded in ``inputs.params`` only: it has no file, so there is nothing
+    to compare it against on read (documented limit).
+    """
+    try:
+        from src.reports.inputs import _rel, manifest_roles, sha256_file
+
+        roles = manifest_roles(workspace)
+        out = []
+        for src, copy in zip(sources, copies):
+            rel = _rel(workspace, src)
+            if rel:
+                out.append({"path": rel, "role": roles.get(rel), "sha256": sha256_file(copy)})
+        if spec_copy:
+            # _find_latest_spec only looks at the workspace root.
+            out.append({"path": os.path.basename(spec_copy), "role": "spec",
+                        "sha256": sha256_file(spec_copy)})
+        return out
+    except Exception:
+        return None
+
+
 def _copy_inputs(verilog_files: List[str], input_dir: str) -> List[str]:
     copied = []
     for src in verilog_files:
@@ -1963,6 +1995,9 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         "top_module": args["top_module"],
         "input_files": [os.path.basename(x) for x in copied_inputs],
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
+        # A retry re-runs physical design on the parent's netlist: its sources
+        # are the parent's sources.
+        **({"input_snapshot": parent_meta["input_snapshot"]} if "input_snapshot" in parent_meta else {}),
         "requested_clock_period_ns": parent_meta.get("requested_clock_period_ns"),
         "effective_clock_period_ns": parent_meta.get("effective_clock_period_ns"),
         "clock_period_ns": parent_meta.get("clock_period_ns"),
@@ -2609,6 +2644,15 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         "platform": platform,
         "top_module": top_module,
         "input_files": [os.path.basename(x) for x in copied_inputs],
+        # Workspace-relative path + sha256 of each source AS COPIED (hashing the
+        # copy, not the workspace file, so an edit racing the dispatch cannot
+        # make the record describe bytes this run never saw). Read by
+        # src/reports to say whether this run still describes the design.
+        "input_snapshot": _input_snapshot(
+            workspace, args["verilog_files"], copied_inputs,
+            # "bypass" never reads the spec, so editing it says nothing about this run.
+            spec_copy=copied_spec if args.get("constraints_mode", "auto") != "bypass" else None,
+        ),
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
         "requested_clock_period_ns": args.get("clock_period_ns"),
         "effective_clock_period_ns": constraints.get("effective_clock_period_ns"),
@@ -3416,6 +3460,10 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
             if meta.get("status") not in _TERMINAL_SYNTH_STATES:
                 meta["status"] = "failed"
                 meta["check_notes"] = f"Job execution error: {exc}"
+                # Explicit marker: the worker died before writing its own
+                # verdicts, so the auto_checks below are placeholders, not
+                # statements about the design (src/reports reads this).
+                meta["infra_error"] = f"job execution error: {exc}"[:500]
                 meta["auto_checks"] = meta.get(
                     "auto_checks",
                     {"constraints": "fail", "signoff": "fail", "equiv": "skip", "timing": "skip"},
@@ -3700,6 +3748,9 @@ def _reconcile_stale_status(
         "orchestrator lost (backend restarted or instance recycled); "
         f"no progress past the {timeout_sec}s ceiling"
     )
+    # The flow never concluded: whatever auto_checks the dispatch wrote are
+    # placeholders, not verdicts (src/reports maps this run to "error").
+    meta["infra_error"] = note
     meta["check_notes"] = f"{meta.get('check_notes')} | {note}" if meta.get("check_notes") else note
     if not meta.get("finished_at"):
         meta["finished_at"] = _now_iso()
@@ -3826,7 +3877,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
         # finished run doesn't read as "running" forever.
         meta = _reconcile_stale_status(run_dir, meta, workspace=workspace)
         _ensure_current_summary_metrics(run_dir, meta)
-        report_path = os.path.join(run_dir, "design_report.md")
         items.append(
             {
                 "run_id": run_id,
@@ -3849,8 +3899,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
                 # without opening logs (F12). Absent in run_meta → null.
                 "current_stage": meta.get("current_stage"),
                 "check_notes": meta.get("check_notes"),
-                "report_available": os.path.exists(report_path),
-                "report_filename": os.path.basename(report_path) if os.path.exists(report_path) else None,
             }
         )
 

@@ -17,7 +17,8 @@ Required full flow:
 4. Synthesis: start_synthesis + bounded get_synthesis_status(run_id, wait_sec=30-60) polling.
 5. Metrics: get_synthesis_metrics; use search_logs_tool for evidence the parse does not surface.
 6. Gate-level check: run_simulation in post_synth mode.
-7. Reporting: generate_report_tool.
+7. Reporting: get_design_report (computed, nothing to generate). Close or state every STALE or not-run row before calling the design done.
+   Then, if write_report_note is available (not in read-only mode), write or update your `summary` note: what was built, what is proven, what is not, what to do next. Cite numbers as live references ({{synth_0003:metric.area}}, {{sim_0002:check.sim.rtl}}), never typed.
 
 Iteration policy (mandatory when goals are unmet):
 1. If any of the following fail, run optimization iterations:

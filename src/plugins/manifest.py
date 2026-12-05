@@ -66,7 +66,16 @@ _TOP_KEYS = frozenset({
 })
 _RUNTIME_KEYS = frozenset({"image", "dockerfile", "native_binaries"})
 _UPSTREAM_KEYS = frozenset({"name", "url", "license"})
-_CMD_KEYS = frozenset({"name", "description", "command", "args", "timeout", "policy", "success"})
+_CMD_KEYS = frozenset({"name", "description", "command", "args", "timeout", "policy", "success", "report"})
+_REPORT_KEYS = frozenset({"check", "metrics", "findings"})
+_REPORT_CHECK_KEYS = frozenset({"id", "label"})
+_REPORT_METRIC_KEYS = frozenset({"id", "label", "regex", "pick", "unit", "better"})
+_REPORT_FINDINGS_KEYS = frozenset({"regex"})
+#: How several matches of one metric regex become one number. Required: a
+#: tool that prints a count once per module must say which one it means.
+METRIC_PICKS = ("first", "last", "sum", "max", "min")
+REPORT_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
+MAX_REPORT_REGEX = 300
 _ARG_KEYS = frozenset({"type", "description", "required", "default", "choices", "exts", "flag", "min", "max"})
 _SUCCESS_KEYS = frozenset({"exit_codes", "pass_regex", "fail_regex"})
 _MCP_KEYS = frozenset({"command", "args", "env", "tool_prefix", "policy", "include", "timeout", "type"})
@@ -143,6 +152,31 @@ class SuccessSpec:
 
 
 @dataclass(frozen=True)
+class ReportMetricSpec:
+    id: str
+    label: str
+    regex: str            # matched one LINE at a time; group 1 is the number
+    pick: str             # one of METRIC_PICKS
+    unit: str = ""
+    better: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ReportSpec:
+    """What a command tool's output means for the report (docs/PLUGINS.md).
+
+    Absent, the tool still gets a run report (status, command, output); it
+    just contributes no metric, finding or check. ``check_id`` is set ONLY
+    when the manifest says this tool judges the design: an exit code alone is
+    not a statement about a design.
+    """
+    check_id: Optional[str] = None
+    check_label: str = ""
+    metrics: Tuple[ReportMetricSpec, ...] = ()
+    findings_regex: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class CommandToolSpec:
     name: str
     description: str
@@ -151,6 +185,7 @@ class CommandToolSpec:
     timeout: int
     policy: PolicySpec
     success: SuccessSpec
+    report: ReportSpec = ReportSpec()
 
 
 @dataclass(frozen=True)
@@ -376,6 +411,71 @@ def template_fields(template: str) -> List[Tuple[str, bool]]:
     return out
 
 
+def _report_regex(path: Path, where: str, value: Any) -> "re.Pattern":
+    rx = _str(path, where, value, required=True)
+    if len(rx) > MAX_REPORT_REGEX:
+        raise _fail(path, f"{where} is longer than {MAX_REPORT_REGEX} characters")
+    try:
+        return re.compile(rx)
+    except re.error as exc:
+        raise _fail(path, f"{where} is not a valid regex: {exc}") from None
+
+
+def _parse_report(path: Path, where: str, data: Any) -> ReportSpec:
+    if data is None:
+        return ReportSpec()
+    data = _check_keys(path, where, data, _REPORT_KEYS)
+    check_id, check_label = None, ""
+    if data.get("check") is not None:
+        chk = _check_keys(path, f"{where}.check", data["check"], _REPORT_CHECK_KEYS)
+        check_id = _str(path, f"{where}.check.id", chk.get("id"), required=True)
+        if not REPORT_ID.match(check_id):
+            raise _fail(path, f"{where}.check.id {check_id!r} must match {REPORT_ID.pattern}")
+        check_label = _str(path, f"{where}.check.label", chk.get("label"), default=check_id)
+    metrics: List[ReportMetricSpec] = []
+    raw_metrics = data.get("metrics") or []
+    if not isinstance(raw_metrics, list):
+        raise _fail(path, f"{where}.metrics must be a list")
+    seen = set()
+    for i, raw in enumerate(raw_metrics):
+        mw = f"{where}.metrics[{i}]"
+        raw = _check_keys(path, mw, raw, _REPORT_METRIC_KEYS)
+        mid = _str(path, f"{mw}.id", raw.get("id"), required=True)
+        if not REPORT_ID.match(mid):
+            raise _fail(path, f"{mw}.id {mid!r} must match {REPORT_ID.pattern}")
+        if mid in seen:
+            raise _fail(path, f"{mw}.id {mid!r} is declared twice")
+        seen.add(mid)
+        rx = _report_regex(path, f"{mw}.regex", raw.get("regex"))
+        if rx.groups < 1:
+            raise _fail(path, f"{mw}.regex needs one capture group around the number")
+        pick = raw.get("pick")
+        if pick not in METRIC_PICKS:
+            raise _fail(path, f"{mw}.pick is required and must be one of {list(METRIC_PICKS)} "
+                              "(a tool may print the value more than once)")
+        better = raw.get("better")
+        if better not in (None, "lower", "higher"):
+            raise _fail(path, f"{mw}.better must be 'lower' or 'higher'")
+        metrics.append(ReportMetricSpec(
+            id=mid, label=_str(path, f"{mw}.label", raw.get("label"), default=mid),
+            regex=rx.pattern, pick=pick,
+            unit=_str(path, f"{mw}.unit", raw.get("unit")), better=better,
+        ))
+    findings_regex = None
+    if data.get("findings") is not None:
+        fnd = _check_keys(path, f"{where}.findings", data["findings"], _REPORT_FINDINGS_KEYS)
+        rx = _report_regex(path, f"{where}.findings.regex", fnd.get("regex"))
+        if "message" not in rx.groupindex:
+            raise _fail(path, f"{where}.findings.regex needs a (?P<message>...) group")
+        extra = sorted(set(rx.groupindex) - {"message", "severity", "file", "line", "code"})
+        if extra:
+            raise _fail(path, f"{where}.findings.regex has unknown group(s) {extra}; "
+                              "known: message, severity, file, line, code")
+        findings_regex = rx.pattern
+    return ReportSpec(check_id=check_id, check_label=check_label,
+                      metrics=tuple(metrics), findings_regex=findings_regex)
+
+
 def _parse_command_tool(path: Path, idx: int, data: Any) -> CommandToolSpec:
     where = f"tools[{idx}]"
     data = _check_keys(path, where, data, _CMD_KEYS)
@@ -421,6 +521,7 @@ def _parse_command_tool(path: Path, idx: int, data: Any) -> CommandToolSpec:
                 raise _fail(path, f"{where}.success.{key} is not a valid regex: {exc}") from None
     return CommandToolSpec(
         name=name, description=description, command=command, args=args,
+        report=_parse_report(path, f"{where}.report", data.get("report")),
         timeout=_timeout(path, f"{where}.timeout", data.get("timeout")),
         policy=parse_policy(path, f"{where}.policy", data.get("policy")),
         success=SuccessSpec(

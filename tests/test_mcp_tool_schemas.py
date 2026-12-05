@@ -10,7 +10,7 @@ That hypothesis is DISPROVEN here, empirically and durably:
   * a canonical call payload validates against every one of them;
   * the run_id-only reader that survives the merge has a schema structurally
     identical (modulo title/description) to a tool that WORKED on hosted in the
-    same minute (generate_report_tool) — see
+    same minute (generate_report_tool, since removed; its schema is pinned) — see
     test_failing_pd_tools_schemas_match_a_working_tool.
 
 So identical schemas produced opposite outcomes → -32602 is not a schema-shape
@@ -109,9 +109,13 @@ def test_failing_pd_tools_schemas_match_a_working_tool():
                 v.pop("description", None)
         return json.dumps(s, sort_keys=True)
 
-    control = norm(byname["generate_report_tool"])  # worked on hosted
+    # generate_report_tool was removed by the report redesign (reports are
+    # computed on read now). Its normalized schema, as captured from the last
+    # commit that had it, is pinned here so the disproof keeps its control.
+    control = '{"properties": {"run_id": {"default": null, "type": "string"}}, "type": "object"}'
     for name in ("get_synthesis_metrics",):
         assert norm(byname[name]) == control, (
-            f"{name} schema differs from generate_report_tool — if this ever "
-            "becomes true it would be a real schema lead; today they are identical"
+            f"{name} schema differs from generate_report_tool's (worked on hosted) "
+            "— if this ever becomes true it would be a real schema lead; today "
+            "they are identical"
         )
