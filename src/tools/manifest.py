@@ -23,6 +23,8 @@ import logging
 import os
 import posixpath
 import re
+import tempfile
+import time
 from typing import Any, Collection, Dict, Iterator, List, Literal, NamedTuple, Optional, get_args
 
 from pydantic import BaseModel, Field
@@ -800,6 +802,34 @@ def _load_raw(workspace: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+class ManifestUnreadable(RuntimeError):
+    """manifest.json exists but could not be parsed."""
+
+
+def _load_raw_strict(workspace: str) -> Optional[Dict[str, Any]]:
+    """Like ``_load_raw`` but tells "absent" (None) apart from "unreadable".
+
+    An existing file that does not parse must never be treated as absent:
+    rebuilding from scratch and writing that back silently erases every user
+    override (tops, roles, pass marker). It is retried briefly, then raised.
+    """
+    path = _manifest_path(workspace)
+    last: Optional[Exception] = None
+    for attempt in range(5):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return raw
+            last = ValueError("manifest.json is not a JSON object")
+        except FileNotFoundError:
+            return None
+        except Exception as e:  # mid-write by an older writer, or corrupt
+            last = e
+        time.sleep(0.02 * (attempt + 1))
+    raise ManifestUnreadable(f"manifest.json exists but could not be read: {last}")
+
+
 def _coerce_files(raw_files: Any) -> tuple[List[DesignFile], bool]:
     """Stored file entries → DesignFile, one bad field at a time.
 
@@ -900,9 +930,37 @@ def stored_pass_marker(workspace: str) -> str:
 
 
 def _persist(workspace: str, manifest: DesignManifest) -> None:
+    # Written whole, then moved into place. A truncating write leaves a window
+    # where a concurrent reader sees an empty file; every read reconciles and
+    # writes back, so that window was hit in practice and the reader rebuilt
+    # the manifest from scratch, erasing the user's tops and roles.
     os.makedirs(workspace, exist_ok=True)
-    with open(_manifest_path(workspace), "w", encoding="utf-8") as f:
-        json.dump(manifest.model_dump(), f, indent=2)
+    path = _manifest_path(workspace)
+    text = json.dumps(manifest.model_dump(), indent=2)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            if f.read() == text:
+                return  # a read that changed nothing writes nothing
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(prefix=".manifest.", suffix=".tmp", dir=workspace)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        try:  # mkstemp is 0600; keep the file as readable as it was
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _reconcile(workspace: str, stored: DesignManifest) -> DesignManifest:
@@ -971,8 +1029,13 @@ def read_manifest(workspace: str, session_id: str = "") -> DesignManifest:
     the traffic split is over. An explicit ``write_manifest`` still rewrites it;
     that is a user editing through an old client, which we cannot second-guess.
     """
-    raw = _load_raw(workspace)
-    if raw is None or not isinstance(raw, dict):
+    try:
+        raw = _load_raw_strict(workspace)
+    except ManifestUnreadable:
+        # Serve a derived manifest for this read, but do NOT write it back: the
+        # file on disk may hold overrides we could not parse this instant.
+        return build_manifest(workspace, session_id=session_id)
+    if raw is None:
         manifest = build_manifest(workspace, session_id=session_id)
         _persist(workspace, manifest)
         return manifest
