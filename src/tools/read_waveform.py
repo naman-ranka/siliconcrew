@@ -105,6 +105,12 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
     event_count = 0
     seen_codes: list[str] = []
     seen: set[str] = set()
+    # Signals initialized to X/Z at t=0 (universal before reset). Any signal
+    # driven to a defined 0/1 value after t=0 is cleared; any signal still in
+    # this set at EOF of a non-zero-time sim stayed stuck at X/Z the whole run
+    # (e.g. missing reset) and emitted zero post-#0 value-change lines.
+    t0_x_order: list[str] = []
+    t0_x_codes: set[str] = set()
     in_dumpoff = False
     try:
         # STREAMED, never materialized (dev#76 follow-up): readlines() on a
@@ -144,24 +150,50 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
                     elif in_dumpoff and line.startswith("$end"):
                         in_dumpoff = False
                     continue
-                if current_time <= 0 or in_dumpoff:
+                if in_dumpoff:
                     continue
-                code = None
+                val_str = None
+                sig_code = None
                 if line[0] in "bB":
                     # Vector: b<bits> <code>
                     parts = line.split()
-                    if len(parts) >= 2 and _XZ_CHARS.intersection(parts[0][1:]):
-                        code = parts[1]
-                elif line[0] in _XZ_CHARS:
+                    if len(parts) >= 2:
+                        val_str, sig_code = parts[0][1:], parts[1]
+                elif line[0] in "01xXzZ":
                     # Scalar: <value><code>, value one of 0 1 x z (case-insensitive)
-                    code = line[1:]
-                if code:
+                    val_str, sig_code = line[0], line[1:]
+                if not sig_code or val_str is None:
+                    continue
+                has_xz = bool(_XZ_CHARS.intersection(val_str))
+                if current_time <= 0:
+                    if has_xz:
+                        if sig_code not in t0_x_codes:
+                            t0_x_codes.add(sig_code)
+                            t0_x_order.append(sig_code)
+                    else:
+                        t0_x_codes.discard(sig_code)
+                    continue
+                if has_xz:
                     event_count += 1
-                    if code not in seen:
-                        seen.add(code)
-                        seen_codes.append(code)
+                    if sig_code not in seen:
+                        seen.add(sig_code)
+                        seen_codes.append(sig_code)
+                else:
+                    t0_x_codes.discard(sig_code)
     except Exception:
         return {"status": "skipped (unreadable)"}
+
+    # Only flag stuck t=0 X/Z when the scan completed a non-zero-time sim
+    # (a truncated scan might not have reached reset release yet).
+    stuck_codes = (
+        [c for c in t0_x_order if c in t0_x_codes]
+        if (current_time > 0 and not truncated)
+        else []
+    )
+    for c in stuck_codes:
+        if c not in seen:
+            seen.add(c)
+            seen_codes.append(c)
 
     if truncated and event_count == 0:
         return {
@@ -174,13 +206,18 @@ def scan_vcd_for_x(vcd_file: str, max_bytes: int = X_SCAN_MAX_BYTES) -> Dict[str
         }
     result: Dict[str, Any] = {
         "status": "scanned",
-        "xDetected": event_count > 0,
+        "xDetected": (event_count > 0) or bool(stuck_codes),
         "xEventCount": event_count,
         "xSignalCount": len(seen_codes),
         "xSignals": [
             path_by_code.get(c, c) for c in seen_codes[:X_SCAN_MAX_SIGNAL_SAMPLE]
         ],
     }
+    if stuck_codes:
+        result["stuckXCount"] = len(stuck_codes)
+        result["stuckXSignals"] = [
+            path_by_code.get(c, c) for c in stuck_codes[:X_SCAN_MAX_SIGNAL_SAMPLE]
+        ]
     if truncated:
         result.update({
             "partial": True,

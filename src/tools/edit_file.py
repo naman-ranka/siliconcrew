@@ -16,6 +16,9 @@ def replace_in_file(file_path, target_text, replacement_text):
             "diff": str (optional)
         }
     """
+    if not target_text:
+        return {"success": False, "message": "Target text must be non-empty."}
+
     if not os.path.exists(file_path):
         return {"success": False, "message": f"File not found: {file_path}"}
         

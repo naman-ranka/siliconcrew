@@ -1,0 +1,162 @@
+"""Regression tests for bugs surfaced during live end-to-end Sky130HD design flows."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from src.plugins.export import export_package
+from src.tools import edit_file as ef
+from src.tools import run_python as rp
+from src.tools import synthesis_manager as sm
+from src.tools.read_waveform import scan_vcd_for_x
+
+
+VCD_STUCK_X = """$date today $end
+$timescale 1ns $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$var wire 8 " stuck_q $end
+$var wire 8 # reset_q $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0!
+bxxxxxxxx "
+bxxxxxxxx #
+$end
+#5
+1!
+b00000000 #
+#10
+0!
+#15
+1!
+"""
+
+
+def test_scan_vcd_for_x_catches_signal_stuck_x_from_t0(tmp_path):
+    """A register initialized to X at t=0 and never cleared emits zero post-#0
+    value-change lines, yet stays X for the entire simulation."""
+    vcd = tmp_path / "stuck.vcd"
+    vcd.write_text(VCD_STUCK_X, encoding="utf-8")
+    res = scan_vcd_for_x(str(vcd))
+    assert res["status"] == "scanned"
+    assert res["xDetected"] is True
+    assert res["stuckXCount"] == 1
+    assert res["stuckXSignals"] == ["tb.stuck_q"]
+    assert res["xSignals"] == ["tb.stuck_q"]
+
+
+def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_path):
+    """Clean OpenROAD runs write a 0-byte congestion.rpt and put the CUGR table
+    plus wirelength/routed-nets in 5_1_grt.log."""
+    run_dir = tmp_path / "synth_runs" / "synth_0001"
+    rpt_dir = run_dir / "orfs_reports" / "sky130hd" / "dut" / "base"
+    log_dir = run_dir / "orfs_logs" / "sky130hd" / "dut" / "base"
+    rpt_dir.mkdir(parents=True)
+    log_dir.mkdir(parents=True)
+    (run_dir / "run_meta.json").write_text(
+        json.dumps({"run_id": "synth_0001", "top_module": "dut", "platform": "sky130hd"}),
+        encoding="utf-8",
+    )
+    (rpt_dir / "congestion.rpt").write_text("", encoding="utf-8")
+    (log_dir / "5_1_grt.log").write_text(
+        "Routing statistics\n"
+        "Total congestion:      0.00\n"
+        "[INFO GRT-0130] CUGR congestion report:\n"
+        "Layer   Dir     Resource     Wire Dmd      Via Dmd    Total Dmd  Usage (%)\n"
+        "---------------------------------------------------------------------------\n"
+        "met1      H      2265.92       384.00        79.54       463.54      20.46\n"
+        "met2      V      2407.91       503.00        61.96       564.96      23.46\n"
+        "---------------------------------------------------------------------------\n"
+        "Total            4673.83       887.00       141.50      1028.50      22.01\n"
+        "[INFO GRT-0018] Total wirelength: 11385 um\n"
+        "[INFO GRT-0014] Routed nets: 321\n",
+        encoding="utf-8",
+    )
+
+    out = sm.get_congestion_summary(workspace=str(tmp_path), run_id="synth_0001")
+    assert out["status"] == "ok"
+    assert out["artifact_scope"] == "orfs_logs"
+    assert out["layer_count"] == 2
+    assert out["layers"][0]["layer"] == "met1"
+    assert out["layers"][0]["usage_pct"] == 20.46
+    assert out["total"]["usage_pct"] == 22.01
+    assert out["total"]["total_overflow"] == 0
+    assert out["wirelength_um"] == 11385.0
+    assert out["routed_nets"] == 321
+    assert out["has_overflow"] is False
+
+
+def test_parse_orfs_lec_log_pass_and_fail(tmp_path):
+    log_dir = tmp_path / "orfs_logs" / "sky130hd" / "dut" / "base"
+    log_dir.mkdir(parents=True)
+    lec = log_dir / "6_final_lec_check.log"
+
+    lec.write_text("[miter_logger] [info] SAT solver finished: UNSAT\n"
+                   "[miter_logger] [info] Circuits are IDENTICAL\n", encoding="utf-8")
+    res = sm._parse_orfs_lec_log(str(tmp_path))
+    assert res is not None and res["status"] == "pass"
+
+    lec.write_text("[miter_logger] [info] SAT solver finished: SAT\n"
+                   "[miter_logger] [info] Circuits are NOT identical\n", encoding="utf-8")
+    res = sm._parse_orfs_lec_log(str(tmp_path))
+    assert res is not None and res["status"] == "fail"
+
+
+def test_post_synth_sim_does_not_warn_about_omitted_rtl(tmp_path, monkeypatch):
+    from src.tools import wrappers
+
+    (tmp_path / "dut.v").write_text("module dut; endmodule\n", encoding="utf-8")
+    (tmp_path / "dut_tb.v").write_text("module dut_tb; endmodule\n", encoding="utf-8")
+    monkeypatch.setattr(wrappers, "get_workspace_path", lambda: str(tmp_path))
+    monkeypatch.setattr(wrappers, "current_session_id", lambda: "")
+    monkeypatch.setattr(
+        wrappers,
+        "run_sim_isolated",
+        lambda **kw: {"status": "passed", "mode": kw["mode"], "top": kw["top_module"]},
+    )
+
+    raw = wrappers.run_simulation.invoke({
+        "verilog_files": ["dut_tb.v"],
+        "sim_top": "dut_tb",
+        "mode": "post_synth",
+    })
+    data = json.loads(raw)
+    assert "manifestWarnings" not in data
+
+
+def test_edit_file_rejects_empty_target_text(tmp_path):
+    f = tmp_path / "a.v"
+    f.write_text("module a; endmodule\n", encoding="utf-8")
+    res = ef.replace_in_file(str(f), "", "x")
+    assert res["success"] is False
+    assert "non-empty" in res["message"]
+
+
+def test_run_python_docker_missing_image_gives_build_hint(tmp_path, monkeypatch):
+    script = tmp_path / "check.py"
+    script.write_text("print('hi')\n", encoding="utf-8")
+    monkeypatch.setattr(
+        rp,
+        "_run_argv",
+        lambda *a, **k: (125, "", "Unable to find image 'siliconcrew/python-analysis:1' locally\npull access denied", False),
+    )
+    res = rp.run_python_analysis(str(tmp_path), "check.py", engine="docker")
+    assert res["ok"] is False
+    assert "Dockerfile.python-analysis" in res["stderr_tail"]
+
+
+def test_export_package_uses_mit_license(tmp_path):
+    out = export_package("claude-code", tmp_path / "pkg")
+    meta = json.loads((out / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert meta["license"] == "MIT"
+
+
+def test_sby_dockerfile_puts_yosys_on_path_and_verifies_stack():
+    txt = Path("plugins/sby/Dockerfile").read_text(encoding="utf-8")
+    assert "/OpenROAD-flow-scripts/tools/install/yosys/bin" in txt
+    assert "sby --version" in txt
+    assert "yosys -V" in txt
+    assert "z3 --version" in txt

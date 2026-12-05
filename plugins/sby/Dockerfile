@@ -12,10 +12,21 @@
 FROM openroad/orfs:latest
 
 USER root
+ENV PATH="/OpenROAD-flow-scripts/tools/install/yosys/bin:${PATH}"
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends z3 \
  && (apt-get install -y --no-install-recommends yices2 || echo "yices2 unavailable; z3 only") \
  && rm -rf /var/lib/apt/lists/*
 
-# Fail the build if z3 didn't land (sby would be useless without a solver).
-RUN z3 --version
+# Newer openroad/orfs images ship yosys + yosys-smtbmc under
+# /OpenROAD-flow-scripts/tools/install/yosys/bin without `sby` itself.
+# Install SymbiYosys when absent so `sby_tool` works out of the box.
+RUN if ! command -v sby >/dev/null 2>&1; then \
+      git clone --depth 1 https://github.com/YosysHQ/sby.git /tmp/sby \
+      && make -C /tmp/sby PREFIX=/usr/local install \
+      && rm -rf /tmp/sby; \
+    fi
+
+# Fail the build if any piece of the formal/yosys stack is missing from PATH.
+RUN yosys -V && yosys-smtbmc --help >/dev/null && sby --version && z3 --version
