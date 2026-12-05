@@ -7,7 +7,7 @@ import { WaveformViewer } from "@/components/artifacts/WaveformViewer";
 import { cn } from "@/lib/utils";
 import type { WaveformData } from "@/types";
 import { ViewerEmpty, ViewerError, ViewerSkeleton } from "./panels";
-import { noVcdDetail } from "@/lib/runArtifacts";
+import { noVcdDetail, waveformUnavailable } from "@/lib/runArtifacts";
 
 const STATUS_CHIP: Record<string, string> = {
   passed: "bg-status-pass/15 text-status-pass",
@@ -27,7 +27,10 @@ export function WaveArtifact({ runId }: { runId: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
 
   const run = runs.find((r) => r.id === runId);
-  const vcdPath = run?.vcdPath;
+  // The backend checked the disk: a recorded-but-absent VCD (a forked example
+  // never ships them) gets the honest explanation, not a fetch + "File not found".
+  const unavailable = run && run.waveform?.available === false ? waveformUnavailable(run) : null;
+  const vcdPath = unavailable ? undefined : run?.vcdPath;
 
   useEffect(() => {
     if (sessionId && vcdPath) void loadWaveformArtifact(runId, vcdPath);
@@ -58,11 +61,13 @@ export function WaveArtifact({ runId }: { runId: string }) {
     return (
       <ViewerEmpty
         icon={<Activity />}
-        title="No waveform for this run"
+        title={unavailable?.title ?? "No waveform for this run"}
         detail={
-          run
-            ? noVcdDetail(run)
-            : `Run ${runId} isn't in the run list (it may have been cleaned up).`
+          unavailable
+            ? unavailable.detail
+            : run
+              ? noVcdDetail(run)
+              : `Run ${runId} isn't in the run list (it may have been cleaned up).`
         }
       />
     );

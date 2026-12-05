@@ -136,3 +136,18 @@ describe("chat Open-artifact chip", () => {
     expect(screen.getByTestId("tool-open-artifact")).toHaveTextContent("Open waveform");
   });
 });
+
+describe("viewers explain a forked example's missing binaries", () => {
+  it("WaveArtifact: 'not included in this example', no fetch, no 'File not found'", () => {
+    render(<WaveArtifact runId="sim_0007" />);
+    expect(screen.getByText("Waveform not included in this example")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load the waveform/)).toBeNull();
+    expect(getWaveform).not.toHaveBeenCalled();
+  });
+  it("LayoutArtifact: same honest copy, never another run's GDS", async () => {
+    listLayouts.mockResolvedValue({ layouts: ["synth_runs/synth_0001/x/6_final.gds"], missing_binaries: [] });
+    render(<LayoutArtifact runId="synth_0003" />);
+    expect(await screen.findByText("Layout not included in this example")).toBeInTheDocument();
+    expect(screen.queryByText("layout-viewer")).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@ import { useStore } from "@/lib/store";
 import { workspaceApi } from "@/lib/api";
 import { LayoutViewer } from "@/components/artifacts/LayoutViewer";
 import { ViewerEmpty, ViewerError, ViewerSkeleton } from "./panels";
+import { layoutUnavailable } from "@/lib/runArtifacts";
 
 interface ResolveState {
   status: "loading" | "ready" | "none" | "error";
@@ -23,6 +24,7 @@ interface ResolveState {
  */
 export function LayoutArtifact({ runId }: { runId: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
+  const runs = useStore((s) => s.runs);
   const [state, setState] = useState<ResolveState>({
     status: "loading",
     filename: null,
@@ -56,6 +58,14 @@ export function LayoutArtifact({ runId }: { runId: string }) {
   useEffect(() => {
     void resolve();
   }, [resolve]);
+
+  // The run list already says (checked on disk) that this run has no GDS:
+  // explain why instead of falling back to some other run's layout.
+  const run = runs.find((r) => r.id === runId);
+  const unavailable = run && run.layout?.available === false ? layoutUnavailable(run) : null;
+  if (unavailable) {
+    return <ViewerEmpty icon={<Layers />} title={unavailable.title} detail={unavailable.detail} />;
+  }
 
   if (state.status === "loading") return <ViewerSkeleton />;
   if (state.status === "error") {
