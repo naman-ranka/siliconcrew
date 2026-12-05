@@ -5,12 +5,14 @@ from typing import Dict, List
 
 
 _PATH_RE = re.compile(r"^(?:\+\+\+|---)\s+(?:a/|b/)?([^\t\n\r]+)")
+# git-style rename/copy targets name a file the patch writes, too.
+_MOVE_RE = re.compile(r"^(?:rename|copy) (?:from|to) ([^\t\n\r]+)")
 
 
 def _extract_patch_paths(unified_diff: str) -> List[str]:
     paths = []
     for line in unified_diff.splitlines():
-        m = _PATH_RE.match(line)
+        m = _PATH_RE.match(line) or _MOVE_RE.match(line)
         if not m:
             continue
         p = m.group(1).strip()
@@ -36,6 +38,12 @@ def _validate_workspace_paths(workspace: str, rel_paths: List[str]) -> Dict[str,
         target = os.path.abspath(os.path.join(w, norm))
         if not target.startswith(w + os.sep) and target != w:
             return {"ok": False, "error": f"Patch path escapes workspace: {rel}"}
+        try:
+            from src.tools.file_ops import refuse_platform_file
+
+            refuse_platform_file(w, norm)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
     return {"ok": True}
 
 

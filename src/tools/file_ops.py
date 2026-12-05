@@ -49,6 +49,33 @@ def reconcile_roles(workspace: str, rel_paths: Any) -> None:
         pass
 
 
+#: Files the platform writes and no actor may write, edit or delete: the event
+#: log is the record of who ran what (report records ride on it), and its
+#: summary is derived from it. A file write there would forge a verdict or an
+#: author. They are written only through their own appenders.
+PLATFORM_LOG_FILES = frozenset({"attempt_events.jsonl", "attempt_log.json"})
+
+
+def _ws_rel(workspace: str, abspath: str, real: bool = False) -> str:
+    base = os.path.realpath(workspace) if real else os.path.normpath(os.path.abspath(workspace))
+    target = os.path.realpath(abspath) if real else abspath
+    return os.path.relpath(target, base).replace(os.sep, "/")
+
+
+def refuse_platform_file(workspace: str, path: str) -> None:
+    """Raise ``ValueError`` when ``path`` names a platform-written file, as
+    spelled or through a symlink. Every write path calls this: ``write_file``
+    (agent, MCP, REST editor save), ``edit_file`` (both forms), uploads and
+    ``delete_file``."""
+    abspath = _safe_join(workspace, path)
+    for rel in {_ws_rel(workspace, abspath), _ws_rel(workspace, abspath, real=True)}:
+        if rel in PLATFORM_LOG_FILES:
+            raise ValueError(
+                f"Refusing to change {rel}: it is the platform's own record of tool runs, "
+                "written only by the platform."
+            )
+
+
 def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     """Write ``content`` to ``path`` (workspace-relative) and reconcile roles.
 
@@ -56,6 +83,7 @@ def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     the agent ``write_file`` tool alike.
     """
     abspath = _safe_join(workspace, path)
+    refuse_platform_file(workspace, path)
     os.makedirs(os.path.dirname(abspath) or workspace, exist_ok=True)
     with open(abspath, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)
@@ -122,6 +150,7 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
         raise ValueError(f"Refusing to delete outside the workspace: {path}")
 
     rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
+    refuse_platform_file(workspace, path)
     _refuse_protected(rel)
     # The same refusals on the RESOLVED location: a symlinked directory inside
     # the workspace ("runs -> sim_runs", "root -> .") must not turn a

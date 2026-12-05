@@ -332,3 +332,101 @@ def test_a_user_plugin_may_not_take_a_core_check_namespace(tmp_path, name):
     reg = load_registry(user_root=user)
     assert not [p for p in reg.plugins if p.name == name and p.source == "user"]
     assert any("reserved" in e or "duplicates" in e for e in reg.errors)
+
+
+# ---- finding 6: the event log cannot be forged through a file write ----
+
+@pytest.mark.parametrize("name", ["attempt_events.jsonl", "attempt_log.json"])
+def test_write_file_refuses_the_platform_logs(tmp_path, name):
+    from src.tools import file_ops
+
+    ws = str(tmp_path)
+    with pytest.raises(ValueError, match="platform"):
+        file_ops.write_file(ws, name, "{}\n")
+    with pytest.raises(ValueError, match="platform"):
+        file_ops.write_file(ws, f"./sub/../{name}", "{}\n")
+    os.symlink(os.path.join(ws, name), os.path.join(ws, "innocent.txt"))
+    with pytest.raises(ValueError, match="platform"):
+        file_ops.write_file(ws, "innocent.txt", "{}\n")
+    assert not os.path.exists(os.path.join(ws, name))
+
+
+def test_delete_refuses_the_event_log_and_manifest_refusal_is_unchanged(tmp_path):
+    from src.tools import file_ops
+
+    ws = str(tmp_path)
+    seed.write(os.path.join(ws, "attempt_events.jsonl"), "")
+    seed.write(os.path.join(ws, "manifest.json"), "{}")
+    with pytest.raises(ValueError, match="platform"):
+        file_ops.delete_file(ws, "attempt_events.jsonl")
+    with pytest.raises(ValueError, match="update_manifest"):
+        file_ops.delete_file(ws, "manifest.json")
+    # manifest.json stays writable (update_manifest and the editor write it).
+    file_ops.write_file(ws, "manifest.json", "{}")
+
+
+def test_edit_file_refuses_the_event_log_in_both_forms(tmp_path):
+    from src.tools import wrappers
+    from src.utils.session_context import SessionContext, session_scope
+
+    ws = str(tmp_path)
+    seed.write(os.path.join(ws, "attempt_events.jsonl"), '{"a": 1}\n')
+    with session_scope(SessionContext(session_id="s", workspace=ws)):
+        out = json.loads(wrappers.edit_file.func(filename="attempt_events.jsonl",
+                                                 target_text='{"a": 1}', replacement_text='{"a": 2}'))
+        assert out["success"] is False and "platform" in out["message"]
+        diff = ("--- a/attempt_events.jsonl\n+++ b/attempt_events.jsonl\n@@ -1 +1 @@\n"
+                '-{"a": 1}\n+{"a": 2}\n')
+        out = json.loads(wrappers.edit_file.func(unified_diff=diff))
+        assert out["success"] is False and "platform" in out["message"]
+    with open(os.path.join(ws, "attempt_events.jsonl")) as f:
+        assert f.read() == '{"a": 1}\n'
+
+
+def test_event_backed_records_cannot_claim_a_run_dir_kind_or_id_or_the_future(tmp_path):
+    from src.reports.record import RECORD_EVENT, read_records
+
+    ws = str(tmp_path)
+    base = {"label": "x", "verdict": "pass"}
+    lines = []
+    for rid, kind in (("sim_9999", "lint"), ("lint-aaaaaaaa", "sim"), ("synth_0001.sta_0001", "command"),
+                      ("x-bbbbbbbb", "synth"), ("lint-cccccccc", "lint")):
+        lines.append({"ts": "2026-12-01T00:00:00+00:00", "event_type": RECORD_EVENT, "tool": "linter_tool",
+                      "record_id": rid,
+                      "record": {"id": rid, "kind": kind, "tool": "linter_tool", "status": "passed",
+                                 "finished_at": "2099-01-01T00:00:00+00:00",
+                                 "checks": [dict(base, id="lint")]}})
+    seed.write(os.path.join(ws, "attempt_events.jsonl"), "".join(json.dumps(l) + "\n" for l in lines))
+    (rec,) = read_records(ws)
+    assert rec.id == "lint-cccccccc"
+    assert rec.finished_at == "2026-12-01T00:00:00+00:00"
+
+
+@pytest.fixture()
+def real_app(monkeypatch, tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    api = pytest.importorskip("api")
+    ws = tmp_path / "owned"
+    ws.mkdir()
+
+    class _Provider:
+        def workspace_for(self, sid):
+            d = tmp_path / sid
+            d.mkdir(parents=True, exist_ok=True)
+            return str(d)
+
+    monkeypatch.setattr(api.session_manager, "owns_session", lambda sid, uid=None: sid == "owned")
+    monkeypatch.setattr(api, "get_workspace_provider", lambda: _Provider())
+    return TestClient(api.app), str(ws)
+
+
+@pytest.mark.parametrize("name", ["attempt_events.jsonl", "attempt_log.json"])
+def test_editor_save_and_upload_refuse_the_platform_logs(real_app, name):
+    c, ws = real_app
+    r = c.put(f"/api/workspace/owned/code/{name}", json={"content": "{}\n"})
+    assert r.status_code == 400 and "platform" in r.text
+    r = c.post("/api/workspace/owned/files", files={"files": (name, b"{}\n")})
+    assert r.status_code == 400 and "platform" in r.text
+    assert not os.path.exists(os.path.join(ws, name)) or open(os.path.join(ws, name)).read() != "{}\n"

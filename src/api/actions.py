@@ -592,6 +592,10 @@ def build_actions_router(
             dest = os.path.join(dest_dir, name)
             if not is_within(workspace, dest):
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
+            try:
+                file_ops.refuse_platform_file(workspace, os.path.relpath(dest, workspace))
+            except ValueError as exc:
+                _err("protected_file", str(exc), status=400)
             planned.append((upload, dest))
 
         saved: List[str] = []

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -87,9 +88,29 @@ def emit_record(workspace: str, result: Result) -> Optional[str]:
         return None
 
 
+# Kinds and ids that only a run directory may speak for. An event-backed
+# record claiming one is refused on read: the run dir is the database
+# (invariant 5), and the event log is not where a sim/synth/STA verdict lives.
+_RUN_DIR_KINDS = frozenset({"synth", "sim", "sta"})
+_RUN_DIR_ID = re.compile(r"^(?:synth_\d+|sim_\d+|.*\.sta_\d+)$")
+
+
+def _clamp(value: Optional[str], ceiling: Optional[str]) -> Optional[str]:
+    """``value`` if it is not later than ``ceiling``, else ``ceiling``: a
+    record cannot have finished after the line that holds it was written."""
+    from src.reports.design_report import parse_ts
+
+    v, c = parse_ts(value), parse_ts(ceiling)
+    if v is None or c is None or v <= c:
+        return value
+    return ceiling
+
+
 def read_records(workspace: str) -> List[Result]:
     """Every event-backed record in the workspace, oldest first. A line that
-    no longer validates is skipped, never raised."""
+    no longer validates is skipped, never raised. A record that claims to be a
+    synthesis, simulation or STA run is refused (those come from their run
+    directories only), and its timestamps are clamped to the event's own."""
     out: List[Result] = []
     try:
         events = _read_events(os.path.join(workspace, EVENTS_FILE))
@@ -102,9 +123,15 @@ def read_records(workspace: str) -> List[Result]:
         if not isinstance(raw, dict):
             continue
         try:
-            out.append(Result.model_validate(raw))
+            rec = Result.model_validate(raw)
         except Exception:
             continue
+        if rec.kind in _RUN_DIR_KINDS or _RUN_DIR_ID.match(rec.id):
+            continue
+        ts = ev.get("ts") if isinstance(ev.get("ts"), str) else None
+        rec.finished_at = _clamp(rec.finished_at, ts)
+        rec.started_at = _clamp(rec.started_at, ts)
+        out.append(rec)
     return out
 
 

@@ -1065,6 +1065,7 @@ def edit_file(
 
     try:
         abs_file = resolve_in_workspace(filename, workspace=workspace)
+        file_ops.refuse_platform_file(workspace, os.path.relpath(abs_file, workspace))
     except ValueError as exc:
         return json.dumps({"success": False, "message": str(exc)}, indent=2)
 
