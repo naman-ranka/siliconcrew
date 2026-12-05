@@ -109,7 +109,10 @@ async def _list_tools_async(params) -> List[Dict[str, Any]]:
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 listed = await session.list_tools()
-                return [t.model_dump(mode="json", exclude_none=True) for t in listed.tools]
+                # by_alias: the wire (camelCase) form. mcp 2.x models dump
+                # snake_case attributes by default, which would change every
+                # tool_digest and fail every existing lock.
+                return [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in listed.tools]
 
 
 async def _call_tool_async(params, name: str, arguments: Dict[str, Any], digest: str) -> str:
@@ -121,7 +124,7 @@ async def _call_tool_async(params, name: str, arguments: Dict[str, Any], digest:
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 listed = await session.list_tools()
-                live = {t.name: t.model_dump(mode="json", exclude_none=True) for t in listed.tools}
+                live = {t.name: t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in listed.tools}
                 if name not in live:
                     return json.dumps({"status": "error", "summary": (
                         f"the plugin's MCP server no longer offers '{name}'. Re-run "
@@ -140,7 +143,7 @@ async def _call_tool_async(params, name: str, arguments: Dict[str, Any], digest:
                     else:
                         parts.append(f"[{getattr(block, 'type', 'content')} omitted]")
                 body = "\n".join(parts)
-                if getattr(result, "isError", False):
+                if result.is_error:
                     return json.dumps({"status": "error", "summary": "the tool reported an error",
                                        "output": body[-_TAIL:]})
                 return body[-_TAIL:] if len(body) > _TAIL else body

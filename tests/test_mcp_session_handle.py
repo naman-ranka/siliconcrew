@@ -20,7 +20,7 @@ import os
 
 import pytest
 
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
 
 from mcp_server import SESSION_HANDLE_ARG, RTLDesignMCPServer
 from src.api.tool_catalog import MUTATING_TOOLS, requires_session
@@ -51,18 +51,18 @@ def test_handle_is_advertised_on_exactly_the_session_tools(server):
     advertised = _advertised(server)
     assert advertised, "no tools advertised"
     for name, tool in advertised.items():
-        props = (tool.inputSchema or {}).get("properties") or {}
-        required = (tool.inputSchema or {}).get("required") or []
+        props = (tool.input_schema or {}).get("properties") or {}
+        required = (tool.input_schema or {}).get("required") or []
         if requires_session(name):
             assert SESSION_HANDLE_ARG in props, f"{name} does not take the session handle"
             assert props[SESSION_HANDLE_ARG]["type"] == "string"
             assert SESSION_HANDLE_ARG not in required, f"{name} requires the handle"
     # Sessionless tools keep their own schemas untouched: set_active_session's
     # session_id is its own REQUIRED argument, not the optional handle.
-    own = advertised["set_active_session"].inputSchema
+    own = advertised["set_active_session"].input_schema
     assert SESSION_HANDLE_ARG in own["required"]
     assert "list_sessions_tool" in advertised
-    assert SESSION_HANDLE_ARG not in (advertised["list_sessions_tool"].inputSchema.get("properties") or {})
+    assert SESSION_HANDLE_ARG not in (advertised["list_sessions_tool"].input_schema.get("properties") or {})
 
 
 def test_handle_routes_the_call_and_leaves_the_active_session_alone(server):
@@ -148,22 +148,22 @@ def test_handle_passes_the_sdk_input_validation_over_the_wire(server):
     sid = server.session_manager.create_session("wire")
 
     async def main():
-        async with create_connected_server_and_client_session(server.server) as client:
+        async with Client(server.server) as client:
             await client.call_tool("write_file", {"filename": "w.v", "content": "// w\n", SESSION_HANDLE_ARG: sid})
             return await client.call_tool("read_file", {"filename": "w.v", SESSION_HANDLE_ARG: sid})
 
     result = asyncio.run(main())
-    assert not result.isError
+    assert not result.is_error
     assert "// w" in result.content[0].text
 
 
 def test_read_only_annotation_follows_the_policy(server):
     advertised = _advertised(server)
     for name, tool in advertised.items():
-        read_only = bool(tool.annotations and tool.annotations.readOnlyHint)
+        read_only = bool(tool.annotations and tool.annotations.read_only_hint)
         expected = requires_session(name) and name not in MUTATING_TOOLS
         assert read_only == expected, f"{name}: readOnlyHint={read_only}, policy says {expected}"
-    assert advertised["read_file"].annotations.readOnlyHint is True
+    assert advertised["read_file"].annotations.read_only_hint is True
     assert advertised["write_file"].annotations is None
     # The session tools never claim read-only: creating or deleting a session
     # changes the server even though their policy has mutates=False.

@@ -17,7 +17,6 @@ Usage:
 """
 
 import argparse
-import base64
 import asyncio
 import os
 import sys
@@ -29,10 +28,18 @@ from urllib.parse import quote, unquote
 # Add src to path
 sys.path.insert(0, os.path.dirname(__file__))
 
-from mcp.server import Server
-from mcp.server.lowlevel.helper_types import ReadResourceContents
+from contextvars import ContextVar
+
+from mcp.server import Server, ServerRequestContext
+from mcp.server.caching import CacheHint
 from mcp.server.stdio import stdio_server
+from mcp.shared.exceptions import MCPError
 from mcp.types import (
+    INVALID_PARAMS,
+    CallToolResult,
+    ListPromptsResult,
+    ListResourcesResult,
+    ListToolsResult,
     Tool,
     TextContent,
     ImageContent,
@@ -70,6 +77,27 @@ from src.platform_engines.identity import Action, AuthError, authorize
 from src import mcp_app
 
 load_dotenv()
+
+# The request context of the MCP call in flight (SDK v2 passes it to each
+# handler as ``ctx``; v1 exposed it as ``server.request_context``). Bound by
+# ``_bind_request`` so code that has no ``ctx`` parameter, the hosted
+# identity lookup above all, can still read the calling HTTP request. A
+# ContextVar, so concurrent calls on the multiplexed hosted transport never
+# see each other's request.
+_REQUEST_CTX: ContextVar = ContextVar("siliconcrew_mcp_request_ctx", default=None)
+
+
+class _bind_request:
+    def __init__(self, ctx):
+        self._ctx = ctx
+
+    def __enter__(self):
+        self._token = _REQUEST_CTX.set(self._ctx)
+        return self._ctx
+
+    def __exit__(self, *exc):
+        _REQUEST_CTX.reset(self._token)
+        return False
 
 # Single source of truth for tool dispatch: derive the name→tool map from the
 # same ``mcp_tools`` list that ``list_tools`` advertises from. Building it by
@@ -244,7 +272,7 @@ def langchain_to_mcp_schema(langchain_tool) -> Tool:
 
 class RTLDesignMCPServer:
     def __init__(self, codex_tools: bool = False, bound_session: str | None = None):
-        self.server = Server("rtl-design-agent", instructions=SERVER_INSTRUCTIONS)
+        self.server = self._build_server()
         # Bound-session mode (Codex): this server instance is locked to exactly
         # one session. Session-management + cross-session tool access are refused
         # so an embedded Codex agent can only ever touch its own workspace.
@@ -306,8 +334,6 @@ class RTLDesignMCPServer:
         from src.platform_engines.settings import apply_platform_wiring
         apply_platform_wiring()
 
-        # Register handlers using decorators
-        self._setup_handlers()
 
     # --- The active session (#69, REVIEW_FINDINGS P0 #1) ----------------------
     # This used to be one plain attribute. On hosted, the streamable-HTTP
@@ -382,7 +408,8 @@ class RTLDesignMCPServer:
 
         Hosted HTTP/SSE: the per-request identity verified by the auth
         middleware and stashed on the request scope (``scope["state"]``), which
-        the transport surfaces via ``server.request_context.request.state``. This
+        the transport surfaces as ``ctx.request.state`` on the handler's request
+        context (bound per request by ``_bind_request``). This
         replaces the process-wide ``self.identity`` so every tool runs as the
         calling user. Local / stdio: there is no request — return the trusted
         process identity (``LOCAL_IDENTITY``) verbatim, exactly as before.
@@ -396,12 +423,23 @@ class RTLDesignMCPServer:
     def _request_identity(self):
         from src.platform_engines.mcp_auth import MCP_IDENTITY_STATE_KEY
 
-        try:
-            request = self.server.request_context.request
-        except (LookupError, AttributeError):
-            return None
+        ctx = _REQUEST_CTX.get()
+        request = getattr(ctx, "request", None) if ctx is not None else None
         state = getattr(request, "state", None) if request is not None else None
         return getattr(state, MCP_IDENTITY_STATE_KEY, None) if state is not None else None
+
+    def client_capabilities(self):
+        """The calling client's declared capabilities, or ``None`` outside a call.
+
+        One answer for both protocol eras: a 2025 client declares them once in
+        ``initialize``; a 2026-07-28 client sends them in every request's
+        ``_meta`` (``io.modelcontextprotocol/clientCapabilities``). The SDK
+        folds both into ``ctx.session.client_capabilities``. Gate optional
+        features (MCP Apps, extensions) on this, never on initialize alone.
+        """
+        ctx = _REQUEST_CTX.get()
+        session = getattr(ctx, "session", None) if ctx is not None else None
+        return getattr(session, "client_capabilities", None) if session is not None else None
 
     # --- The session tools' host (see src/tools/wrappers.py's session tools) ---
     # ``session_manager``, ``current_session`` and ``bound_session`` are the
@@ -511,45 +549,93 @@ class RTLDesignMCPServer:
         if self._hosted and not self.session_manager.owns_session(session_id, self.scoped_user_id()):
             raise ValueError("Access denied")
 
-    def _setup_handlers(self):
-        """Setup MCP protocol handlers"""
-        @self.server.list_tools()
-        async def handle_list_tools():
-            return await self.list_tools()
-        
-        @self.server.call_tool()
-        async def handle_call_tool(name: str, arguments: dict):
-            return await self.call_tool(name, arguments)
-        
-        @self.server.list_prompts()
-        async def handle_list_prompts():
-            return await self.list_prompts()
-        
-        @self.server.get_prompt()
-        async def handle_get_prompt(name: str, arguments: dict | None):
-            return await self.get_prompt(name, arguments)
-        
-        @self.server.list_resources()
-        async def handle_list_resources():
-            return await self.list_resources()
-        
-        @self.server.read_resource()
-        async def handle_read_resource(uri):
-            # The SDK hands over a pydantic AnyUrl and wants ReadResourceContents
-            # back; read_resource speaks str -> ReadResourceResult (and is what
-            # the tests and resource consumers call). Adapt at this boundary.
-            # Before this, every resources/read over the wire raised
-            # "'AnyUrl' object has no attribute 'startswith'".
-            result = await self.read_resource(str(uri))
-            return [
-                ReadResourceContents(
-                    content=item.text if hasattr(item, "text") else base64.b64decode(item.blob),
-                    mime_type=item.mimeType,
-                    meta=item.meta,
-                )
-                for item in result.contents
-            ]
-        
+    def _build_server(self) -> Server:
+        """The SDK server, with this object's methods as its handlers.
+
+        MCP Python SDK v2 (protocol 2026-07-28) takes handlers as constructor
+        arguments of the shape ``(ctx, params) -> Result``. Each one only
+        binds the request context and unwraps/wraps; the behaviour stays in
+        the plain methods below (``list_tools``, ``call_tool``, ...), which
+        tests and the Codex engine call directly.
+
+        One server answers BOTH protocol eras: a 2026-07-28 client sends no
+        ``initialize`` and no session id (version and capabilities ride in
+        every request's ``_meta``); a 2025 client still handshakes. The SDK
+        picks the era per connection; nothing here depends on which.
+        """
+
+        async def on_list_tools(ctx: ServerRequestContext, params) -> ListToolsResult:
+            with _bind_request(ctx):
+                return ListToolsResult(tools=await self.list_tools())
+
+        async def on_call_tool(ctx: ServerRequestContext, params) -> CallToolResult:
+            with _bind_request(ctx):
+                if params.name not in TOOL_REGISTRY and params.name not in mcp_app.VIEW_TOOL_NAMES:
+                    # A protocol error, not a tool failure: the name is not one
+                    # tools/list ever advertised.
+                    raise MCPError(INVALID_PARAMS, f"Unknown tool: {params.name}")
+                try:
+                    content = await self.call_tool(params.name, params.arguments)
+                except MCPError:
+                    raise  # a deliberate protocol error keeps its JSON-RPC code
+                except Exception as exc:
+                    # v1 turned any handler exception into an isError result;
+                    # v2 would turn it into a JSON-RPC error the model never
+                    # sees. Keep it model-readable.
+                    return CallToolResult(
+                        content=[TextContent(type="text", text=f"Error executing {params.name}: {exc}")],
+                        is_error=True,
+                    )
+                if isinstance(content, CallToolResult):
+                    # MCP Apps: a view tool's structured payload, or a
+                    # view-opening result carrying its session in _meta.
+                    return content
+                return CallToolResult(content=list(content))
+
+        async def on_list_prompts(ctx: ServerRequestContext, params) -> ListPromptsResult:
+            with _bind_request(ctx):
+                return ListPromptsResult(prompts=await self.list_prompts())
+
+        async def on_get_prompt(ctx: ServerRequestContext, params) -> GetPromptResult:
+            with _bind_request(ctx):
+                try:
+                    return await self.get_prompt(params.name, params.arguments)
+                except ValueError as exc:
+                    raise MCPError(INVALID_PARAMS, str(exc)) from exc
+
+        async def on_list_resources(ctx: ServerRequestContext, params) -> ListResourcesResult:
+            with _bind_request(ctx):
+                return ListResourcesResult(resources=await self.list_resources())
+
+        async def on_read_resource(ctx: ServerRequestContext, params) -> ReadResourceResult:
+            with _bind_request(ctx):
+                try:
+                    return await self.read_resource(str(params.uri))
+                except ValueError as exc:
+                    # 2026-07-28: an unknown or unreadable resource is
+                    # Invalid Params (-32602).
+                    raise MCPError(INVALID_PARAMS, str(exc)) from exc
+
+        return Server(
+            "rtl-design-agent",
+            instructions=SERVER_INSTRUCTIONS,
+            # SEP-2549 freshness hints. The tool and prompt lists are derived
+            # from the registry and change only when the server restarts, so a
+            # client may reuse them for a few minutes; "private" because hosted
+            # answers are per signed-in caller. Resources (sessions, files)
+            # change with every design step: no hint, i.e. always stale.
+            cache_hints={
+                "tools/list": CacheHint(ttl_ms=300_000, scope="private"),
+                "prompts/list": CacheHint(ttl_ms=300_000, scope="private"),
+            },
+            on_list_tools=on_list_tools,
+            on_call_tool=on_call_tool,
+            on_list_prompts=on_list_prompts,
+            on_get_prompt=on_get_prompt,
+            on_list_resources=on_list_resources,
+            on_read_resource=on_read_resource,
+        )
+
     async def list_resources(self) -> list[Resource]:
         """
         Expose sessions and workspace artifacts as browsable resources.
@@ -858,17 +944,11 @@ Tools act on this session's workspace; files you create are stored there."""
     def client_supports_ui(self) -> bool:
         """Did the client of the current request declare MCP Apps?
 
-        The ONE place that knows where client capabilities live. Today that is
-        the initialize handshake; under the stateless 2026-07-28 protocol they
-        arrive on every request's _meta, and only this method changes.
+        Read per request through ``client_capabilities()``, so it is right in
+        both protocol eras (initialize-time or per-request ``_meta``).
         """
-        try:
-            session = self.server.request_context.session
-        except LookupError:  # no request in flight (direct call, tests)
-            return False
-        params = getattr(session, "client_params", None)
-        return mcp_app.client_supports_ui(getattr(params, "capabilities", None))
-    
+        return mcp_app.client_supports_ui(self.client_capabilities())
+
     async def _call_view_tool(self, name: str, arguments: dict[str, Any], session_id: str):
         identity = self._current_identity()
 
@@ -1229,21 +1309,19 @@ Tools act on this session's workspace; files you create are stored there."""
     def get_http_app(self):
         """Construct the Starlette app for Streamable HTTP transport (without starting uvicorn).
 
-        Returns a tuple: (app, session_transport)
+        Returns a tuple: (app, session_manager). The caller must hold
+        ``session_manager.run()`` open while the app serves (api.py does it in
+        its lifespan; ``run(transport="http")`` below does it around uvicorn).
         """
-        from mcp.server.streamable_http import StreamableHTTPServerTransport
         from starlette.applications import Starlette
         from starlette.routing import Mount
         from starlette.middleware import Middleware
         from starlette.middleware.cors import CORSMiddleware
 
-        # Create a session-less transport (no auth, stateless)
-        session_transport = StreamableHTTPServerTransport(
-            mcp_session_id=None,  # Stateless mode
-        )
+        session_manager = self.http_session_manager()
 
         async def handle_mcp(scope, receive, send):
-            await session_transport.handle_request(scope, receive, send)
+            await session_manager.handle_request(scope, receive, send)
 
         app = Starlette(
             debug=False,
@@ -1263,7 +1341,22 @@ Tools act on this session's workspace; files you create are stored there."""
                 *self._hosted_auth_middleware(),
             ],
         )
-        return app, session_transport
+        return app, session_manager
+
+    def http_session_manager(self):
+        """The Streamable HTTP request handler, stateless in both eras.
+
+        2026-07-28 requests carry no session by definition, so any instance
+        answers any request. ``stateless=True`` makes 2025-era clients behave
+        the same way: no ``Mcp-Session-Id`` is issued and a request that
+        arrives without an ``initialize`` handshake (a client reconnecting
+        after a restart or a Cloud Run revision swap) is served instead of
+        refused — the F9c/F15 failure mode the old hand-wired transport had to
+        work around with ``Server.run(stateless=True)``.
+        """
+        from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+
+        return StreamableHTTPSessionManager(app=self.server, stateless=True)
 
     async def run(self, transport: str = "stdio", host: str = "0.0.0.0", port: int = 8080):
         """Run the MCP server with the specified transport."""
@@ -1325,40 +1418,9 @@ Tools act on this session's workspace; files you create are stored there."""
             await server.serve()
 
         elif transport == "http":
-            from mcp.server.streamable_http import StreamableHTTPServerTransport
-            from starlette.applications import Starlette
-            from starlette.routing import Mount
-            from starlette.middleware import Middleware
-            from starlette.middleware.cors import CORSMiddleware
             import uvicorn
-            from contextlib import suppress
 
-            # Create a session-less transport (no auth, stateless)
-            session_transport = StreamableHTTPServerTransport(
-                mcp_session_id=None,  # Stateless mode
-            )
-
-            async def handle_mcp(scope, receive, send):
-                await session_transport.handle_request(scope, receive, send)
-
-            app = Starlette(
-                debug=True,
-                routes=[
-                    Mount("/mcp", app=handle_mcp),
-                    *self._well_known_routes(),
-                ],
-                middleware=[
-                    Middleware(
-                        CORSMiddleware,
-                        allow_origins=["*"],
-                        allow_methods=["*"],
-                        allow_headers=["*"],
-                    ),
-                    # Hosted-only: per-request WorkOS auth, inside CORS. Empty in
-                    # self-host → identical to today's no-auth Streamable HTTP app.
-                    *self._hosted_auth_middleware(),
-                ],
-            )
+            app, session_manager = self.get_http_app()
 
             print(f"🚀 MCP Streamable HTTP server running on http://{host}:{port}")
             print(f"   MCP endpoint: http://{host}:{port}/mcp")
@@ -1366,36 +1428,8 @@ Tools act on this session's workspace; files you create are stored there."""
 
             config = uvicorn.Config(app, host=host, port=port, log_level="info")
             web_server = uvicorn.Server(config)
-
-            # Streamable HTTP transport needs an active connect() context before
-            # handling requests.
-            #
-            # stateless=True MUST match the session-less transport above
-            # (mcp_session_id=None). The default (stateless=False) leaves the
-            # single long-lived ServerSession in NotInitialized until an
-            # `initialize` handshake, so any request arriving before that — e.g.
-            # a client reconnecting after a server restart WITHOUT re-handshaking
-            # — makes ServerSession._received_request raise "Received request
-            # before initialization was complete", which the SDK receive loop
-            # blanket-maps to JSON-RPC -32602 "Invalid request parameters" (a
-            # bad-argument lie). Pairing stateless transport with a stateless
-            # session (as the SDK's own StreamableHTTPSessionManager does) treats
-            # every request as post-init, so a reconnect just works. (F9c)
-            async with session_transport.connect() as streams:
-                mcp_task = asyncio.create_task(
-                    self.server.run(
-                        streams[0],
-                        streams[1],
-                        self.server.create_initialization_options(),
-                        stateless=True,
-                    )
-                )
-                try:
-                    await web_server.serve()
-                finally:
-                    mcp_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await mcp_task
+            async with session_manager.run():
+                await web_server.serve()
 
         else:
             raise ValueError(f"Unknown transport: {transport}. Use 'stdio', 'sse', or 'http'.")

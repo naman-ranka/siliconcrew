@@ -494,8 +494,15 @@ def run_simulation(
         files, notes = manifest_mod.compile_sources("simulate", files)
         if not files:
             return "Error: verilog_files contains no .v/.sv/.vh/.svh sources to simulate."
+        # In post_synth mode the caller passes only the testbench(es); the gate
+        # netlist replaces manifest RTL files, so omitting RTL is expected.
+        expected_manifest_files = (
+            [f.path for f in m.files if f.role == "tb"]
+            if mode == "post_synth"
+            else manifest_mod.files_for_stage(m, "simulate")
+        )
         notes.extend(manifest_mod.override_drop_notes(
-            "simulate", manifest_mod.files_for_stage(m, "simulate"), files
+            "simulate", expected_manifest_files, files
         ))
     else:
         files = manifest_mod.files_for_stage(m, "simulate")

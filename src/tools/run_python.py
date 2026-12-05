@@ -316,6 +316,16 @@ def run_python_analysis(
         exit_code, stdout, stderr, timed_out = _run_argv(
             argv, timeout=timeout, docker_name=container_name,
         )
+        if exit_code == 125 and (
+            "unable to find image" in (stderr or "").lower()
+            or "pull access denied" in (stderr or "").lower()
+        ):
+            stderr = (
+                f"Docker image '{image}' is not built locally. Build it with:\n"
+                f"  docker build -t {image} - < Dockerfile.python-analysis\n"
+                "Or set PYTHON_ENGINE=native to run scripts with the host Python.\n"
+                f"{stderr}"
+            )
     else:
         engine = "native"
         from src.platform_engines.sandbox import SandboxUnavailable, wrap_argv

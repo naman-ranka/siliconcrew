@@ -138,7 +138,7 @@ def test_view_resource_is_served_with_the_app_mime_type(server):
     res = asyncio.run(server.read_resource(mcp_app.WORKSPACE_VIEW_URI))
     item = res.contents[0]
     assert str(item.uri) == mcp_app.WORKSPACE_VIEW_URI
-    assert item.mimeType == "text/html;profile=mcp-app"
+    assert item.mime_type == "text/html;profile=mcp-app"
     assert item.text.lstrip().lower().startswith("<!doctype html>")
     assert "ui/initialize" in item.text
     ui = item.meta["ui"]
@@ -172,8 +172,8 @@ def test_snapshot_lists_files_runs_and_activity(server, session):
     sid, ws = session
     before = _events(ws)
     res = asyncio.run(server.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {}))
-    assert not res.isError
-    snap = res.structuredContent
+    assert not res.is_error
+    snap = res.structured_content
     assert snap["sessionId"] == sid
     paths = [f["path"] for f in snap["files"]]
     assert "counter.v" in paths and "sim_runs/sim_0001/dump.vcd" in paths
@@ -185,8 +185,8 @@ def test_snapshot_lists_files_runs_and_activity(server, session):
 def test_waveform_payload_is_drawable(server, session):
     _, ws = session
     res = asyncio.run(server.call_tool(mcp_app.VIEW_WAVEFORM_TOOL, {"path": "sim_runs/sim_0001/dump.vcd"}))
-    assert not res.isError, res.content
-    data = res.structuredContent
+    assert not res.is_error, res.content
+    data = res.structured_content
     assert data["signalCount"] == 2
     count = next(s for s in data["signals"] if s["name"] == "count")
     assert count["isBus"] and count["values"][-1] == 2
@@ -202,16 +202,16 @@ def test_layout_payload_renders_a_real_gds(server, session):
     os.makedirs(os.path.join(ws, "synth_runs", "synth_0001"), exist_ok=True)
     lib.write_gds(os.path.join(ws, "synth_runs", "synth_0001", "6_final.gds"))
     res = asyncio.run(server.call_tool(mcp_app.VIEW_LAYOUT_TOOL, {"path": "synth_runs/synth_0001/6_final.gds"}))
-    assert not res.isError, res.content
-    assert res.structuredContent["svg"].lstrip().startswith("<")
-    assert res.structuredContent["cell_name"] == "TOP"
+    assert not res.is_error, res.content
+    assert res.structured_content["svg"].lstrip().startswith("<")
+    assert res.structured_content["cell_name"] == "TOP"
 
 
 @pytest.mark.parametrize("path", ["../outside.vcd", "/etc/passwd", "", "missing.vcd"])
 def test_view_tools_stay_in_the_workspace(server, session, tmp_path, path):
     (tmp_path / "outside.vcd").write_text(VCD)
     res = asyncio.run(server.call_tool(mcp_app.VIEW_WAVEFORM_TOOL, {"path": path}))
-    assert res.isError
+    assert res.is_error
     assert "VCD" not in res.content[0].text and "enddefinitions" not in res.content[0].text
 
 
@@ -239,7 +239,7 @@ def test_bound_server_refuses_view_calls_for_another_session(server, session):
     res = asyncio.run(srv.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {"session_id": other}))
     assert "denied" in res[0].text.lower()
     ok = asyncio.run(srv.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {}))
-    assert ok.structuredContent["sessionId"] == sid
+    assert ok.structured_content["sessionId"] == sid
 
 
 def test_layout_sidecar_is_not_read_through_a_symlink(server, session, tmp_path):
@@ -251,44 +251,45 @@ def test_layout_sidecar_is_not_read_through_a_symlink(server, session, tmp_path)
         f.write(b"not a gds")
     os.symlink(secret, gds + ".svg")
     res = asyncio.run(server.call_tool(mcp_app.VIEW_LAYOUT_TOOL, {"path": "x.gds"}))
-    assert "TOP SECRET" not in json.dumps(res.structuredContent or {})
+    assert "TOP SECRET" not in json.dumps(res.structured_content or {})
 
 
 def test_view_tool_result_survives_the_registered_handler(server, session):
     """Through the SDK's own call_tool handler and a real client session: the
     structuredContent the view depends on must arrive intact."""
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp import Client
 
     sid, _ = session
 
-    async def go():
-        async with create_connected_server_and_client_session(server.server) as client:
+    async def go(mode):
+        async with Client(server.server, mode=mode) as client:
             return await client.call_tool(mcp_app.VIEW_SNAPSHOT_TOOL, {"session_id": sid})
 
-    res = asyncio.run(go())
-    assert not res.isError, res.content
-    assert res.structuredContent["sessionId"] == sid
+    for mode in ("legacy", "auto"):
+        res = asyncio.run(go(mode))
+        assert not res.is_error, (mode, res.content)
+        assert res.structured_content["sessionId"] == sid, mode
 
 
 def test_resources_read_works_over_the_wire(server, session):
     """Through the SDK handler the uri is an AnyUrl and the SDK wants
     ReadResourceContents back; both the view and the existing rtl:// resources
     must survive that boundary (they used to raise AttributeError)."""
-    from mcp.shared.memory import create_connected_server_and_client_session
-    from pydantic import AnyUrl
+    from mcp import Client
 
-    async def go():
-        async with create_connected_server_and_client_session(server.server) as client:
-            view = await client.read_resource(AnyUrl(mcp_app.WORKSPACE_VIEW_URI))
-            sessions = await client.read_resource(AnyUrl("rtl://sessions"))
+    async def go(mode):
+        async with Client(server.server, mode=mode) as client:
+            view = await client.read_resource(mcp_app.WORKSPACE_VIEW_URI)
+            sessions = await client.read_resource("rtl://sessions")
             return view, sessions
 
-    view, sessions = asyncio.run(go())
-    item = view.contents[0]
-    assert item.mimeType == mcp_app.UI_MIME_TYPE
-    assert "ui/initialize" in item.text
-    assert item.meta["ui"]["preferredDisplayMode"] == "fullscreen"
-    assert session[0] in sessions.contents[0].text
+    for mode in ("legacy", "auto"):
+        view, sessions = asyncio.run(go(mode))
+        item = view.contents[0]
+        assert item.mime_type == mcp_app.UI_MIME_TYPE, mode
+        assert "ui/initialize" in item.text
+        assert item.meta["ui"]["preferredDisplayMode"] == "fullscreen"
+        assert session[0] in sessions.contents[0].text
 
 
 def test_view_opening_result_names_its_session_for_view_clients(server, session):
@@ -307,14 +308,32 @@ def test_view_opening_result_names_its_session_for_view_clients(server, session)
 
 
 def test_result_session_survives_the_registered_handler(server, session):
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp import Client
 
     sid, _ = session
     server.client_supports_ui = lambda: True
 
-    async def go():
-        async with create_connected_server_and_client_session(server.server) as client:
+    async def go(mode):
+        async with Client(server.server, mode=mode) as client:
             return await client.call_tool("list_files_tool", {})
 
-    res = asyncio.run(go())
-    assert res.meta == {mcp_app.RESULT_SESSION_KEY: sid}
+    for mode in ("legacy", "auto"):
+        res = asyncio.run(go(mode))
+        assert (res.meta or {}).get(mcp_app.RESULT_SESSION_KEY) == sid, mode
+
+
+def test_real_negotiation_in_both_eras(server, session):
+    """A real client that advertises the extension gets the view tools; one
+    that does not, does not. Both protocol eras, through the one seam."""
+    from mcp import Client
+    from mcp.client.extension import advertise
+
+    ui = advertise(mcp_app.UI_EXTENSION_ID, {"mimeTypes": [mcp_app.UI_MIME_TYPE]})
+
+    async def names(mode, extensions):
+        async with Client(server.server, mode=mode, extensions=extensions) as client:
+            return {t.name for t in (await client.list_tools()).tools}
+
+    for mode in ("legacy", "auto"):
+        assert mcp_app.VIEW_TOOL_NAMES <= asyncio.run(names(mode, [ui])), mode
+        assert not (mcp_app.VIEW_TOOL_NAMES & asyncio.run(names(mode, None))), mode

@@ -146,5 +146,3 @@ ownership checks as every session tool; plain clients see no new tools.
 * Synthesis stage reports and metrics charts in the view; schematic tab.
 * Embedding the full Next.js workbench, once hosted is redeployed and Claude
   opens embedded sites for custom connectors more widely.
-* MCP SDK v2 (PR #135): only `RTLDesignMCPServer.client_supports_ui()` reads
-  client capabilities; point it at the per-request `_meta` capabilities there.

@@ -37,7 +37,7 @@ import pytest
 
 pytest.importorskip("langgraph")
 
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
 
 from mcp_server import SERVER_INSTRUCTIONS, SESSION_HANDLE_ARG, RTLDesignMCPServer
 
@@ -79,7 +79,7 @@ def _names_in(text: str, advertised: dict) -> set:
 
 def _probe_args(tool) -> dict:
     """Minimal arguments for a tool, built from its own input schema."""
-    schema = tool.inputSchema or {}
+    schema = tool.input_schema or {}
     props = schema.get("properties") or {}
     args = {}
     for field in schema.get("required") or []:
@@ -109,13 +109,16 @@ def test_instructions_are_served_on_initialize(make_server):
     delivery is the whole point, so assert the wire, not the attribute."""
     server = make_server()
 
-    async def main():
-        async with create_connected_server_and_client_session(server.server) as client:
-            return await client.initialize()
+    async def main(mode):
+        async with Client(server.server, mode=mode) as client:
+            return client.instructions
 
-    result = asyncio.run(main())
-    assert result.instructions == SERVER_INSTRUCTIONS
-    assert result.instructions.strip()
+    # Both protocol eras: a 2025 client gets them in the initialize result; a
+    # 2026-07-28 client, which never initializes, in server/discover.
+    for mode in ("legacy", "auto"):
+        instructions = asyncio.run(main(mode))
+        assert instructions == SERVER_INSTRUCTIONS, mode
+        assert instructions.strip()
 
 
 def test_instructions_only_name_live_tools(make_server):
