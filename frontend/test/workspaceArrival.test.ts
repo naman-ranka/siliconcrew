@@ -13,10 +13,11 @@ import { clearPendingFirstPrompt, setPendingFirstPrompt } from "@/lib/firstPromp
 const RUN = { id: "synth_0001", kind: "synth", status: "done" } as never;
 const sendMessage = vi.fn();
 
-function onSession(id: string, runs: unknown[]) {
+function onSession(id: string, runs: unknown[], messages: unknown[] = []) {
   useStore.setState({
     currentSession: { id, name: id } as never,
     runs: runs as never,
+    messages: messages as never,
     sendMessage,
   });
 }
@@ -25,7 +26,7 @@ function onSession(id: string, runs: unknown[]) {
 type Visit = { arrived: { current: string | null }; ide: { current: string | null } };
 const visit = (): Visit => ({ arrived: { current: null }, ide: { current: null } });
 function arrive(sid: string, view: "agent" | "ide", v: Visit = visit()) {
-  if (arriveAtWorkspace(sid, v.arrived) && view === "ide") showIdeView(sid, v.ide);
+  if (arriveAtWorkspace(sid, v.arrived, view) && view === "ide") showIdeView(sid, v.ide);
 }
 const tabs = (sid: string) => useWorkbenchUiStore.getState().perSession[sid]?.openTabs ?? [];
 
@@ -59,8 +60,8 @@ describe("design report on arrival (IDE)", () => {
     expect(useWorkbenchUiStore.getState().perSession.a.activeTab).toBe("code:fifo.v");
   });
 
-  it("does nothing in the Agent view (its panel has its own Index home)", () => {
-    onSession("a", [RUN]);
+  it("does nothing in the Agent view when the chat has history (its panel has its own Index home)", () => {
+    onSession("a", [RUN], [{ role: "user", content: "hi" }]);
     arrive("a", "agent");
     expect(tabs("a")).toEqual([]);
   });
@@ -104,7 +105,7 @@ describe("design report on arrival (IDE)", () => {
 
 describe("design report on the first switch to the IDE (Agent arrival)", () => {
   it("opens the report the first time the IDE view shows in this visit", () => {
-    onSession("a", [RUN]);
+    onSession("a", [RUN], [{ role: "user", content: "hi" }]);
     const v = visit();
     arrive("a", "agent", v);
     expect(tabs("a")).toEqual([]);
@@ -160,5 +161,30 @@ describe("launcher first prompt hand-off", () => {
     onSession("other", []);
     arrive("other", "agent");
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("Agent arrival at a workspace with results and an empty chat", () => {
+  const ui = (sid: string) => useWorkbenchUiStore.getState().perSession[sid];
+  it("slides the artifacts panel open on the design report (e.g. a forked example)", () => {
+    onSession("uart", [RUN]);
+    arrive("uart", "agent");
+    expect(tabs("uart")).toEqual(["report"]);
+    expect(ui("uart").artifactsOpen).toBe(true);
+  });
+  it("leaves a chat with history alone", () => {
+    onSession("uart", [RUN], [{ role: "user", content: "hi" }]);
+    arrive("uart", "agent");
+    expect(tabs("uart")).toEqual([]);
+    expect(ui("uart")?.artifactsOpen ?? false).toBe(false);
+  });
+  it("does nothing when a launcher first prompt is being sent, or there are no runs", () => {
+    setPendingFirstPrompt("uart", "go");
+    onSession("uart", [RUN]);
+    arrive("uart", "agent");
+    expect(tabs("uart")).toEqual([]);
+    onSession("empty", []);
+    arrive("empty", "agent");
+    expect(tabs("empty")).toEqual([]);
   });
 });

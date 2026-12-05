@@ -166,7 +166,7 @@ export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: W
       if (cancelled) return;
       // Once per arrival: the launcher's first prompt, and (IDE) the design
       // report when nothing is open (lib/workspaceArrival).
-      if (arriveAtWorkspace(sessionId, arrivedFor) && viewRef.current === "ide") {
+      if (arriveAtWorkspace(sessionId, arrivedFor, viewRef.current) && viewRef.current === "ide") {
         showIdeView(sessionId, ideShownFor);
       }
     })();

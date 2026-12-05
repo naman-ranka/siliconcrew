@@ -75,7 +75,9 @@ beforeEach(() => {
     projects: [],
     threads: [],
     activeThreadId: null,
-    messages: [],
+    // A workspace mid-conversation: an EMPTY chat with runs now opens the
+    // report on arrival (workspaceArrival.showAgentArrival, tested there).
+    messages: [{ id: "m1", role: "user", content: "hi" }] as never,
     isStreaming: false,
     workspaceError: null,
     manifest: {

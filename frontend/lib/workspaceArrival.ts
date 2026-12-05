@@ -37,7 +37,11 @@ export function openReportOnArrival(sessionId: string): boolean {
  * URL change, a runs refresh, or the user closing the report is not.
  * Returns whether `sessionId` is (now) the arrived session.
  */
-export function arriveAtWorkspace(sessionId: string, arrived: { current: string | null }): boolean {
+export function arriveAtWorkspace(
+  sessionId: string,
+  arrived: { current: string | null },
+  view: "agent" | "ide" = "ide"
+): boolean {
   if (arrived.current === sessionId) return true;
   if (useStore.getState().currentSession?.id !== sessionId) return false;
   arrived.current = sessionId;
@@ -46,6 +50,24 @@ export function arriveAtWorkspace(sessionId: string, arrived: { current: string 
   // its threads and history have loaded (lib/firstPrompt).
   const firstPrompt = takePendingFirstPrompt(sessionId);
   if (firstPrompt) useStore.getState().sendMessage(firstPrompt);
+  if (view === "agent") showAgentArrival(sessionId, !!firstPrompt);
+  return true;
+}
+
+/**
+ * Agent-view arrival at a workspace that already has results but an empty
+ * chat (a forked example, a workspace driven only from the IDE or MCP): the
+ * empty chat says nothing about the finished design, so slide the artifacts
+ * panel open on the design report. A chat with history, a first prompt being
+ * sent, no runs, or an already-open tab all leave the view as it is.
+ */
+export function showAgentArrival(sessionId: string, sentFirstPrompt: boolean): boolean {
+  if (sentFirstPrompt) return false;
+  const { currentSession, messages } = useStore.getState();
+  if (currentSession?.id !== sessionId) return false;
+  if ((messages?.length ?? 0) > 0) return false;
+  if (!openReportOnArrival(sessionId)) return false;
+  useWorkbenchUiStore.getState().setArtifactsOpen(sessionId, true);
   return true;
 }
 
