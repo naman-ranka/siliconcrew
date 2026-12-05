@@ -585,3 +585,38 @@ def test_the_status_path_writes_the_infra_marker_when_the_worker_raises(tmp_path
     with open(os.path.join(ws, "synth_runs", started["run_id"], "run_meta.json")) as f:
         assert "worker exploded" in json.load(f)["infra_error"]
     assert run_report(ws, started["run_id"])["result"]["status"] == "error"
+
+
+# ---- finding 12: a symlinked design file keeps its own name ----
+
+def test_a_symlinked_design_file_is_current_right_after_the_run(tmp_path):
+    from src.reports.inputs import Freshness, snapshot_files
+    from src.reports.model import InputFile, Inputs
+
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.write(os.path.join(ws, "lib/alu_v2.v"), "module alu; endmodule\n")
+    os.symlink("../lib/alu_v2.v", os.path.join(ws, "rtl/alu.v"))
+    from src.tools import manifest as mm
+    mm.read_manifest(ws)
+    snap = snapshot_files(ws, [os.path.join(ws, "rtl/demo.v"), os.path.join(ws, "rtl/alu.v")])
+    assert [s["path"] for s in snap] == ["rtl/demo.v", "rtl/alu.v"]
+    inputs = Inputs(files=[InputFile(**s) for s in snap])
+    assert Freshness(ws).of_inputs(inputs, whole_design=True) == ("current", "")
+    # Editing the TARGET makes the link's input stale, by the link's name.
+    seed.write(os.path.join(ws, "lib/alu_v2.v"), "module alu; wire x; endmodule\n")
+    assert Freshness(ws).of_inputs(inputs, whole_design=True) == ("stale", "rtl/alu.v changed")
+
+
+def test_paths_that_escape_the_workspace_are_still_dropped(tmp_path):
+    from src.reports.inputs import _rel
+
+    ws = tmp_path / "ws"
+    (ws / "rtl").mkdir(parents=True)
+    outside = tmp_path / "secret.v"
+    outside.write_text("x")
+    os.symlink(str(outside), str(ws / "rtl" / "out.v"))
+    assert _rel(str(ws), "../secret.v") is None
+    assert _rel(str(ws), str(outside)) is None
+    assert _rel(str(ws), "rtl/out.v") is None          # link target outside
+    assert _rel(str(ws), "rtl/../rtl/x.v") == "rtl/x.v"

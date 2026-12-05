@@ -32,14 +32,39 @@ def sha256_file(path: str) -> Optional[str]:
         return None
 
 
+def _escapes(rel: str) -> bool:
+    return rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel)
+
+
 def _rel(workspace: str, path: str) -> Optional[str]:
-    """Workspace-relative POSIX path, or None when ``path`` is outside it."""
-    abs_path = path if os.path.isabs(path) else os.path.join(workspace, path)
+    """Workspace-relative POSIX path, or None when ``path`` is outside it.
+
+    The path is normalised WITHOUT resolving symlinks: a design file that is a
+    link (``rtl/alu.v -> ../lib/alu_v2.v``) keeps its own name, the one the
+    manifest lists, and its content is hashed through the link. Resolving it
+    named the target instead, so the run looked like it never read the
+    manifest's file and was stale at birth. A path that climbs out by ``..``,
+    or a link whose target lies outside the workspace, is still dropped.
+    """
+    abs_path = os.path.normpath(path if os.path.isabs(path) else os.path.join(workspace, path))
+    rel = None
+    # The workspace may itself be reached through a link (a scratch mount):
+    # accept the path relative to either spelling of it.
+    for base in (os.path.normpath(os.path.abspath(workspace)), os.path.realpath(workspace)):
+        try:
+            cand = os.path.relpath(abs_path, base)
+        except ValueError:
+            continue
+        if not _escapes(cand):
+            rel = cand
+            break
+    if rel is None:
+        return None
     try:
-        rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(workspace))
+        real = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(workspace))
     except ValueError:
         return None
-    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+    if _escapes(real):
         return None
     return rel.replace(os.sep, "/")
 
@@ -120,7 +145,10 @@ class Freshness:
             return STALE, _join(changed)
         had = {f.path for f in files}
         if whole_design:
-            added = sorted(p for p, role in self.roles.items() if role == "rtl" and p not in had)
+            # A link and its target are one file: the run read it under one name.
+            had_real = {os.path.realpath(os.path.join(self.workspace, p)) for p in had}
+            added = sorted(p for p, role in self.roles.items() if role == "rtl" and p not in had
+                           and os.path.realpath(os.path.join(self.workspace, p)) not in had_real)
             if added:
                 return STALE, _join([f"{p} was not part of that run" for p in added])
         if unknown == len(files):
