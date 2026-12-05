@@ -2594,6 +2594,13 @@ export const useStore = create<AppState>((set, get) => ({
         }
       } while (_designReportRerun.has(key));
     });
+    // A revalidate that ran after the loop's last check but before the
+    // flight's .finally cleared it joined a flight that will not read again:
+    // its trailing read happens here (one caller starts it; the flag is
+    // cleared by that new flight's loop).
+    if (_designReportRerun.has(key) && !_inflight.has(key) && get().currentSession?.id === sid) {
+      await get().loadDesignReport();
+    }
   },
 
   loadActivity: async (opts) => {

@@ -160,6 +160,28 @@ describe("workbench store: design report slice (SWR)", () => {
     expect(useStore.getState().designReport.status).toBe("empty");
   });
 
+  it("a revalidate landing after the flight's last check still gets its trailing read", async () => {
+    // Review 2 (PR 145), extra B: the flight's body finished (no rerun asked),
+    // but singleFlight's .finally has not cleared it yet. A revalidate that
+    // runs in that window joins the finished flight; it must still read again.
+    let resolveFirst!: (v: unknown) => void;
+    const first = new Promise((r) => (resolveFirst = r));
+    (workbenchApi.getDesignReport as any)
+      .mockReturnValueOnce(first)
+      .mockResolvedValue(clone(DESIGN_REPORT));
+    const p1 = useStore.getState().loadDesignReport();
+    let p2: Promise<void> | null = null;
+    // Registered after the store's own await on `first`: runs right after the
+    // flight's body returns, before the .finally that clears the flight.
+    first.then(() => {
+      p2 = useStore.getState().loadDesignReport();
+    });
+    resolveFirst(clone(DESIGN_REPORT));
+    await p1;
+    await p2;
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(2);
+  });
+
   it("a runs refresh re-reads the design report only once it has been read", async () => {
     (workbenchApi.listRuns as any).mockResolvedValue([]);
     await useStore.getState().loadRuns();
