@@ -93,7 +93,7 @@ async function openByQuickOpen(page: Page, name: string) {
 
 test("shipped traffic_light dashboard runs the REAL netlist sim in the browser", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("traffic_light.v")).toBeVisible();
 
   await openByQuickOpen(page, "dashboard");
@@ -134,7 +134,7 @@ test("shipped traffic_light dashboard runs the REAL netlist sim in the browser",
 
 test("a dashboard without a sim declaration is branded a static mockup", async ({ page }) => {
   await installMocks(page);
-  await page.goto("/w/demo");
+  await page.goto("/w/demo?view=ide");
   await expect(page.getByText("traffic_light.v")).toBeVisible();
 
   await openByQuickOpen(page, "mockup");

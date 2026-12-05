@@ -147,13 +147,18 @@ test("examples → preview → fork → lands in the forked workbench with the t
   ]);
   expect(req.method()).toBe("POST");
   await page.waitForURL((u) => u.pathname === `/w/${FORK_SESSION.id}`);
+  // A fork opens in the default (Agent) view; the IDE is one click away.
+  expect(new URL(page.url()).searchParams.get("view")).toBe("agent");
+  await expect(page.getByTestId("workbench-agent")).toBeVisible();
+  await page.getByTestId("mode-toggle-ide").click();
+  await page.waitForURL((u) => u.searchParams.get("view") === "ide");
 
   // The forked workbench boots: file tree from the copied workspace…
   await expect(page.getByText("sync_fifo.v")).toBeVisible();
   // …the Activity dock shows the copied tool trajectory…
   const dock = page.getByTestId("bottom-dock");
-  await expect(dock.getByText("linter_tool").first()).toBeVisible();
-  await expect(dock.getByText("run_simulation").first()).toBeVisible();
+  await expect(dock.getByText("Lint passed (iverilog)").first()).toBeVisible();
+  await expect(dock.getByText("Simulation failed").first()).toBeVisible();
   // …and the breadcrumb carries the "forked from" provenance chip.
   await expect(page.getByTestId("forked-from-chip")).toContainText("forked from Synchronous FIFO");
   await page.screenshot({ path: "e2e-artifacts/templates-fork.png", fullPage: true });

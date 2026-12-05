@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { artifactKeyForActivity } from "@/lib/toolArtifacts";
+import { activitySummary } from "@/lib/activitySummary";
+import { useStore } from "@/lib/store";
 import { OpenArtifactButton } from "./ToolCallCard";
 import type { ActivityEvent } from "@/types";
 
@@ -28,6 +30,10 @@ export function InlineActionCard({ event }: { event: ActivityEvent }) {
   const [expanded, setExpanded] = useState(false);
   const isMcp = event.source === "mcp";
   const openKey = artifactKeyForActivity(event);
+  const run = useStore((s) =>
+    event.runId ? s.runs.find((r) => r.id === event.runId) : undefined
+  );
+  const summary = activitySummary(event, run);
   const secs =
     event.durationMs != null ? Math.round(event.durationMs / 100) / 10 : null;
 
@@ -67,15 +73,12 @@ export function InlineActionCard({ event }: { event: ActivityEvent }) {
                 <Check className="h-3 w-3 text-success/70" aria-hidden />
               )}
             </span>
-            <span className="font-mono text-foreground/85">{event.tool}</span>
-            {event.resultSummary && (
-              <>
-                <span className="text-muted-foreground/30">·</span>
-                <span className="max-w-[220px] truncate font-mono text-muted-foreground/50">
-                  {event.resultSummary}
-                </span>
-              </>
-            )}
+            <span
+              data-testid="activity-summary"
+              className={cn("min-w-0 truncate", summary.failed ? "text-destructive/80" : "text-foreground/85")}
+            >
+              {summary.text}
+            </span>
             {event.runId && (
               <span className="shrink-0 font-mono text-primary/70">· {event.runId}</span>
             )}
@@ -93,6 +96,7 @@ export function InlineActionCard({ event }: { event: ActivityEvent }) {
 
           {expanded && (
             <div className="ml-4 mt-1.5 space-y-1.5">
+              <div className="font-mono text-[10.5px] text-muted-foreground">{event.tool}</div>
               <pre className="max-h-[180px] overflow-x-auto rounded border border-border/40 bg-surface-0 p-1.5 font-mono text-[10.5px] text-foreground/70">
                 {JSON.stringify(event.args, null, 2)}
               </pre>

@@ -7,12 +7,12 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { sessionLoadInFlight, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { replaceThreadUrl } from "@/lib/nav";
+import { DEFAULT_VIEW, replaceThreadUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
-import { arriveAtWorkspace } from "@/lib/workspaceArrival";
+import { arriveAtWorkspace, showIdeView } from "@/lib/workspaceArrival";
 import { Button } from "@/components/ui/button";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
@@ -35,7 +35,7 @@ export interface WorkbenchProps {
   /** Thread id from the `?chat=` param, if any. */
   threadId?: string | null;
   /** `?view=` posture (S4): "agent" mounts the prompt+view AgentShell,
-   * "ide" (default) the full IDE layout. Same stores either way. */
+   * "ide" the full IDE layout. Same stores either way. Default: DEFAULT_VIEW. */
   view?: "agent" | "ide";
 }
 
@@ -51,7 +51,7 @@ export interface WorkbenchProps {
  * Selection is URL-driven (S1): the store follows the sessionId/threadId
  * props, never the other way — refresh, share, and back/forward just work.
  */
-export function Workbench({ sessionId, threadId = null, view = "ide" }: WorkbenchProps) {
+export function Workbench({ sessionId, threadId = null, view = DEFAULT_VIEW }: WorkbenchProps) {
   const { currentSession, selectSessionById, selectThread, loadWorkbench, workspaceError } =
     useStore();
   const router = useRouter();
@@ -80,18 +80,25 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // The session the arrival rules (first prompt, report-on-open) last ran
   // for — keyed by id, see arriveAtWorkspace.
   const arrivedFor = useRef<string | null>(null);
+  // The session whose IDE view has shown this visit (report-on-open decided).
+  const ideShownFor = useRef<string | null>(null);
+  // The view as of now — the load effect is async and must not act on the
+  // view it started under if the user toggled meanwhile.
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
   useWorkbenchSync();
-  // Agent posture claims only ⌘P/⌘O (viewing); the IDE gets the full set —
-  // ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire in the agent shell (revision 3).
+  // Agent posture claims only ⌘P/⌘O (viewing) and ⌘K (switch to the IDE,
+  // palette open); the IDE gets the full set — ⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire
+  // in the agent shell (revision 3).
   // The failure screen below mounts QuickSwitch and nothing else, so it gets
   // the "recovery" scope: ⌘O works there, and every other key falls through
   // to the browser (adversarial review — the IDE scope would have let ⌘R run
   // a simulation on the previously-loaded session from an error page).
   const showingFailure = loadFailure?.sessionId === sessionId;
-  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide");
+  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide", true, router);
 
   // Store follows the URL: session + thread from props, re-run on back/forward
   // (prop changes). Compares before dispatching so URL-sync writes from the
@@ -159,7 +166,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       if (cancelled) return;
       // Once per arrival: the launcher's first prompt, and (IDE) the design
       // report when nothing is open (lib/workspaceArrival).
-      arriveAtWorkspace(sessionId, view, arrivedFor);
+      if (arriveAtWorkspace(sessionId, arrivedFor, viewRef.current) && viewRef.current === "ide") {
+        showIdeView(sessionId, ideShownFor);
+      }
     })();
 
     return () => {
@@ -167,6 +176,13 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authStatus, sessionId, threadId, retryNonce]);
+
+  // Arrival is the Agent view by default: the first switch to the IDE in this
+  // visit gets the same report-on-open rule an IDE arrival does. Only once the
+  // workspace has arrived (loaded) — before that the load effect decides.
+  useEffect(() => {
+    if (view === "ide" && arrivedFor.current === sessionId) showIdeView(sessionId, ideShownFor);
+  }, [view, sessionId]);
 
   // Only ever shown for the id it was recorded against (see the state decl).
   if (loadFailure && loadFailure.sessionId === sessionId) {

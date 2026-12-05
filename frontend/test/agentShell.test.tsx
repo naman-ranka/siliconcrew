@@ -31,8 +31,9 @@ vi.mock("@/lib/auth", () => ({
     signOut: vi.fn(),
   }),
 }));
+const routerReplace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: routerReplace, push: vi.fn() }),
 }));
 
 import { useStore } from "@/lib/store";
@@ -74,7 +75,9 @@ beforeEach(() => {
     projects: [],
     threads: [],
     activeThreadId: null,
-    messages: [],
+    // A workspace mid-conversation: an EMPTY chat with runs now opens the
+    // report on arrival (workspaceArrival.showAgentArrival, tested there).
+    messages: [{ id: "m1", role: "user", content: "hi" }] as never,
     isStreaming: false,
     workspaceError: null,
     manifest: {
@@ -158,16 +161,20 @@ describe("AgentShell (view=agent, Wave 8 slide-over)", () => {
     expect(screen.queryByTestId("agent-run-refresh-sim_0001")).toBeNull();
   });
 
-  it("mounts NO command surfaces; ⌘K inert; ⌘P quick-open; ⌘O toggles the rail", async () => {
+  it("mounts NO command surfaces; ⌘K routes to the IDE; ⌘P quick-open; ⌘O toggles the rail", async () => {
+    routerReplace.mockReset();
     render(<Workbench sessionId="s1" view="agent" />);
     await screen.findByTestId("workbench-agent");
 
     // No palette/modal/surface/context-menu inputs anywhere.
     expect(screen.queryByPlaceholderText("Run a command…")).toBeNull();
 
+    // ⌘K does not open a palette HERE: it routes to the IDE view (which
+    // mounts the palette and renders it from the armed flag).
     fireEvent.keyDown(window, { key: "k", metaKey: true, bubbles: true });
-    expect(useWorkbenchUiStore.getState().paletteOpen).toBe(false);
     expect(screen.queryByPlaceholderText("Run a command…")).toBeNull();
+    expect(routerReplace).toHaveBeenCalledWith(expect.stringMatching(/^\/w\/s1\?.*view=ide/));
+    useWorkbenchUiStore.setState({ paletteOpen: false });
 
     // ⌘P (viewing) still works in the agent posture.
     fireEvent.keyDown(window, { key: "p", metaKey: true, bubbles: true });

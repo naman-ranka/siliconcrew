@@ -76,6 +76,81 @@ describe("FileExplorer", () => {
   });
 });
 
+describe("FileExplorer — platform files hidden by default", () => {
+  it("hides plumbing until Show all files, persisted per session", async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useWorkbenchUiStore.setState({ perSession: {} });
+    useStore.setState({
+      dirCache: {
+        "": {
+          status: "ready",
+          entries: [
+            { name: "sim_runs", path: "sim_runs", kind: "dir" },
+            { name: "attempt_events.jsonl", path: "attempt_events.jsonl", kind: "file" },
+            { name: "manifest.json", path: "manifest.json", kind: "file" },
+            { name: "decoder.v", path: "decoder.v", kind: "file" },
+          ],
+          error: null,
+        },
+      } as any,
+    });
+    const hSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const wSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+    render(<FileExplorer />);
+    expect(screen.getByText("decoder.v")).toBeInTheDocument();
+    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json"]) {
+      expect(screen.queryByText(n)).toBeNull();
+    }
+    const toggle = screen.getByRole("button", { name: "Show all files" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    for (const n of ["sim_runs", "attempt_events.jsonl", "manifest.json"]) {
+      expect(screen.getByText(n)).toBeInTheDocument();
+    }
+    // Same button, same name: the pressed state is the only change.
+    expect(screen.getByRole("button", { name: "Show all files" })).toBe(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(useWorkbenchUiStore.getState().perSession.s1?.showAllFiles).toBe(true);
+    hSpy.mockRestore();
+    wSpy.mockRestore();
+  });
+
+  it("⌘P still offers hidden files: quick-open reads the path index, not the tree", async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    const { QuickOpen } = await import("@/components/workbench/QuickOpen");
+    useWorkbenchUiStore.setState({ perSession: {}, quickOpenOpen: true });
+    useStore.setState({
+      pathIndex: { status: "ready", paths: ["decoder.v", "attempt_log.json"], truncated: false } as any,
+      loadPathIndex: async () => {},
+    } as any);
+    render(<QuickOpen />);
+    expect(screen.getByText("attempt_log.json")).toBeInTheDocument();
+    useWorkbenchUiStore.setState({ quickOpenOpen: false });
+  });
+
+  it("a root of only platform files says so, with a way to show them", async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useWorkbenchUiStore.setState({ perSession: {} });
+    useStore.setState({
+      dirCache: {
+        "": {
+          status: "ready",
+          entries: [{ name: "attempt_log.json", path: "attempt_log.json", kind: "file" }],
+          error: null,
+        },
+      } as any,
+    });
+    render(<FileExplorer />);
+    expect(screen.getByText(/only platform files, which are hidden/)).toBeInTheDocument();
+  });
+});
+
 describe("BottomDock", () => {
   it("shows Activity/Runs tabs with counts and lists runs on the Runs tab", () => {
     const ev: ActivityEvent = {

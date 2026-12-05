@@ -6,7 +6,7 @@ import { ArrowLeft, Sparkles } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { takeAuthIntent } from "@/lib/authIntent";
-import { openSession } from "@/lib/nav";
+import { DEFAULT_VIEW, openSession } from "@/lib/nav";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -44,9 +44,10 @@ export function ExamplesPage() {
     };
   }, [loadTemplates]);
 
-  // Same route-in as the launcher: the session's stored shell, else IDE.
+  // Same route-in as the launcher: the session's stored shell, else the
+  // default view (Agent).
   const openForked = (sessionId: string) => {
-    const view = useWorkbenchUiStore.getState().perSession[sessionId]?.shell ?? "ide";
+    const view = useWorkbenchUiStore.getState().perSession[sessionId]?.shell ?? DEFAULT_VIEW;
     openSession(router, sessionId, { chat: null, view });
   };
 
@@ -65,7 +66,7 @@ export function ExamplesPage() {
     void (async () => {
       try {
         const sessionId = await useStore.getState().forkTemplate(intent.templateId);
-        openSession(router, sessionId, { chat: null, view: "ide" });
+        openSession(router, sessionId, { chat: null, view: DEFAULT_VIEW });
       } catch (e) {
         setReplayError(e instanceof Error ? e.message : "Couldn't fork the example.");
       }

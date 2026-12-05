@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useStore } from "@/lib/store";
 import { emptySessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { runCommand } from "@/lib/commands";
+import { switchView, type RouterReplaceLike } from "@/lib/nav";
 
 // Workbench v2 global shortcuts (mounted only by Workbench — the `/` Launcher
 // has no global shortcuts). Scoped by shell posture (S4):
@@ -12,8 +13,10 @@ import { runCommand } from "@/lib/commands";
 //             synthesize · ⌘E retry-P&R modal
 //   "agent" — prompt + view ONLY (revision 3): ⌘P quick-open and ⌘O nav
 //             rail (the rail IS the session/chat switcher in this posture;
-//             Wave 8). No command invocation keys — ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J
-//             fall through to the browser untouched.
+//             Wave 8). ⌘K takes you to the IDE view (the same route the
+//             top-bar toggle takes) with the palette open — the Agent view
+//             is the default, so ⌘K must not dead-end there. No command
+//             invocation keys — ⌘L/⌘R/⌘Y/⌘E/⌘J fall through to the browser.
 // ⌘K/⌘O/⌘P/⌘J work even while typing (they are navigation, not text editing);
 // the run shortcuts don't, so typing "l" in the chat never lints. ⌘R
 // deliberately shadows browser reload while the IDE workbench is focused.
@@ -28,8 +31,9 @@ const ALWAYS_KEYS = new Set(["k", "o", "p", "j"]);
  *  on the NEXT session (and, for the run keys, silently dispatches work
  *  against whatever session the store still holds). */
 const SCOPE_KEYS: Record<Exclude<Scope, "ide">, Set<string>> = {
-  // Agent posture: viewing/navigation only, never invocation.
-  agent: new Set(["o", "p"]),
+  // Agent posture: viewing/navigation only, never invocation. ⌘K switches
+  // to the IDE (which mounts the palette) rather than invoking anything here.
+  agent: new Set(["k", "o", "p"]),
   // The deep-link failure screen mounts QuickSwitch and nothing else, so ⌘O
   // is the ONLY key it may claim. ⌘R/⌘L/⌘Y would run lint/sim/synth on the
   // previously-loaded session; ⌘K/⌘P would arm overlays that are not there.
@@ -42,7 +46,12 @@ function isEditable(target: EventTarget | null): boolean {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
 }
 
-export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = true): void {
+export function useWorkbenchShortcuts(
+  scope: Scope = "ide",
+  enabled: boolean = true,
+  /** For the agent scope's ⌘K, which routes to the IDE view. */
+  router?: RouterReplaceLike
+): void {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -60,6 +69,15 @@ export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = t
 
       switch (key) {
         case "k":
+          if (scope === "agent") {
+            // Arm the palette only when the switch will happen: a flag set
+            // with nowhere to go would pop a stale palette later.
+            if (!session || !router) return;
+            e.preventDefault();
+            ui.setPaletteOpen(true);
+            switchView(router, session.id, "ide", useStore.getState().activeThreadId);
+            return;
+          }
           e.preventDefault();
           ui.setPaletteOpen(true);
           return;

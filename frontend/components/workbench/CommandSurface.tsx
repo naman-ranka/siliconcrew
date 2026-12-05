@@ -629,6 +629,9 @@ export function CommandSurface() {
   const [values, setValues] = React.useState<Record<string, Record<string, unknown>>>({});
   const [advOpen, setAdvOpen] = React.useState(false);
   const [resultOpen, setResultOpen] = React.useState(true);
+  // The raw tool-call payload is one click deeper: the form is the interface,
+  // the JSON is there for whoever wants to see exactly what will be sent.
+  const [callOpen, setCallOpen] = React.useState(false);
   // In-flight invokes keyed by the session they were made FOR (finding 2 of
   // the PR review): a slow call in session A must not disable session B's
   // Invoke button or show B a "Running — Ns" clock for a command B never
@@ -1261,17 +1264,35 @@ export function CommandSurface() {
 
           {/* Right pane — live payload + invoke + result */}
           <div className="flex w-[380px] shrink-0 flex-col border-l border-border bg-surface-0 min-h-0">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Tool call
-              </span>
-              <span className="truncate font-mono text-[10px] text-muted-foreground">
-                {endpointLabel(cmd)}
-              </span>
+            <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+              <button
+                type="button"
+                data-testid="command-surface-show-call"
+                aria-expanded={callOpen}
+                aria-controls={callOpen ? "command-surface-call" : undefined}
+                onClick={() => setCallOpen((o) => !o)}
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {callOpen ? (
+                  <ChevronDown className="h-3 w-3" aria-hidden />
+                ) : (
+                  <ChevronRight className="h-3 w-3" aria-hidden />
+                )}
+                {callOpen ? "Hide tool call" : "Show tool call"}
+              </button>
+              {callOpen && (
+                <span className="truncate font-mono text-[10px] text-muted-foreground">
+                  {endpointLabel(cmd)}
+                </span>
+              )}
             </div>
 
             <div ref={rightBodyRef} className="flex-1 overflow-auto p-3">
-              <JsonView value={payload} ariaLabel="tool call payload" />
+              {callOpen && (
+                <div id="command-surface-call">
+                  <JsonView value={payload} ariaLabel="tool call payload" />
+                </div>
+              )}
 
               {running && !cmd.async && (
                 <p

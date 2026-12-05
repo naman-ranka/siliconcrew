@@ -23,9 +23,12 @@ export interface SessionUiState {
    * and pre-Wave-8 persisted state needs no migration. */
   artifactsWide?: boolean;
   /** Preferred shell posture ("Open in Chat" vs "Open in IDE") — a viewing
-   * preference, so it lives client-side. Absent = never chosen; "ide" stays
-   * the fallback everywhere ("Open in Chat" opens the agent shell, S4). */
+   * preference, so it lives client-side. Absent = never chosen; the
+   * fallback everywhere is DEFAULT_VIEW (lib/nav: the Agent view). */
   shell?: "agent" | "ide";
+  /** File explorer shows platform plumbing and dotfiles too (lib/fileTree
+   *  isPlumbingEntry). Absent = false: hidden by default. */
+  showAllFiles?: boolean;
 }
 
 // Pre-VCD-viewer tabs opened a `.vcd` as `code:<path>` (Monaco). VCDs now
@@ -131,6 +134,7 @@ interface WorkbenchUiState {
   setArtifactsOpen: (sessionId: string, open: boolean) => void;
   setArtifactsWide: (sessionId: string, wide: boolean) => void;
   setShell: (sessionId: string, shell: "agent" | "ide") => void;
+  setShowAllFiles: (sessionId: string, show: boolean) => void;
   setLastSessionId: (sessionId: string | null) => void;
   setPaletteOpen: (open: boolean) => void;
   setQuickOpenOpen: (open: boolean) => void;
@@ -253,6 +257,10 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
           updateSession(sessionId, (ui) => ({ ...ui, shell }));
         },
 
+        setShowAllFiles: (sessionId, show) => {
+          updateSession(sessionId, (ui) => ({ ...ui, showAllFiles: show }));
+        },
+
         setLastSessionId: (sessionId) => set({ lastSessionId: sessionId }),
 
         setPaletteOpen: (open) => set({ paletteOpen: open }),
@@ -302,6 +310,7 @@ export function useSessionUi(sessionId: string | null | undefined) {
       // conversation); explicit persisted choices are respected either way.
       artifactsOpen: ui.artifactsOpen ?? false,
       artifactsWide: ui.artifactsWide ?? false,
+      showAllFiles: ui.showAllFiles ?? false,
       openTab: (key: string) => (sid ? a.openTab(sid, key) : undefined),
       closeTab: (key: string) => (sid ? a.closeTab(sid, key) : undefined),
       setActiveTab: (key: string | null) => (sid ? a.setActiveTab(sid, key) : undefined),
@@ -314,6 +323,7 @@ export function useSessionUi(sessionId: string | null | undefined) {
       setChatOpen: (open: boolean) => (sid ? a.setChatOpen(sid, open) : undefined),
       setArtifactsOpen: (open: boolean) => (sid ? a.setArtifactsOpen(sid, open) : undefined),
       setArtifactsWide: (wide: boolean) => (sid ? a.setArtifactsWide(sid, wide) : undefined),
+      setShowAllFiles: (show: boolean) => (sid ? a.setShowAllFiles(sid, show) : undefined),
     };
   }, [session, sessionId]);
 }

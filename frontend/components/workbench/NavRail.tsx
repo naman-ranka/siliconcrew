@@ -324,7 +324,7 @@ export function NavRail() {
       </aside>
 
       {createOpen && (
-        <CreateSessionModal defaultStartIn="agent" onClose={() => setCreateOpen(false)} />
+        <CreateSessionModal onClose={() => setCreateOpen(false)} />
       )}
       <McpModal open={mcpOpen} onOpenChange={setMcpOpen} />
     </>

@@ -25,7 +25,7 @@ import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { sessionsApi, threadsApi } from "@/lib/api";
-import { openSession, type ViewMode } from "@/lib/nav";
+import { DEFAULT_VIEW, openSession, type ViewMode } from "@/lib/nav";
 import { peekAuthIntent, stashAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { clearPendingFirstPrompt } from "@/lib/firstPrompt";
 import { performCreate, performPromptStart } from "./createSessionAction";
@@ -134,6 +134,7 @@ export function Launcher() {
     // take consumes it on arrival; the workbench drops it on "not found".
     const surface = peekAuthIntent("surfaceCommand");
     if (surface?.kind === "surfaceCommand") {
+      // Explicitly the IDE: the Command Surface lives only there.
       openSession(router, surface.sessionId, { chat: null, view: "ide" });
       return;
     }
@@ -152,7 +153,7 @@ export function Launcher() {
           setCreating(true);
         } else if (intent.kind === "fork") {
           const sessionId = await useStore.getState().forkTemplate(intent.templateId);
-          openSession(router, sessionId, { chat: null, view: "ide" });
+          openSession(router, sessionId, { chat: null, view: DEFAULT_VIEW });
         } else if (intent.kind === "createGroup") {
           await useStore.getState().createProject(intent.name);
         }
@@ -200,9 +201,8 @@ export function Launcher() {
   const open = (sessionId: string, opts?: { chat?: string | null; view?: ViewMode }) => {
     const ui = useWorkbenchUiStore.getState();
     if (opts?.view) ui.setShell(sessionId, opts.view);
-    // S4 resolved: "Open in Chat" genuinely opens the agent shell now; "ide"
-    // stays the fallback when no shell preference is stored.
-    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? "ide";
+    // No stored preference → the default view (Agent).
+    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? DEFAULT_VIEW;
     openSession(router, sessionId, { chat: opts?.chat ?? null, view });
   };
 

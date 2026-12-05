@@ -28,6 +28,7 @@ import { openArtifact } from "@/lib/openArtifact";
 import { prettifyToolName } from "@/lib/commandSurface";
 import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
 import { artifactAvailability } from "@/lib/runArtifacts";
+import { isFailureStatus } from "@/lib/resultStatus";
 import type { ArtifactKind, RunReport, ToolCall, ToolResult } from "@/types";
 import { verdictMeta } from "@/components/workbench/report/format";
 
@@ -68,7 +69,14 @@ const KIND_OPEN_LABEL: Record<ArtifactKind, string> = {
 /** "Open <kind> →" — a tool call whose result maps to an artifact gets a
  *  one-click route into the SINGLE open-artifact model (both shells): the
  *  IDE opens a center tab; the agent shell's panel wrapper auto-expands. */
-export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
+export function OpenArtifactButton({
+  artifactKey,
+  className,
+}: {
+  artifactKey: string;
+  /** Placement override (the folded turn lays its buttons out in a row). */
+  className?: string;
+}) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
   const runs = useStore((s) => s.runs);
   const parsed = parseArtifactKey(artifactKey);
@@ -84,7 +92,10 @@ export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
         data-testid="tool-open-artifact-unavailable"
         title={availability.reason}
         aria-disabled="true"
-        className="mt-1.5 ml-5 inline-flex h-6 cursor-not-allowed items-center gap-1.5 rounded px-2 text-[11px] text-muted-foreground/50"
+        className={cn(
+          "inline-flex h-6 cursor-not-allowed items-center gap-1.5 rounded px-2 text-[11px] text-muted-foreground/50",
+          className ?? "mt-1.5 ml-5"
+        )}
       >
         <Icon className="h-3 w-3" aria-hidden />
         {availability.reason}
@@ -96,7 +107,10 @@ export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
       type="button"
       data-testid="tool-open-artifact"
       onClick={() => openArtifact(sessionId, artifactKey)}
-      className="mt-1.5 ml-5 inline-flex h-6 items-center gap-1.5 rounded bg-surface-2 px-2 text-[11px] text-foreground/80 transition-colors hover:bg-surface-3"
+      className={cn(
+        "inline-flex h-6 items-center gap-1.5 rounded bg-surface-2 px-2 text-[11px] text-foreground/80 transition-colors hover:bg-surface-3",
+        className ?? "mt-1.5 ml-5"
+      )}
     >
       <Icon className="h-3 w-3 text-primary" aria-hidden />
       Open {KIND_OPEN_LABEL[parsed.kind]}
@@ -162,6 +176,13 @@ export function RecordSummaryLine({
   );
 }
 
+/** Whether a tool's reply reports a failure — the same reading the card's
+ *  ✕ mark uses, shared with the finished-turn "Ran N steps · 1 failed" line.
+ *  Mirrors the backend's classify_result_status (lib/resultStatus). */
+export function toolResultFailed(result?: ToolResult): boolean {
+  return isFailureStatus(result?.status);
+}
+
 export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -201,11 +222,7 @@ export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps)
     [toolCall, result]
   );
   const isSuccess = ["success", "passed", "test_passed"].includes(normalizedStatus);
-  const isError =
-    normalizedStatus.includes("fail") ||
-    normalizedStatus.includes("error") ||
-    normalizedStatus === "compile_failed" ||
-    normalizedStatus === "sim_failed";
+  const isError = toolResultFailed(result);
 
   return (
     <div className="text-xs">

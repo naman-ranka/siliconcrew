@@ -112,7 +112,7 @@ describe("/examples", () => {
     fireEvent.click(screen.getByTestId("example-row-uart_flagship"));
     expect(screen.getByTestId("template-preview")).toHaveTextContent(UART.name);
     fireEvent.click(screen.getByTestId("fork-template"));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/uart-fork?view=ide"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/uart-fork?view=agent"));
     expect(forkTemplate).toHaveBeenCalledWith("uart_flagship");
   });
 
@@ -158,7 +158,7 @@ describe("/examples", () => {
     );
     authState = { enabled: true, status: "signed_in", signIn: vi.fn() };
     render(<ExamplesPage />);
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/alu-fork?view=ide"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/alu-fork?view=agent"));
     expect(forkTemplate).toHaveBeenCalledWith("alu4");
     expect(sessionStorage.getItem("sc-auth-intent")).toBeNull();
   });
