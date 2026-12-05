@@ -1048,6 +1048,15 @@ def build_actions_router(
             return {"result": parsed}
 
         out = await run_scoped(session_id, workspace, work, _uid=uid, _id=identity, mutates=flags["mutates"])
+        if not flags["mutates"]:
+            # A read-only tool still appended its call/result events, and a
+            # verdict tool (linter_tool) its report record, to the event log on
+            # local scratch. Hosted: let them ride the background flush, as MCP
+            # does, instead of waiting for the next mutating call (an instance
+            # recycle would otherwise drop them). Self-host: a no-op.
+            from src.platform_engines.workspace_flusher import get_workspace_flusher
+
+            get_workspace_flusher().mark_dirty(session_id)
         if "argError" in out:
             exc = out["argError"]
             _err("invalid_arguments", str(exc), details={"fields": exc.details}, status=400)

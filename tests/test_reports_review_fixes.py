@@ -657,3 +657,33 @@ def test_a_no_verdict_row_carries_no_freshness(tmp_path):
     equiv = _row(rep, "equiv")
     assert equiv["verdict"] == "none" and equiv["freshness"] is None and equiv["freshness_reason"] is None
     assert _row(rep, "timing")["freshness"] == "current"
+
+
+# ---- extra (c): a read-only /invoke that left a record reaches durable storage ----
+
+def test_read_only_invoke_marks_the_workspace_for_the_background_flush(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api.actions import build_actions_router
+    from src.platform_engines import workspace_flusher
+    from src.tools import wrappers
+
+    marked = []
+
+    class _F:
+        def mark_dirty(self, sid):
+            marked.append(sid)
+
+    monkeypatch.setattr(workspace_flusher, "get_workspace_flusher", lambda: _F())
+    monkeypatch.setattr(wrappers, "run_linter", lambda *a, **k: seed.lint_result(True, files_read=["rtl/demo.v"]))
+    ws = str(tmp_path / "s1")
+    os.makedirs(ws)
+    seed.seed_design(ws)
+    app = FastAPI()
+    app.include_router(build_actions_router(lambda sid: ws))
+    r = TestClient(app).post("/api/workspace/s1/invoke",
+                             json={"tool": "linter_tool", "arguments": {"verilog_files": ["demo.v"]}})
+    assert r.status_code == 200, r.text
+    assert marked == ["s1"]
