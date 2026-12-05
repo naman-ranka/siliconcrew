@@ -62,10 +62,9 @@ it is the reason your verdict is worth anything.
    from observing the design.
 3. **Write a testbench** under a new name that drives the design through its
    ports and compares every output, every cycle, against the reference:
-   directed cases for each contract item, the corner classes (reset in the
-   middle of an operation, back-to-back transactions with no idle cycle,
-   empty, full, minimum, maximum, overflow) and a seeded random run. Check
-   timing, not only values: an output one cycle late is a failure.
+   directed cases for each contract item, standard corner classes (see
+   `self-verification-standard`), and a seeded random run. Check timing, not
+   only values: an output one cycle late is a failure.
 4. **Run it against the design**: `cocotb_tool` with your module, or
    `run_simulation` with an explicit verilog file list: the design
    sources plus your testbench. The manifest names the design files and the
