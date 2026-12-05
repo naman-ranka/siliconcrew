@@ -1416,8 +1416,14 @@ def _find_netlist(run_dir: str, top_module: str) -> Optional[str]:
 
 def _parse_orfs_lec_log(run_dir: str) -> Optional[Dict[str, str]]:
     """Read ORFS's own final logical-equivalence log (``6_final_lec_check.log``)
-    when present, so a PDK-cell netlist that bare Yosys cannot model still gets
-    the real SAT/kepler-formal verdict ORFS already computed."""
+    when present.
+
+    Note: ORFS's ``6_final_lec_check.log`` compares ``1_synth_lec.v`` against
+    ``6_final_lec.v`` (post-synth to post-route), NOT RTL against the gate
+    netlist. Therefore a passing ORFS LEC log NEVER promotes RTL-to-netlist
+    ``equiv`` to ``"pass"`` (it keeps ``"skip"`` with an informative note),
+    while a failing ORFS LEC log DOES report ``"fail"``.
+    """
     lec_log = _find_artifact_file(run_dir, "orfs_logs", "6_final_lec_check.log")
     if not lec_log:
         return None
@@ -1428,19 +1434,33 @@ def _parse_orfs_lec_log(run_dir: str) -> Optional[Dict[str, str]]:
         return None
     if re.search(r"Circuits are IDENTICAL|Equivalence successfully proven", text, re.IGNORECASE):
         return {
-            "status": "pass",
+            "status": "skip",
             "note": (
-                "ORFS post-synth-to-final LEC passed (6_final_lec_check.log: "
-                "1_synth_lec.v vs 6_final_lec.v IDENTICAL; RTL-to-synth not checked "
-                "because bare yosys lacks PDK cell models)"
+                "RTL-to-netlist equivalence not checked; ORFS post-synth-to-final LEC passed "
+                "(6_final_lec_check.log: 1_synth_lec.v vs 6_final_lec.v IDENTICAL)"
             ),
         }
     if re.search(r"Circuits are NOT identical|Circuits differ|SAT solver finished:\s*SAT\b|ERROR:", text, re.IGNORECASE):
         return {
             "status": "fail",
-            "note": "ORFS final LEC reported non-equivalence or error (see 6_final_lec_check.log)",
+            "note": "ORFS post-synth-to-final LEC reported non-equivalence or error (see 6_final_lec_check.log)",
         }
     return None
+
+
+def _merge_orfs_lec_fallback(equiv: Dict[str, str], run_dir: str) -> Dict[str, str]:
+    """Augment a skipped RTL-to-netlist equivalence result with ORFS's
+    post-synth-to-final LEC log without falsely marking RTL equivalence as pass."""
+    if equiv.get("status") != "skip":
+        return equiv
+    orfs_lec = _parse_orfs_lec_log(run_dir)
+    if orfs_lec is None:
+        return equiv
+    if orfs_lec["status"] == "fail":
+        return orfs_lec
+    base_note = (equiv.get("note") or "").strip()
+    note = f"{base_note}; {orfs_lec['note']}" if base_note else orfs_lec["note"]
+    return {"status": "skip", "note": note}
 
 
 def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, timeout_sec: int = 300) -> Dict[str, str]:
@@ -2699,11 +2719,10 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     _attach_sim_contract(run_meta, workspace, netlist_path, platform, top_module)
 
     if args.get("run_equiv") and netlist_path:
-        equiv = _run_equiv_check(copied_inputs, netlist_path, top_module)
-        if equiv["status"] == "skip":
-            orfs_lec = _parse_orfs_lec_log(run_dir)
-            if orfs_lec is not None:
-                equiv = orfs_lec
+        equiv = _merge_orfs_lec_fallback(
+            _run_equiv_check(copied_inputs, netlist_path, top_module),
+            run_dir,
+        )
         auto_checks.equiv = equiv["status"]
         run_meta["equiv_note"] = equiv["note"]
     elif args.get("run_equiv") and not netlist_path:

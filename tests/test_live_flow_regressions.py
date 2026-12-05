@@ -72,6 +72,71 @@ def test_scan_vcd_for_x_ignores_function_scope_locals(tmp_path):
     assert res["xSignals"] == []
 
 
+def test_scan_vcd_for_x_ignores_wires_staying_high_z_from_t0(tmp_path):
+    """Undriven inout/tristate pins start at z and remain z for the whole run;
+    they must not trigger a false-positive stuck-at-X warning."""
+    vcd = tmp_path / "inout_z.vcd"
+    vcd.write_text(
+        "$timescale 1ns $end\n"
+        "$scope module tb $end\n"
+        "$var wire 1 ! clk $end\n"
+        "$var wire 1 \" pad_io $end\n"
+        "$var wire 8 # bus_io $end\n"
+        "$upscope $end\n"
+        "$enddefinitions $end\n"
+        "#0\n$dumpvars\n0!\nz\"\nbzzzzzzzz #\n$end\n"
+        "#5\n1!\n"
+        "#10\n0!\n",
+        encoding="utf-8",
+    )
+    res = scan_vcd_for_x(str(vcd))
+    assert res["status"] == "scanned"
+    assert res["xDetected"] is False
+    assert res["xSignals"] == []
+    assert "stuckXCount" not in res
+
+
+def test_scan_vcd_for_x_suppresses_stuck_x_when_dumpoff_unfinished(tmp_path):
+    """If $dumpoff disables dumping before reset initializes a t=0 X signal and
+    never re-enables with $dumpon, EOF does not prove the signal stayed X."""
+    vcd = tmp_path / "dumpoff_eof.vcd"
+    vcd.write_text(
+        "$timescale 1ns $end\n"
+        "$scope module tb $end\n"
+        "$var wire 1 ! clk $end\n"
+        "$var reg 8 \" q $end\n"
+        "$upscope $end\n"
+        "$enddefinitions $end\n"
+        "#0\n$dumpvars\n0!\nbxxxxxxxx \"\n$end\n"
+        "#5\n$dumpoff\nx!\nbx \"\n$end\n"
+        "#20\n",
+        encoding="utf-8",
+    )
+    res = scan_vcd_for_x(str(vcd))
+    assert res["status"] == "scanned"
+    assert res["xDetected"] is False
+    assert "stuckXCount" not in res
+
+    # Also handle single-line `$dumpoff $end` without a subsequent `$dumpon`.
+    vcd_single = tmp_path / "dumpoff_single.vcd"
+    vcd_single.write_text(
+        "$timescale 1ns $end\n"
+        "$scope module tb $end\n"
+        "$var wire 1 ! clk $end\n"
+        "$var reg 8 \" q $end\n"
+        "$upscope $end\n"
+        "$enddefinitions $end\n"
+        "#0\n$dumpvars\n0!\nbxxxxxxxx \"\n$end\n"
+        "#5\n$dumpoff $end\n"
+        "#20\n",
+        encoding="utf-8",
+    )
+    res_single = scan_vcd_for_x(str(vcd_single))
+    assert res_single["status"] == "scanned"
+    assert res_single["xDetected"] is False
+    assert "stuckXCount" not in res_single
+
+
 def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_path):
     """Clean OpenROAD runs write a 0-byte congestion.rpt and put the CUGR table
     plus wirelength/routed-nets in 5_1_grt.log."""
@@ -120,7 +185,10 @@ def test_get_congestion_summary_falls_back_from_empty_rpt_and_parses_cugr(tmp_pa
     assert out2["total"]["total_overflow"] == 1
 
 
-def test_parse_orfs_lec_log_pass_and_fail(tmp_path):
+def test_parse_orfs_lec_log_pass_keeps_skip_and_fail_propagates(tmp_path):
+    """6_final_lec_check.log only compares 1_synth_lec.v vs 6_final_lec.v (not
+    RTL vs netlist), so passing must keep status='skip' while failing must
+    propagate status='fail'."""
     log_dir = tmp_path / "orfs_logs" / "sky130hd" / "dut" / "base"
     log_dir.mkdir(parents=True)
     lec = log_dir / "6_final_lec_check.log"
@@ -128,12 +196,27 @@ def test_parse_orfs_lec_log_pass_and_fail(tmp_path):
     lec.write_text("[miter_logger] [info] SAT solver finished: UNSAT\n"
                    "[miter_logger] [info] Circuits are IDENTICAL\n", encoding="utf-8")
     res = sm._parse_orfs_lec_log(str(tmp_path))
-    assert res is not None and res["status"] == "pass"
+    assert res is not None and res["status"] == "skip"
+    assert "1_synth_lec.v vs 6_final_lec.v" in res["note"]
+
+    merged_skip = sm._merge_orfs_lec_fallback(
+        {"status": "skip", "note": "unmodelled PDK cell sky130_fd_sc_hd__dfxtp_1"},
+        str(tmp_path),
+    )
+    assert merged_skip["status"] == "skip"
+    assert "sky130_fd_sc_hd__dfxtp_1" in merged_skip["note"]
+    assert "ORFS post-synth-to-final LEC passed" in merged_skip["note"]
 
     lec.write_text("[miter_logger] [info] SAT solver finished: SAT\n"
                    "[miter_logger] [info] Circuits are NOT identical\n", encoding="utf-8")
     res = sm._parse_orfs_lec_log(str(tmp_path))
     assert res is not None and res["status"] == "fail"
+
+    merged_fail = sm._merge_orfs_lec_fallback(
+        {"status": "skip", "note": "unmodelled PDK cell"},
+        str(tmp_path),
+    )
+    assert merged_fail["status"] == "fail"
 
 
 def test_post_synth_sim_does_not_warn_about_omitted_rtl(tmp_path, monkeypatch):
@@ -169,6 +252,7 @@ def test_edit_file_rejects_empty_target_text(tmp_path):
 def test_run_python_docker_missing_image_gives_build_hint(tmp_path, monkeypatch):
     script = tmp_path / "check.py"
     script.write_text("print('hi')\n", encoding="utf-8")
+    monkeypatch.setattr(rp.shutil, "which", lambda name: "/usr/bin/docker" if name == "docker" else None)
     monkeypatch.setattr(
         rp,
         "_run_argv",
@@ -176,6 +260,7 @@ def test_run_python_docker_missing_image_gives_build_hint(tmp_path, monkeypatch)
     )
     res = rp.run_python_analysis(str(tmp_path), "check.py", engine="docker")
     assert res["ok"] is False
+    assert res["engine"] == "docker"
     assert "Dockerfile.python-analysis" in res["stderr_tail"]
 
 
