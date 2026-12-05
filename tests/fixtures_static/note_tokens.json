@@ -1,0 +1,241 @@
+[
+ {
+  "name": "plain",
+  "body": "area {{synth_0001:metric.area}}",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "check and embed",
+  "body": "timing {{synth_0001:check.timing}}, see ![[synth_0001:checks]] and ![[plots/a.png]]",
+  "tokens": [
+   "synth_0001:check.timing",
+   "synth_0001:checks",
+   "plots/a.png"
+  ]
+ },
+ {
+  "name": "verilog stays literal",
+  "body": "assign y = {{8{a[7]}}, a};",
+  "tokens": []
+ },
+ {
+  "name": "no such kind",
+  "body": "{{synth_0001:power}}",
+  "tokens": []
+ },
+ {
+  "name": "inline code span",
+  "body": "`{{synth_0001:metric.area}}` but {{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "double backtick span",
+  "body": "``a ` {{synth_0001:metric.area}} ``",
+  "tokens": []
+ },
+ {
+  "name": "unclosed backtick run",
+  "body": "`` {{synth_0001:metric.area}}",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "escaped backtick",
+  "body": "\\`{{synth_0001:metric.area}}\\`",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "backtick fence",
+  "body": "```\n{{synth_0001:metric.area}}\n```\n{{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "tilde fence",
+  "body": "~~~\n{{synth_0001:metric.area}}\n~~~",
+  "tokens": []
+ },
+ {
+  "name": "unclosed fence runs to the end",
+  "body": "```\n{{synth_0001:metric.area}}\n\n{{synth_0001:check.timing}}",
+  "tokens": []
+ },
+ {
+  "name": "fence w/ backtick info (not a fence)",
+  "body": "```x`y\n{{synth_0001:metric.area}}",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "fence in blockquote",
+  "body": "> ```\n> {{synth_0001:metric.area}}\n> ```",
+  "tokens": []
+ },
+ {
+  "name": "fence in list item (4sp)",
+  "body": "1. item\n\n    ```\n    {{synth_0001:metric.area}}\n    ```",
+  "tokens": []
+ },
+ {
+  "name": "fence in bullet item",
+  "body": "- item\n  ```\n  {{synth_0001:metric.area}}\n  ```\n- {{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "4sp fence opener",
+  "body": "    ```\n{{synth_0001:metric.area}}\n    ```",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "indented code block",
+  "body": "para\n\n    {{synth_0001:metric.area}}\n",
+  "tokens": []
+ },
+ {
+  "name": "indented continuation is text",
+  "body": "para\n    {{synth_0001:metric.area}}\n",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "tab-indented code",
+  "body": "para\n\n\t{{synth_0001:metric.area}}\n",
+  "tokens": []
+ },
+ {
+  "name": "html comment",
+  "body": "<!-- {{synth_0001:metric.area}} -->",
+  "tokens": []
+ },
+ {
+  "name": "html comment inline",
+  "body": "see <!-- {{synth_0001:metric.area}} --> here {{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "html comment multi-line block",
+  "body": "<!--\n{{synth_0001:metric.area}}\n-->\n\n{{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "html block",
+  "body": "<div>\n{{synth_0001:metric.area}}\n</div>",
+  "tokens": []
+ },
+ {
+  "name": "html block ends at blank line",
+  "body": "<div>\n{{synth_0001:metric.area}}\n\n{{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "inline tag attribute",
+  "body": "a <span title=\"{{synth_0001:metric.area}}\">x</span> {{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "inline tag content is text",
+  "body": "a <b>{{synth_0001:metric.area}}</b>",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "escaped brace",
+  "body": "area {\\{synth_0001:metric.area}}",
+  "tokens": []
+ },
+ {
+  "name": "entity braces",
+  "body": "area &#123;&#123;synth_0001:metric.area&#125;&#125;",
+  "tokens": []
+ },
+ {
+  "name": "long item (>80)",
+  "body": "{{synth_0001:metric.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}",
+  "tokens": []
+ },
+ {
+  "name": "item at the bound (80)",
+  "body": "{{synth_0001:metric.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}",
+  "tokens": [
+   "synth_0001:metric.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ },
+ {
+  "name": "embed escaped",
+  "body": "!\\[[synth_0001:metrics]]",
+  "tokens": []
+ },
+ {
+  "name": "embed in link text",
+  "body": "[![[synth_0001:metrics]]](http://x)",
+  "tokens": [
+   "synth_0001:metrics"
+  ]
+ },
+ {
+  "name": "autolink ref",
+  "body": "<http://x/{{synth_0001:metric.area}}>",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "embed path with spaces",
+  "body": "![[ plots/a.png ]]",
+  "tokens": [
+   "plots/a.png"
+  ]
+ },
+ {
+  "name": "heading",
+  "body": "# Timing {{synth_0001:check.timing}}\n\ntext",
+  "tokens": [
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "blockquote text",
+  "body": "> quoted {{synth_0001:metric.area}}",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ },
+ {
+  "name": "list items",
+  "body": "- {{synth_0001:metric.area}}\n- {{synth_0001:check.timing}}",
+  "tokens": [
+   "synth_0001:metric.area",
+   "synth_0001:check.timing"
+  ]
+ },
+ {
+  "name": "table cell",
+  "body": "| a | b |\n|---|---|\n| {{synth_0001:metric.area}} | x |",
+  "tokens": [
+   "synth_0001:metric.area"
+  ]
+ }
+]

@@ -408,3 +408,31 @@ def test_the_child_imports_nothing_of_the_server():
     assert proc.returncode == 0 and json.loads(proc.stdout) == {"success": {"fail_regex": False}}
     mods = [ln.rsplit("|", 1)[-1].strip() for ln in proc.stderr.splitlines() if "|" in ln]
     assert mods and not [m for m in mods if m == "src" or m.startswith(("src.", "pydantic", "langchain"))]
+
+
+# ---- finding 8: one note grammar, pinned by a fixture both suites run ----
+
+_TOKENS_FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures_static", "note_tokens.json")
+
+
+def _token_cases():
+    with open(_TOKENS_FIXTURE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.mark.parametrize("case", _token_cases(), ids=lambda c: c["name"])
+def test_backend_tokenizer_matches_the_shared_fixture(case):
+    assert [t["token"] for t in N.tokens(case["body"])] == case["tokens"]
+
+
+def test_evidence_hidden_from_the_reader_is_not_evidence(tmp_path):
+    ws = str(tmp_path)
+    seed.seed_design(ws)
+    seed.seed_synth(ws, inputs=["rtl/demo.v"], finished_at=seed.iso(1), auto_checks={"timing": "pass"})
+    file_ops.write_file(ws, "plots/a.txt", "x\n")
+    with actor_scope("agent", "m", "chat"):
+        with pytest.raises(N.NoteError, match="must cite evidence"):
+            N.write_note(ws, "r", "recommendation", "Ship it.\n\n<!-- {{synth_0001:check.timing}} -->")
+        N.write_note(ws, "p", "analysis", "Plot: ![[ plots/a.txt ]]")
+    n = design_report(ws)["notes"][0]
+    assert list(n["resolved"]) == ["plots/a.txt"] and n["resolved"]["plots/a.txt"]["available"]

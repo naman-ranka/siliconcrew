@@ -5,9 +5,15 @@
 // `{{8{a[7]}}, a}` is Verilog and stays literal. The remark plugin below works
 // on the parsed Markdown tree, so code (inlineCode / code nodes) is skipped by
 // construction rather than by a regex guessing where backticks are.
+//
+// ONE grammar with the backend (src/reports/notes.py): tokens are matched in
+// the note's SOURCE text (so an escape, `{\{` or `!\[[`, or an entity keeps a
+// token literal on both sides), code / HTML are skipped, embed targets are
+// trimmed, and ids are bounded the same. tests/fixtures_static/note_tokens.json
+// pins it: both test suites run their tokenizer over it.
 
 const RECORD = "[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}";
-const ITEM = "[A-Za-z0-9_][A-Za-z0-9_.-]*";
+const ITEM = "[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}";
 
 /** `{{rec:metric.id}}` / `{{rec:check.id}}`; group 1 = key without braces. */
 export const REF_RE = new RegExp(`\\{\\{(${RECORD}:(?:metric|check)\\.${ITEM})\\}\\}`, "g");
@@ -24,25 +30,58 @@ export function embedBlockKind(key: string): "metrics" | "checks" | "findings" |
   return m ? (m[1] as "metrics" | "checks" | "findings") : null;
 }
 
-/** Split one text run into literal text and tokens, in order. */
-export function splitTokens(text: string): (string | NoteToken)[] {
-  const hits: { start: number; end: number; tok: NoteToken }[] = [];
+type Hit = { start: number; end: number; raw: string; tok: NoteToken };
+
+function findTokens(text: string): Hit[] {
+  const hits: Hit[] = [];
   for (const m of Array.from(text.matchAll(REF_RE))) {
-    hits.push({ start: m.index!, end: m.index! + m[0].length, tok: { kind: "ref", key: m[1] } });
+    hits.push({ start: m.index!, end: m.index! + m[0].length, raw: m[0], tok: { kind: "ref", key: m[1] } });
   }
   for (const m of Array.from(text.matchAll(EMBED_RE))) {
-    hits.push({ start: m.index!, end: m.index! + m[0].length, tok: { kind: "embed", key: m[1].trim() } });
+    const key = m[1].trim();
+    if (!key) continue;
+    hits.push({ start: m.index!, end: m.index! + m[0].length, raw: m[0], tok: { kind: "embed", key } });
   }
   hits.sort((a, b) => a.start - b.start);
-  const out: (string | NoteToken)[] = [];
+  const kept: Hit[] = [];
   let at = 0;
   for (const h of hits) {
     if (h.start < at) continue; // overlapping match: first one wins
+    kept.push(h);
+    at = h.end;
+  }
+  return kept;
+}
+
+/** Split one text run into literal text and tokens, in order. */
+export function splitTokens(text: string): (string | NoteToken)[] {
+  const out: (string | NoteToken)[] = [];
+  let at = 0;
+  for (const h of findTokens(text)) {
     if (h.start > at) out.push(text.slice(at, h.start));
     out.push(h.tok);
     at = h.end;
   }
   if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+/** Tokens found in a text node's SOURCE (``raw``), placed in its rendered
+ *  ``value``. They differ when the source holds escapes or entities: a token
+ *  is one only if it is spelled out in the source, exactly as the backend
+ *  reads it; one the source does not spell (``{\{…}}``) stays literal. */
+export function splitSourceTokens(raw: string, value: string): (string | NoteToken)[] {
+  if (raw === value) return splitTokens(value);
+  const out: (string | NoteToken)[] = [];
+  let at = 0;
+  for (const h of findTokens(raw)) {
+    const i = value.indexOf(h.raw, at);
+    if (i < 0) continue; // spelled differently once rendered: leave it literal
+    if (i > at) out.push(value.slice(at, i));
+    out.push(h.tok);
+    at = i + h.raw.length;
+  }
+  if (at < value.length) out.push(value.slice(at));
   return out;
 }
 
@@ -61,7 +100,13 @@ function tokenNode(tok: NoteToken, block: boolean): any {
   };
 }
 
-function transform(node: any): void {
+function sourceOf(node: any, src: string | null): string {
+  const a = node?.position?.start?.offset;
+  const b = node?.position?.end?.offset;
+  return src != null && typeof a === "number" && typeof b === "number" ? src.slice(a, b) : node.value;
+}
+
+function transform(node: any, src: string | null): void {
   if (!node || !Array.isArray(node.children)) return;
   const next: any[] = [];
   for (const child of node.children) {
@@ -70,7 +115,7 @@ function transform(node: any): void {
       continue;
     }
     if (child.type === "text" && typeof child.value === "string") {
-      const parts = splitTokens(child.value);
+      const parts = splitSourceTokens(sourceOf(child, src), child.value);
       if (parts.length === 1 && typeof parts[0] === "string") {
         next.push(child);
         continue;
@@ -78,7 +123,7 @@ function transform(node: any): void {
       for (const p of parts) next.push(typeof p === "string" ? { type: "text", value: p } : tokenNode(p, false));
       continue;
     }
-    transform(child);
+    transform(child, src);
     next.push(child);
   }
   node.children = next;
@@ -97,8 +142,9 @@ function transform(node: any): void {
 /** remark plugin: replaces tokens outside code with report-ref / report-embed
  *  elements that the note renderer maps to live chips and blocks. */
 export function remarkReportTokens() {
-  return (tree: any) => {
-    transform(tree);
+  return (tree: any, file?: any) => {
+    const v = file?.value;
+    transform(tree, typeof v === "string" ? v : v != null ? String(v) : null);
   };
 }
 

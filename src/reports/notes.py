@@ -81,64 +81,230 @@ class NoteError(ValueError):
 
 # ------------------------------------------------------------------ grammar --
 
+_HTML_BLOCK_TAGS = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
+    "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|"
+    "head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|"
+    "p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
+_ATTR = r"""(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>`]+|'[^']*'|"[^"]*"))?)"""
+_OPEN_TAG = r"<[A-Za-z][A-Za-z0-9-]*" + _ATTR + r"*[ \t\n]*/?>"
+_CLOSE_TAG = r"</[A-Za-z][A-Za-z0-9-]*[ \t\n]*>"
+_TAG_RE = re.compile(_OPEN_TAG + "|" + _CLOSE_TAG)
+#: CommonMark HTML block starts (types 1-7) -> how the block ends: a regex
+#: searched in each line (the line that matches is still HTML), or None for
+#: "at the next blank line". Type 7 cannot interrupt a paragraph.
+_HTML_STARTS = (
+    (re.compile(r"<(?:script|pre|style|textarea)(?:[ \t>]|$)", re.I),
+     re.compile(r"</(?:script|pre|style|textarea)>", re.I), True),
+    (re.compile(r"<!--"), re.compile(r"-->"), True),
+    (re.compile(r"<\?"), re.compile(r"\?>"), True),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>"), True),
+    (re.compile(r"<![A-Za-z]"), re.compile(r">"), True),
+    (re.compile(r"</?(?:" + _HTML_BLOCK_TAGS + r")(?:[ \t]|/?>|$)", re.I), None, True),
+    (re.compile(r"(?:" + _OPEN_TAG + "|" + _CLOSE_TAG + r")[ \t]*$"), None, False),
+)
+_LIST_RE = re.compile(r"(?P<marker>[-+*]|[0-9]{1,9}[.)])(?P<sp>[ \t]+|$)")
+_HEADING_RE = re.compile(r"#{1,6}(?:[ \t]|$)")
+
+
+def _indent(line: str, start: int) -> Tuple[int, int]:
+    """(columns, characters) of leading whitespace from ``start`` (tab = 4)."""
+    col, i = 0, start
+    while i < len(line) and line[i] in " \t":
+        col += 4 - col % 4 if line[i] == "\t" else 1
+        i += 1
+    return col, i - start
+
+
+def _strip_cols(line: str, start: int, cols: int) -> int:
+    """Index after removing up to ``cols`` columns of indentation."""
+    col, i = 0, start
+    while i < len(line) and line[i] in " \t" and col < cols:
+        col += 4 - col % 4 if line[i] == "\t" else 1
+        i += 1
+    return i
+
+
 def _mask_code(body: str) -> str:
-    """``body`` with fenced blocks and inline code spans blanked to spaces
-    (same length, so match offsets stay valid). Markdown rules, simplified:
-    a fence is a line opening with 3+ backticks or tildes (up to 3 spaces of
-    indent) and closes on a line of the same character at least as long; an
-    unclosed fence runs to the end. An inline span is a run of N backticks
-    closed by the next run of exactly N; an unclosed run is literal."""
+    """``body`` with everything a Markdown renderer shows as code or raw HTML
+    blanked to spaces (same length, so match offsets stay valid): fenced and
+    indented code blocks, HTML blocks, inline code spans, HTML comments and
+    tags. CommonMark rules, simplified to what changes where a token can be:
+    block quotes and list items are containers (their prefix is stripped
+    before a line is judged); a backtick fence's info string has no backtick;
+    a 4-column indent is code unless it continues a paragraph; an inline span
+    is a run of N backticks closed by the next run of exactly N inside the same
+    paragraph; a backslash escapes the next character. The frontend renders
+    with remark and must find the same tokens: ``tests/fixtures_static/
+    note_tokens.json`` pins both."""
     out = list(body)
-    lines = body.split("\n")
-    pos, fence = 0, None
-    for line in lines:
-        stripped = line.lstrip(" ")
-        indent = len(line) - len(stripped)
-        m = re.match(r"(`{3,}|~{3,})", stripped) if indent <= 3 else None
-        if fence is None and m:
-            fence = m.group(1)
-            inside = True
-        elif fence is not None:
-            inside = True
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
-                    and not stripped[len(m.group(1)):].strip():
+
+    def blank(a: int, b: int) -> None:
+        for x in range(a, b):
+            if out[x] != "\n":
+                out[x] = " "
+
+    paras: List[Tuple[int, int]] = []          # inline ranges (paragraphs, headings)
+    pos = 0
+    fence: Optional[Tuple[str, int, int]] = None   # (char, length, list indent at open)
+    html_end: Any = False                      # False: not in an HTML block; None: ends at blank
+    para: Optional[List[int]] = None           # [start, end] of the open paragraph
+    quote = 0
+    list_indent = 0
+
+    def close_para():
+        nonlocal para
+        if para is not None:
+            paras.append((para[0], para[1]))
+            para = None
+
+    for line in body.split("\n"):
+        ls, le = pos, pos + len(line)
+        pos = le + 1
+        # -- containers: block quotes, then the open list item
+        i, depth = 0, 0
+        while True:
+            col, n = _indent(line, i)
+            if col <= 3 and i + n < len(line) and line[i + n] == ">":
+                i += n + 1
+                if i < len(line) and line[i] == " ":
+                    i += 1
+                depth += 1
+                continue
+            break
+        if depth != quote and not (para is not None and depth < quote and fence is None
+                                   and html_end is False):
+            close_para()
+            fence, html_end, list_indent = None, False, 0
+        quote = depth
+        rest_blank = not line[i:].strip()
+        if list_indent and not rest_blank:
+            col, _ = _indent(line, i)
+            if col >= list_indent:
+                i = _strip_cols(line, i, list_indent)
+            elif para is None or fence is not None:
+                list_indent = 0
+                fence = fence if fence is None or fence[2] == 0 else None
+                if html_end is not False:
+                    html_end = False
+        # -- inside a fence or an HTML block
+        if fence is not None:
+            col, n = _indent(line, i)
+            m = re.match(r"(`{3,}|~{3,})[ \t]*$", line[i + n:]) if col <= 3 else None
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
                 fence = None
-        else:
-            inside = False
-        if inside:
-            for i in range(pos, pos + len(line)):
-                out[i] = " "
-        pos += len(line) + 1
-    text = "".join(out)
-    i = 0
-    while i < len(text):
-        if text[i] != "`":
-            i += 1
+            blank(ls, le)
             continue
-        j = i
-        while j < len(text) and text[j] == "`":
-            j += 1
-        run = j - i
-        k = j
-        close = -1
-        while k < len(text):
-            if text[k] == "`":
-                e = k
-                while e < len(text) and text[e] == "`":
-                    e += 1
-                if e - k == run:
-                    close = e
+        if html_end is not False:
+            if html_end is None:
+                if rest_blank:
+                    html_end = False
+                    continue
+                blank(ls, le)
+                continue
+            blank(ls, le)
+            if html_end.search(line, i):
+                html_end = False
+            continue
+        if rest_blank:
+            close_para()
+            continue
+        # -- a new list item: its marker is stripped and the rest judged as a line
+        col, n = _indent(line, i)
+        if col <= 3:
+            m = _LIST_RE.match(line, i + n)
+            if m and not (para is not None and m.group("sp") == "" ):
+                sp_cols, _ = _indent(line, m.start("sp")) if m.group("sp") else (1, 0)
+                w = len(m.group("marker"))
+                list_indent = col + w + (sp_cols if 1 <= sp_cols <= 4 else 1)
+                close_para()
+                i = m.end("marker") + (1 if m.group("sp") and sp_cols > 4 else len(m.group("sp")))
+                if not line[i:].strip():
+                    continue
+                col, n = _indent(line, i)
+        start = i + n
+        # -- indented code (never inside a paragraph: there it is a continuation)
+        if col >= 4 and para is None:
+            blank(ls, le)
+            continue
+        if col <= 3:
+            m = re.match(r"(`{3,})([^`]*)$|(~{3,})", line[start:])
+            if m:
+                close_para()
+                run = m.group(1) or m.group(3)
+                fence = (run[0], len(run), list_indent)
+                blank(ls, le)
+                continue
+            for rx_start, rx_end, interrupts in _HTML_STARTS:
+                if rx_start.match(line, start) and (interrupts or para is None):
+                    close_para()
+                    blank(ls, le)
+                    if rx_end is None:
+                        html_end = None
+                    elif not rx_end.search(line, start + 2):
+                        html_end = rx_end
                     break
-                k = e
             else:
-                k += 1
-        if close < 0:
-            i = j
+                if _HEADING_RE.match(line, start):
+                    close_para()
+                    paras.append((ls + start, le))
+                    continue
+                if para is None:
+                    para = [ls + start, le]
+                else:
+                    para[1] = le
+                continue
             continue
-        for x in range(i, close):
-            out[x] = " "
-        text = "".join(out)
-        i = close
+        # col >= 4 inside a paragraph: a continuation line
+        para[1] = le
+    close_para()
+
+    for a, b in paras:
+        i = a
+        while i < b:
+            ch = body[i]
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "`":
+                j = i
+                while j < b and body[j] == "`":
+                    j += 1
+                run, k, close = j - i, j, -1
+                while k < b:
+                    if body[k] == "`":
+                        e = k
+                        while e < b and body[e] == "`":
+                            e += 1
+                        if e - k == run:
+                            close = e
+                            break
+                        k = e
+                    else:
+                        k += 1
+                if close < 0:
+                    i = j
+                    continue
+                blank(i, close)
+                i = close
+                continue
+            if ch == "<":
+                if body.startswith("<!--", i):
+                    if body.startswith("<!-->", i) or body.startswith("<!--->", i):
+                        e = body.index(">", i) + 1
+                    else:
+                        e = body.find("-->", i + 4, b)
+                        e = e + 3 if e >= 0 else -1
+                    if e > 0:
+                        blank(i, e)
+                        i = e
+                        continue
+                m = _TAG_RE.match(body, i, b)
+                if m:
+                    blank(i, m.end())
+                    i = m.end()
+                    continue
+            i += 1
     return "".join(out)
 
 
@@ -157,7 +323,9 @@ def tokens(body: str) -> List[Dict[str, str]]:
                                   "rid": mm.group("rid"), "item": mm.group("item")}))
     for m in EMBED_RE.finditer(masked):
         raw = body[m.start():m.end()]
-        target = raw[3:-2]
+        target = raw[3:-2].strip()   # ``![[ plots/a.png ]]`` is plots/a.png, on both sides
+        if not target:
+            continue
         b = _BLOCK_RE.match(target)
         if b:
             found.append((m.start(), {"token": target, "type": "block", "rid": b.group("rid"),
@@ -651,7 +819,7 @@ def render_body(body: str, resolved: Dict[str, Any]) -> str:
     for rx, kind in ((REF_RE, "ref"), (EMBED_RE, "embed")):
         for m in rx.finditer(masked):
             raw = body[m.start():m.end()]
-            tok = raw[2:-2] if kind == "ref" else raw[3:-2]
+            tok = raw[2:-2] if kind == "ref" else raw[3:-2].strip()
             v = resolved.get(tok) or {}
             if not v.get("available"):
                 text = f"[unavailable: {tok}]"
