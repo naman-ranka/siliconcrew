@@ -49,7 +49,6 @@ export function splitTokens(text: string): (string | NoteToken)[] {
 // --- remark plugin -----------------------------------------------------------
 // mdast nodes are typed loosely here on purpose: the plugin touches only
 // `type`, `value`, `children` and `data.hName/hProperties`.
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const SKIP = new Set(["code", "inlineCode", "html", "math", "inlineMath"]);
 
