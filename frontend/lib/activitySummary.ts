@@ -9,6 +9,7 @@
 // what is known ("finished", "started", "running"), never more.
 
 import { prettifyToolName } from "@/lib/commandSurface";
+import { failureWord, isFailureStatus, replyStatus } from "@/lib/resultStatus";
 import type { ActivityEvent, RunSummary } from "@/types";
 
 /** Nouns for the tools a hardware designer sees most. Everything else gets
@@ -29,6 +30,16 @@ const DISPATCHERS = new Set(["start_synthesis", "retry_pd"]);
 /** The synthesis-completion event the backend writes when a run ends (no
  *  agent call — `tool_call_id` "completion:<run_id>"). Not a callable tool. */
 const SYNTH_COMPLETION = "synthesis_run";
+
+/** Tools that READ a run's status: their reply is the run's state, so the line
+ *  names the run ("Synthesis run failed · synth_0003"), not the read ("Get
+ *  Synthesis Status failed" would say the status call broke). Keys must name
+ *  live tools (test/toolRegistry.coverage.test.ts). */
+export const RUN_STATUS_READERS: Readonly<Record<string, string>> = {
+  get_synthesis_status: "Synthesis run",
+};
+/** Run states a status read reports as the run's own. */
+const RUN_STATES = new Set(["queued", "running", "completed", "failed", "cancelled"]);
 
 const FILE_VERBS: Readonly<Record<string, string>> = {
   write_file: "Wrote",
@@ -89,7 +100,7 @@ export function activitySummary(e: ActivityEvent, run?: RunSummary | null): Acti
   if (e.status !== "running" && e.tool === "linter_tool") return lintLine(e);
 
   if (e.tool === SYNTH_COMPLETION) {
-    if (e.status === "error") return line("Synthesis failed");
+    if (e.status === "error") return line(`Synthesis ${failureWord(replyStatus(e.resultSummary))}`);
     return line(e.status === "ok" ? "Synthesis completed" : "Synthesis running");
   }
 
@@ -101,9 +112,20 @@ export function activitySummary(e: ActivityEvent, run?: RunSummary | null): Acti
     return line(file ? `${verb} ${file}` : `${verb} a file`);
   }
 
+  const reader = RUN_STATUS_READERS[e.tool];
+  if (reader && e.status !== "running") {
+    const state = replyStatus(e.resultSummary)?.toLowerCase();
+    const runId = e.runId ?? (typeof e.args?.run_id === "string" ? (e.args.run_id as string) : "");
+    if (state && RUN_STATES.has(state)) {
+      return line(`${reader} ${state}${runId ? ` · ${runId}` : ""}`, isFailureStatus(state));
+    }
+  }
+
   const noun = nounFor(e.tool);
   if (e.status === "running") return line(`${noun} running`);
-  if (e.status === "error") return line(`${noun} failed`);
+  // The reply's own status says HOW it failed: a timeout or a quota refusal
+  // is not the design failing.
+  if (e.status === "error") return line(`${noun} ${failureWord(replyStatus(e.resultSummary))}`);
 
   if (DISPATCHERS.has(e.tool)) return line(`${noun} started`);
   if (e.tool === "write_spec") {

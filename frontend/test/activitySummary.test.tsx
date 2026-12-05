@@ -90,6 +90,36 @@ describe("activitySummary — plain-language activity lines", () => {
     expect(text(ev({ tool: "linter_tool", status: "running" }))).toBe("Lint running");
   });
 
+  it("a status read names the run and its state, not the read", () => {
+    const failed = ev({
+      tool: "get_synthesis_status",
+      status: "error",
+      runId: "synth_0003",
+      args: { run_id: "synth_0003" },
+      resultSummary: '{\n  "status": "failed",\n  "run_id": "synth_0003",\n  "stage": "route"',
+    });
+    expect(activitySummary(failed)).toEqual({ text: "Synthesis run failed · synth_0003", failed: true });
+    expect(
+      text(ev({ tool: "get_synthesis_status", args: { run_id: "synth_0004" }, resultSummary: '{"status": "completed", "run_id": "synth_0004"}' }))
+    ).toBe("Synthesis run completed · synth_0004");
+    // A read that broke (unknown run, no JSON) is still the read failing.
+    expect(text(ev({ tool: "get_synthesis_status", status: "error", resultSummary: "Error: no such run" }))).toBe(
+      "Get Synthesis Status failed"
+    );
+  });
+
+  it("a refusal reads 'rejected' and a timeout 'timed out', never 'failed'", () => {
+    const rejected = ev({
+      tool: "start_synthesis",
+      status: "error",
+      resultSummary: '{\n  "status": "rejected",\n  "ok": false,\n  "error": {"code": "quota_exceeded"}\n}',
+    });
+    expect(activitySummary(rejected)).toEqual({ text: "Synthesis rejected", failed: true });
+    expect(text(ev({ tool: "cocotb_tool", status: "error", resultSummary: '{"status": "timeout", "summary": "Cocotb Test DID NOT TERMINATE' }))).toBe(
+      "Cocotb timed out"
+    );
+  });
+
   it("anything else falls back to the palette's humanised tool name", () => {
     expect(text(ev({ tool: "get_synthesis_metrics" }))).toBe("Get Synthesis Metrics");
     expect(text(ev({ tool: "search_logs_tool", status: "error" }))).toBe("Search Logs failed");
