@@ -1,0 +1,382 @@
+"""Adapters: synthesis, simulation and STA runs as ``Result`` records.
+
+These read through the SAME reconciling readers every other surface uses
+(``list_synthesis_runs``, ``get_synthesis_status``, ``list_sim_runs``), never
+raw ``run_meta.json`` for anything that can change: a lost run must read as
+failed here exactly as it does in the Runs pane (invariant 5). Static dispatch
+facts (what was asked for) are read from the run's meta directly.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from src.reports import inputs as inputs_mod
+from src.reports.model import (
+    Artifact, Check, Finding, Findings, InputFile, Inputs, Metric, Result, Step,
+)
+
+_SYNTH_STATUS = {"completed": "passed", "failed": "failed", "running": "running", "queued": "running"}
+_STAGE_STATUS = {"completed": "passed", "failed": "failed", "running": "running",
+                 "pending": "pending", "skipped": "skipped"}
+_AUTO_VERDICT = {"pass": "pass", "fail": "fail", "warn": "warn", "skip": "none"}
+_FLOW_ORDER = ["constraints", "synth", "floorplan", "place", "cts", "grt", "route", "finish"]
+
+
+def _read_json(path: str) -> Dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _rel(workspace: str, path: Optional[str]) -> Optional[str]:
+    return inputs_mod._rel(workspace, path) if path else None
+
+
+def _num(v: Any) -> Optional[float]:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v)
+
+
+# ---------------------------------------------------------------- synthesis --
+
+def _synth_inputs(workspace: str, run_dir: str, meta: Dict[str, Any],
+                  roles: Dict[str, str]) -> Inputs:
+    files: Optional[List[InputFile]] = None
+    snap = meta.get("input_snapshot")
+    if isinstance(snap, list):
+        files = [InputFile(**f) for f in snap if isinstance(f, dict) and f.get("path")]
+    else:
+        files = inputs_mod.inputs_from_copies(workspace, os.path.join(run_dir, "inputs"), roles)
+    params = {
+        "platform": meta.get("platform"),
+        "clock_period_ns": meta.get("effective_clock_period_ns", meta.get("clock_period_ns")),
+        "utilization": meta.get("utilization"),
+        "max_stage": meta.get("max_stage"),
+    }
+    if meta.get("mode") == "pd_retry":
+        params["retry_from"] = meta.get("retry_start_stage")
+    return Inputs(top=meta.get("top_module"), files=files,
+                  params={k: v for k, v in params.items() if v is not None})
+
+
+def _timing_detail(m: Dict[str, Any], clock: Any) -> str:
+    parts: List[str] = []
+    slack = _num(m.get("worst_slack_ns"))
+    wns = _num(m.get("wns_ns"))
+    if slack is None and wns is not None and wns < 0:
+        slack = wns  # a negative wns is not clamped: it IS the worst slack
+    if slack is not None:
+        parts.append(f"setup slack {slack:+.3f} ns")
+    if _num(clock) is not None:
+        parts.append(f"at {float(clock):g} ns")
+    if m.get("timing_corner"):
+        parts.append(f"{m['timing_corner']} corner")
+    return " · ".join(parts)
+
+
+def _no_timing_reason(m: Dict[str, Any]) -> str:
+    if _num(m.get("worst_slack_ns")) is None and _num(m.get("wns_ns")) is not None:
+        return ("the reports carry no worst-slack line, and ORFS clamps a positive "
+                "WNS to 0, so the margin cannot be judged")
+    return "the reports carry no slack to judge"
+
+
+def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str) -> List[Check]:
+    auto = item.get("auto_checks") or {}
+    m = item.get("summary_metrics") or {}
+    max_stage = meta.get("max_stage") or meta.get("retry_max_stage") or "finish"
+    reached_finish = max_stage == "finish"
+    stage = item.get("current_stage")
+    out: List[Check] = []
+    if status == "running":
+        return out  # a running flow has concluded nothing yet
+
+    def add(cid: str, label: str, detail_pass: str, none_reason: str, source: Optional[str] = None):
+        raw = auto.get(cid)
+        if raw is None:
+            return
+        verdict = _AUTO_VERDICT.get(str(raw), "none")
+        if verdict == "none":
+            detail = none_reason
+        elif verdict == "pass":
+            detail = detail_pass
+        else:
+            detail = detail_pass or (item.get("check_notes") or "")
+        # A check the flow never reached is not a statement about the design.
+        scope = "design" if (reached_finish or cid == "constraints") else "partial"
+        out.append(Check(id=cid, label=label, verdict=verdict, detail=detail,
+                         scope=scope, source=source))
+
+    stopped = (f"flow stopped at {max_stage}" if not reached_finish
+               else (f"run failed at {stage}" if status == "failed" and stage else ""))
+    add("constraints", "Constraints",
+        (meta.get("constraints_note") or f"clock from {meta.get('clock_source')}"
+         if meta.get("clock_source") else "constraints resolved"),
+        "constraints were not checked")
+    timing_detail = _timing_detail(m, meta.get("effective_clock_period_ns", meta.get("clock_period_ns")))
+    add("timing", "Timing", timing_detail,
+        stopped or _no_timing_reason(m),
+        source="6_finish.rpt")
+    add("signoff", "Signoff",
+        "final artifacts present, route DRC clean" if auto.get("signoff") == "pass"
+        else (item.get("check_notes") or ""),
+        stopped or "signoff checks did not run")
+    add("equiv", "Equivalence", "netlist equivalent to RTL",
+        stopped or "this flow does not run an equivalence check")
+    return out
+
+
+def _synth_metrics(m: Dict[str, Any]) -> List[Metric]:
+    out: List[Metric] = []
+    corner = m.get("timing_corner")
+
+    def add(mid, label, key, unit, better=None, qualifier=None):
+        v = _num(m.get(key))
+        if v is not None:
+            out.append(Metric(id=mid, label=label, value=v, unit=unit, better=better,
+                              qualifier=qualifier, source="6_finish.rpt"))
+
+    add("area", "Area", "area_um2", "um2", "lower")
+    add("cells", "Cells", "cell_count", "", "lower")
+    if _num(m.get("worst_slack_ns")) is not None:
+        add("worst_slack", "Worst slack", "worst_slack_ns", "ns", "higher", corner)
+    elif _num(m.get("wns_ns")) is not None:
+        wns = float(m["wns_ns"])
+        add("worst_slack" if wns < 0 else "wns", "Worst slack" if wns < 0 else "WNS",
+            "wns_ns", "ns", "higher",
+            corner if wns < 0 else "clamped by ORFS: positive slack reads 0")
+    add("tns", "TNS", "tns_ns", "ns", "higher")
+    add("fmax", "Fmax", "fmax_mhz", "MHz", "higher", corner)
+    add("min_period", "Min period", "clock_period_min_ns", "ns", "lower", corner)
+    add("power", "Power", "power_mw", "mW", "lower")
+    return out
+
+
+def _synth_steps(meta: Dict[str, Any], status: str) -> List[Step]:
+    stages = meta.get("stages")
+    if not isinstance(stages, dict):
+        return []
+    out: List[Step] = []
+    names = [s for s in _FLOW_ORDER if s in stages] + [s for s in stages if s not in _FLOW_ORDER]
+    for name in names:
+        st = stages.get(name) or {}
+        raw = str(st.get("status") or "pending")
+        mapped = _STAGE_STATUS.get(raw, raw)
+        # A stage frozen at "running" inside a run that is no longer running
+        # did not finish: say failed, never leave a spinner on a dead run.
+        if mapped == "running" and status != "running":
+            mapped = "failed"
+        out.append(Step(id=name, label=name, status=mapped,
+                        elapsed_sec=_num(st.get("elapsed_sec"))))
+    return out
+
+
+def _synth_artifacts(workspace: str, run_dir: str, meta: Dict[str, Any]) -> List[Artifact]:
+    from src.tools.synthesis_manager import _find_artifact_file
+
+    out: List[Artifact] = []
+
+    def add(role: str, path: Optional[str]):
+        rel = _rel(workspace, path)
+        if rel and os.path.exists(os.path.join(workspace, rel)):
+            out.append(Artifact(role=role, label=os.path.basename(rel), path=rel))
+
+    add("layout", _find_artifact_file(run_dir, "orfs_results", "6_final.gds"))
+    # netlist_path in old metas is absolute and may point at another machine's
+    # tree (CLAUDE.md sharp edge): look the file up under THIS run instead.
+    add("netlist", _find_artifact_file(run_dir, "orfs_results", "6_final.v")
+        or _find_artifact_file(run_dir, "orfs_results", "1_synth.v")
+        or _find_artifact_file(run_dir, "orfs_results", "1_2_yosys.v"))
+    add("report", _find_artifact_file(run_dir, "orfs_reports", "6_finish.rpt"))
+    add("report", _find_artifact_file(run_dir, "orfs_reports", "synth_stat.txt"))
+    for sta_id in list_sta_ids(run_dir):
+        out.append(Artifact(role="run", label=sta_id, path=f"{os.path.basename(run_dir)}.{sta_id}"))
+    return out
+
+
+def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
+                 detail: bool = False) -> Optional[Result]:
+    """One synthesis run. ``item`` is a ``list_synthesis_runs`` entry (already
+    reconciled). ``detail`` adds steps and artifacts (run report only)."""
+    run_id = item.get("run_id")
+    if not run_id:
+        return None
+    run_dir = os.path.join(workspace, "synth_runs", run_id)
+    meta = _read_json(os.path.join(run_dir, "run_meta.json"))
+    status = _SYNTH_STATUS.get(item.get("status") or "", "failed")
+    note = None
+    if status == "failed":
+        stage = item.get("current_stage")
+        note = item.get("check_notes") or (f"failed at {stage}" if stage else None)
+    try:
+        return Result(
+            id=run_id, kind="synth",
+            tool="retry_pd" if meta.get("mode") == "pd_retry" else "start_synthesis",
+            status=status,
+            started_at=meta.get("dispatched_at") or item.get("created_at"),
+            finished_at=item.get("finished_at") if status != "running" else None,
+            elapsed_sec=_num(item.get("elapsed_sec")),
+            parent_id=meta.get("parent_run_id") or None,
+            note=note,
+            inputs=_synth_inputs(workspace, run_dir, meta, roles),
+            steps=_synth_steps(meta, status) if detail else [],
+            checks=_synth_checks(item, meta, status),
+            metrics=_synth_metrics(item.get("summary_metrics") or {}) if status != "running" else [],
+            artifacts=_synth_artifacts(workspace, run_dir, meta) if detail else [],
+        )
+    except Exception:
+        return None
+
+
+# --------------------------------------------------------------- simulation --
+
+_SIM_VERDICT_STATES = {"test_passed", "test_failed", "sim_failed", "compile_failed"}
+
+
+def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
+    """One simulation run. ``run`` is a ``list_sim_runs`` / ``get_sim_run`` record."""
+    run_id = run.get("id")
+    if not run_id:
+        return None
+    mode = run.get("mode") or "rtl"
+    gate = mode == "post_synth"
+    sim_status = run.get("simStatus")
+    failure = run.get("failure") or {}
+    passed = run.get("status") == "passed"
+    # A verdict on the design needs the toolchain to have actually compiled it.
+    # Resolution failures (no netlist, no stdcell models, bad mode) are stored
+    # with simStatus "compile_failed" too, but carry no compile command.
+    outcome = run.get("outcome") or sim_status
+    reached_toolchain = passed or (outcome in _SIM_VERDICT_STATES and bool(run.get("compileCommand")))
+    checks: List[Check] = []
+    findings: List[Finding] = []
+    note = None
+    if reached_toolchain:
+        marker = run.get("passMarker") or ""
+        if passed:
+            detail = f'printed "{marker}"' if marker else "pass marker found"
+            if "x-blind-pass" in (run.get("warnings") or []):
+                detail += " · x/z values seen in the waveform after t=0"
+        elif sim_status == "compile_failed":
+            detail = "did not compile"
+        elif run.get("passMarkerFound") is False and not failure.get("firstFailureLine"):
+            detail = f'never printed "{marker}"' if marker else "pass marker not found"
+        else:
+            detail = failure.get("firstFailureLine") or failure.get("type") or "simulation failed"
+        checks.append(Check(
+            id="sim.gate" if gate else "sim.rtl",
+            label="Gate sim" if gate else "RTL sim",
+            subject=run.get("top") or None,
+            verdict="pass" if passed else "fail", detail=str(detail),
+        ))
+        if not passed and failure.get("firstFailureLine"):
+            findings.append(Finding(severity="error", message=str(failure["firstFailureLine"])))
+        status = "passed" if passed else "failed"
+    else:
+        # The toolchain never ran (bad mode, missing netlist, missing stdcell
+        # models): that is not a statement about the design.
+        status = "error"
+        note = failure.get("firstFailureLine") or failure.get("type") or run.get("outcome")
+
+    snap = run.get("inputs")
+    files = None
+    if isinstance(snap, dict) and isinstance(snap.get("files"), list):
+        files = [InputFile(**f) for f in snap["files"] if isinstance(f, dict) and f.get("path")]
+    artifacts: List[Artifact] = []
+    if run.get("vcdPath"):
+        artifacts.append(Artifact(role="waveform", label=os.path.basename(run["vcdPath"]), path=run["vcdPath"]))
+    if run.get("logFile"):
+        artifacts.append(Artifact(role="log", label=os.path.basename(run["logFile"]), path=run["logFile"]))
+    tail = (run.get("stdoutTail") or "") + (("\n" + run["stderrTail"]) if run.get("stderrTail") else "")
+    try:
+        return Result(
+            id=run_id, kind="sim", tool="simulation_tool", status=status,
+            started_at=run.get("createdAt"), finished_at=run.get("finishedAt") or run.get("createdAt"),
+            elapsed_sec=_num(run.get("elapsedSec")),
+            parent_id=(run.get("resolvedRunId") or run.get("parentRunId") or None) if gate else None,
+            note=str(note) if note else None,
+            inputs=Inputs(top=run.get("top"), files=files,
+                          params={k: v for k, v in {"mode": mode, "platform": (run.get("provenance") or {}).get("pdk") if gate else None}.items() if v}),
+            checks=checks, findings=Findings.of(findings), artifacts=artifacts,
+            output_tail=tail[-4000:] or None,
+        )
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------- STA --
+
+_STA_DIR_RE = re.compile(r"^sta_\d+$")
+
+
+def list_sta_ids(run_dir: str) -> List[str]:
+    root = os.path.join(run_dir, "sta")
+    if not os.path.isdir(root):
+        return []
+    return sorted(d for d in os.listdir(root)
+                  if _STA_DIR_RE.match(d) and os.path.isfile(os.path.join(root, d, "sta.json")))
+
+
+def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Result]:
+    """One STA record. Its id is qualified by the run it timed
+    (``synth_0003.sta_0001``): ``sta_0001`` repeats under every synth run."""
+    sta_dir = os.path.join(workspace, "synth_runs", synth_run_id, "sta", sta_id)
+    data = _read_json(os.path.join(sta_dir, "sta.json"))
+    if not data:
+        return None
+    what_if = data.get("requested_period_ns") is not None
+    stage = data.get("stage")
+    setup, hold = _num(data.get("wns_setup_ns")), _num(data.get("wns_hold_ns"))
+    checks: List[Check] = []
+    if data.get("status") == "ok" and setup is not None:
+        bits = [f"setup {setup:+.3f} ns"]
+        if hold is not None:
+            bits.append(f"hold {hold:+.3f} ns")
+        if what_if:
+            bits.append(f"what-if at {float(data['requested_period_ns']):g} ns")
+        if stage:
+            bits.append(f"{stage} stage")
+        ok = setup >= 0 and (hold is None or hold >= 0)
+        checks.append(Check(
+            id="timing", label="Timing (STA)",
+            subject=f"what-if {float(data['requested_period_ns']):g} ns" if what_if else None,
+            # A re-time at another clock, or of a pre-route stage, answers a
+            # different question than "does this design close".
+            scope="partial" if (what_if or stage not in (None, "final", "finish")) else "design",
+            verdict="pass" if ok else "fail", detail=" · ".join(bits), source="sta.log",
+        ))
+    metrics: List[Metric] = []
+    for mid, label, key in (("worst_slack", "Setup slack", "wns_setup_ns"),
+                            ("hold_slack", "Hold slack", "wns_hold_ns"),
+                            ("tns", "TNS", "tns_setup_ns")):
+        v = _num(data.get(key))
+        if v is not None:
+            metrics.append(Metric(id=mid, label=label, value=v, unit="ns", better="higher", source="sta.log"))
+    findings = [Finding(severity="warning", message=str(w)) for w in (data.get("warnings") or [])]
+    log_rel = _rel(workspace, os.path.join(sta_dir, "sta.log"))
+    mtime = None
+    try:
+        from datetime import datetime, timezone
+        mtime = datetime.fromtimestamp(os.path.getmtime(os.path.join(sta_dir, "sta.json")), timezone.utc).isoformat()
+    except OSError:
+        pass
+    try:
+        return Result(
+            id=f"{synth_run_id}.{sta_id}", kind="sta", tool="run_sta",
+            status="passed" if data.get("status") == "ok" else "error",
+            note=None if data.get("status") == "ok" else str(data.get("message") or "STA did not complete"),
+            started_at=mtime, finished_at=mtime, parent_id=synth_run_id,
+            inputs=Inputs(files=[], params={k: v for k, v in {
+                "stage": stage, "clock_period_ns": data.get("requested_period_ns")}.items() if v is not None}),
+            checks=checks, metrics=metrics, findings=Findings.of(findings),
+            artifacts=[Artifact(role="log", label="sta.log", path=log_rel)] if log_rel else [],
+        )
+    except Exception:
+        return None

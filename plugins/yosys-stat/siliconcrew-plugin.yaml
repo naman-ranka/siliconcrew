@@ -51,3 +51,11 @@ tools:
       mutates: false
     success:
       fail_regex: "^ERROR:"
+    # What the output means for the report. No `check`: stat counts rank
+    # designs, they do not pass or fail one.
+    report:
+      metrics:
+        - {id: cells, label: Cells, regex: 'Number of cells:\s+(\d+)', pick: last, better: lower}
+        - {id: wires, label: Wires, regex: 'Number of wires:\s+(\d+)', pick: last}
+      findings:
+        regex: '^(?P<severity>Warning|ERROR): (?P<message>.*)$'

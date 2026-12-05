@@ -656,6 +656,23 @@ def _read_json(path: str) -> Dict[str, Any]:
         return json.load(f)
 
 
+def _input_snapshot(workspace: str, sources: List[str], copies: List[str]) -> Optional[List[Dict[str, Any]]]:
+    """``[{path, role, sha256}]`` for a run's sources. None when it cannot be
+    built — the report then says "unverified" instead of guessing."""
+    try:
+        from src.reports.inputs import _rel, manifest_roles, sha256_file
+
+        roles = manifest_roles(workspace)
+        out = []
+        for src, copy in zip(sources, copies):
+            rel = _rel(workspace, src)
+            if rel:
+                out.append({"path": rel, "role": roles.get(rel), "sha256": sha256_file(copy)})
+        return out
+    except Exception:
+        return None
+
+
 def _copy_inputs(verilog_files: List[str], input_dir: str) -> List[str]:
     copied = []
     for src in verilog_files:
@@ -1857,6 +1874,9 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         "top_module": args["top_module"],
         "input_files": [os.path.basename(x) for x in copied_inputs],
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
+        # A retry re-runs physical design on the parent's netlist: its sources
+        # are the parent's sources.
+        **({"input_snapshot": parent_meta["input_snapshot"]} if "input_snapshot" in parent_meta else {}),
         "requested_clock_period_ns": parent_meta.get("requested_clock_period_ns"),
         "effective_clock_period_ns": parent_meta.get("effective_clock_period_ns"),
         "clock_period_ns": parent_meta.get("clock_period_ns"),
@@ -2488,6 +2508,11 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         "platform": platform,
         "top_module": top_module,
         "input_files": [os.path.basename(x) for x in copied_inputs],
+        # Workspace-relative path + sha256 of each source AS COPIED (hashing the
+        # copy, not the workspace file, so an edit racing the dispatch cannot
+        # make the record describe bytes this run never saw). Read by
+        # src/reports to say whether this run still describes the design.
+        "input_snapshot": _input_snapshot(workspace, args["verilog_files"], copied_inputs),
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
         "requested_clock_period_ns": args.get("clock_period_ns"),
         "effective_clock_period_ns": constraints.get("effective_clock_period_ns"),
@@ -3662,7 +3687,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
         # finished run doesn't read as "running" forever.
         meta = _reconcile_stale_status(run_dir, meta, workspace=workspace)
         _ensure_current_summary_metrics(run_dir, meta)
-        report_path = os.path.join(run_dir, "design_report.md")
         items.append(
             {
                 "run_id": run_id,
@@ -3685,8 +3709,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
                 # without opening logs (F12). Absent in run_meta → null.
                 "current_stage": meta.get("current_stage"),
                 "check_notes": meta.get("check_notes"),
-                "report_available": os.path.exists(report_path),
-                "report_filename": os.path.basename(report_path) if os.path.exists(report_path) else None,
             }
         )
 

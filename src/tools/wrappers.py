@@ -270,6 +270,13 @@ def linter_tool(
     warnings = [d for d in diags if d["severity"] == "warning"]
     errors = [d for d in diags if d["severity"] == "error"]
 
+    # The structured result becomes this run's report record; its id goes in
+    # the reply so the run can be opened and cited (src/reports).
+    from src.reports.producers import emit_lint
+    from src.reports.record import record_line
+    _record = record_line(emit_lint(
+        workspace, result, rel_files, manifest_mod.files_for_stage(m, "lint")))
+
     def _fmt(d):
         loc = f"{d['file']}:{d['line']}" if d.get("file") else "(general)"
         code = f" [{d['code']}]" if d.get("code") else ""
@@ -277,8 +284,8 @@ def linter_tool(
 
     def _with_notes(text: str) -> str:
         if not notes:
-            return text
-        return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes)
+            return text + _record
+        return text + "\nNotes:\n" + "\n".join(f"  - {n}" for n in notes) + _record
 
     # The verdict names what was checked: a clean iverilog run is a syntax
     # check, not a lint pass (it runs no lint rules at all).
@@ -1124,7 +1131,6 @@ def delete_file(filename: str) -> str:
 
 from src.tools.build_interactive_sim import build_websim_netlist
 from src.tools.generate_schematic import generate_schematic
-from src.tools.design_report import generate_design_report, save_design_report
 from src.tools.spec_manager import (
     validate_spec, spec_to_prompt, save_yaml_file, load_yaml_file,
     create_spec_from_dict,
@@ -1470,36 +1476,63 @@ def build_interactive_sim(
 
 
 @tool(parse_docstring=True)
-@policy(category="reporting", protected=True, mutates=True, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True,
-        attempt_role="checkpoint")
-def generate_report_tool(run_id: str = None) -> str:
+@policy(category="reporting", protected=False, mutates=False, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True)
+def get_design_report() -> str:
     """
-    Writes a Markdown design report comparing the spec against measured results
-    — lint and simulation outcomes, synthesis metrics, timing verdict — and
-    returns its content. Saved as synth_runs/<run_id>/design_report.md, or
-    <module>_report.md at the workspace root when there is no run. Call it at
-    the end of a design session.
+    Where this design stands right now, computed from what the tools recorded:
+    one row per check (lint, RTL sim, timing, signoff, gate sim, formal, ...)
+    taken from the newest run that gave a real verdict, the run it came from,
+    and whether that run still describes today's files (current / STALE /
+    UNVERIFIED), then spec targets against measurements and the latest PPA
+    metrics with deltas. Nothing is stored and nothing needs generating: call
+    it whenever you need the state of the design, and before you tell the user
+    a design is done. There is no overall verdict — a STALE or missing row is a
+    gap to close or to say out loud. Use get_run_report for one run's detail.
+    """
+    from src.reports.design_report import design_report
+    from src.reports.text import design_report_text
 
-    Args:
-        run_id: Run to report on. Omit for the most recent run.
-    """
     workspace = get_workspace_path()
-    
     if not os.path.exists(workspace):
         return "Error: Workspace does not exist."
-    
     try:
-        report_path = save_design_report(workspace, run_id=run_id)
-        report_content = generate_design_report(workspace, run_id=run_id)
-        
-        return f"""Design Report Generated! 📊
-
-**Saved to**: {os.path.basename(report_path)}
-
-{report_content}"""
+        return design_report_text(design_report(workspace))
     except Exception as e:
-        return f"Error generating report: {str(e)}"
+        return f"Error building the design report: {e}"
+
+
+@tool(parse_docstring=True)
+@policy(category="reporting", protected=False, mutates=False, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True)
+def get_run_report(run_id: str) -> str:
+    """
+    One run's report: status, steps, checks with their verdicts, metrics (with
+    deltas against the parent or previous synthesis run), located findings, the
+    input files it consumed, its artifacts, and whether it still describes
+    today's files. Works for every kind of run, not only synthesis.
+
+    Args:
+        run_id: A synthesis or simulation run id (synth_0003, sim_0007), an STA
+            record (synth_0003.sta_0001), or the record id a tool printed in
+            its reply as `(record: lint-3fa9c2e1)`.
+    """
+    from src.reports.design_report import run_report
+    from src.reports.model import ID_RE
+    from src.reports.text import run_report_text
+
+    workspace = get_workspace_path()
+    rid = (run_id or "").strip()
+    if not ID_RE.match(rid):
+        return f"Error: '{run_id}' is not a run or record id."
+    try:
+        payload = run_report(workspace, rid)
+    except Exception as e:
+        return f"Error building the run report: {e}"
+    if payload is None:
+        return (f"Error: no run or record '{rid}' in this session. "
+                "get_design_report lists the runs behind each check.")
+    return run_report_text(payload)
 
 
 class RunPythonAnalysisArgs(BaseModel):
@@ -1641,6 +1674,33 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         }
     if coverage:
         payload["coverage"] = r.get("coverage") or {"measured": False}
+    # Report record (src/reports). PASS/FAIL/TIMEOUT are verdicts on the design
+    # under this testbench; a build/collection ERROR ran no test and gives none.
+    try:
+        from src.reports.model import Check
+        from src.reports.producers import emit_generic
+
+        checks = []
+        if status in ("PASS", "FAIL", "TIMEOUT"):
+            checks.append(Check(
+                id="sim.cocotb", label="Cocotb", subject=python_module,
+                verdict="pass" if status == "PASS" else "fail",
+                detail=(f"{r.get('passed', 0)} testcase(s) passed" if status == "PASS"
+                        else "did not terminate" if status == "TIMEOUT"
+                        else f"{r.get('failed', 0)} failing testcase(s)") + f" · {where}",
+            ))
+        py_file = python_module.replace(".", "/") + ".py"
+        rec = emit_generic(
+            workspace, kind="cocotb", tool="cocotb_tool", top=top_module,
+            status="passed" if status == "PASS" else ("failed" if checks else "error"),
+            note=None if checks else "build/collection failure: no test ran",
+            files=rel_files + ([py_file] if os.path.isfile(os.path.join(workspace, py_file)) else []),
+            params={"coverage": bool(coverage)}, checks=checks, output_tail=tail[-3500:],
+        )
+        if rec:
+            payload["record"] = rec
+    except Exception:
+        pass
     return json.dumps(payload, indent=2)
 
 @tool(parse_docstring=True)
@@ -2045,7 +2105,8 @@ CORE_TOOLS = [
     schematic_tool,
     build_interactive_sim,
     # Reporting & Metrics
-    generate_report_tool,
+    get_design_report,
+    get_run_report,
     # Analysis (local-only Python analysis tool)
     run_python_analysis,
     # Skills — knowledge, not action; no session needed to ask what exists

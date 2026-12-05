@@ -205,6 +205,7 @@ def build_command_tool(plugin: PluginManifest, spec: CommandToolSpec) -> Structu
             base_env=scrubbed_env(workspace),
         )
         status = _verdict(spec, res)
+        record_id = _emit_record(plugin, spec, kwargs, workspace, command, res, status)
         summary = {
             "ok": f"{spec.name} finished OK.",
             "failed": f"{spec.name} reported a failure — read output_tail.",
@@ -222,6 +223,8 @@ def build_command_tool(plugin: PluginManifest, spec: CommandToolSpec) -> Structu
         err = str(res.get("stderr") or "").strip()
         if err:
             payload["stderr_tail"] = err[-_TAIL:]
+        if record_id:
+            payload["record"] = record_id
         return json.dumps(payload, indent=2)
 
     run.__name__ = spec.name
@@ -233,6 +236,116 @@ def build_command_tool(plugin: PluginManifest, spec: CommandToolSpec) -> Structu
     return StructuredTool.from_function(
         func=run, name=spec.name, description=_describe(plugin, spec), args_schema=model,
     )
+
+
+# ---------------------------------------------------------------------------
+# Report record (src/reports) — what this run means, from the manifest
+# ---------------------------------------------------------------------------
+
+#: Output scanned for ``report:`` regexes. The FULL output, not the tail the
+#: reply carries — a summary line is usually above the tail in a long log —
+#: but bounded, and one line at a time, so a manifest regex cannot be driven
+#: into catastrophic backtracking by megabytes of tool output.
+_REPORT_SCAN_BYTES = 2_000_000
+_REPORT_LINE_CHARS = 2000
+_SEVERITY = {"error": "error", "fatal": "error", "warning": "warning", "warn": "warning",
+             "info": "info", "note": "info"}
+
+
+def parse_report(spec: CommandToolSpec, output: str):
+    """``(metrics, findings)`` from a command's full output, per ``spec.report``."""
+    from src.reports.model import Finding, Metric
+
+    rep = spec.report
+    lines = [ln[:_REPORT_LINE_CHARS] for ln in output[:_REPORT_SCAN_BYTES].splitlines()]
+    metrics = []
+    for m in rep.metrics:
+        rx = re.compile(m.regex)
+        values = []
+        for ln in lines:
+            hit = rx.search(ln)
+            if not hit:
+                continue
+            try:
+                values.append(float(str(hit.group(1)).replace(",", "")))
+            except (TypeError, ValueError):
+                continue
+        if not values:
+            continue
+        value = {"first": values[0], "last": values[-1], "sum": sum(values),
+                 "max": max(values), "min": min(values)}[m.pick]
+        metrics.append(Metric(id=m.id, label=m.label, value=value, unit=m.unit,
+                              better=m.better, source=spec.name,
+                              qualifier=(f"{m.pick} of {len(values)}" if len(values) > 1 else None)))
+    findings = []
+    if rep.findings_regex:
+        rx = re.compile(rep.findings_regex)
+        for ln in lines:
+            hit = rx.search(ln)
+            if not hit:
+                continue
+            g = hit.groupdict()
+            line_no = None
+            try:
+                line_no = int(g["line"]) if g.get("line") else None
+            except ValueError:
+                pass
+            findings.append(Finding(
+                severity=_SEVERITY.get(str(g.get("severity") or "").strip().lower(), "warning"),
+                message=str(g.get("message") or "").strip()[:500],
+                file=(g.get("file") or None), line=line_no, code=(g.get("code") or None),
+            ))
+    return metrics, findings
+
+
+def _emit_record(plugin: PluginManifest, spec: CommandToolSpec, values: Dict[str, Any],
+                 workspace: str, command: str, res: Dict[str, Any], status: str):
+    """Leave this run's report record on the event log. Never raises."""
+    try:
+        from src.reports.model import Check
+        from src.reports.producers import emit_generic
+        from src.tools.file_resolver import resolve_workspace_files
+
+        out = f"{res.get('stdout') or ''}\n{res.get('stderr') or ''}"
+        metrics, findings = parse_report(spec, out)
+        files, params = [], {}
+        for a in spec.args:
+            v = values.get(a.name, a.default)
+            if v is None:
+                continue
+            if a.type in ("file", "files"):
+                try:
+                    files += resolve_workspace_files(
+                        workspace, [str(x) for x in (v if isinstance(v, list) else [v])],
+                        exts=a.exts or None)
+                except Exception:
+                    pass
+            else:
+                params[a.name] = v
+        checks = []
+        if spec.report.check_id:
+            # Namespaced by the plugin: a third-party manifest cannot write a
+            # row that reads as the platform's own "lint" or "timing".
+            checks.append(Check(
+                id=f"{plugin.name}.{spec.report.check_id}",
+                label=spec.report.check_label or spec.report.check_id,
+                verdict="pass" if status == "ok" else "fail",
+                detail={"ok": "finished OK", "failed": "reported a failure",
+                        "timeout": f"did not finish within {spec.timeout}s"}[status],
+                source=spec.name,
+            ))
+        return emit_generic(
+            workspace, kind="command", tool=spec.name,
+            plugin=f"{plugin.name}@{plugin.version}",
+            status="passed" if status == "ok" else "failed",
+            note=None if status == "ok" else (
+                f"did not finish within {spec.timeout}s" if status == "timeout"
+                else "the tool reported a failure"),
+            files=files, params=params, checks=checks, metrics=metrics, findings=findings,
+            output_tail=f"$ {command}\n{out.strip()[-3500:]}",
+        )
+    except Exception:
+        return None
 
 
 def _describe(plugin: PluginManifest, spec: CommandToolSpec) -> str:

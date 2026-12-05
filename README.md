@@ -152,7 +152,7 @@ The full pipeline (problem selection, agent run, container grading, and a proven
      │ edit_file      │  │                │  │ retry_pd       │
      │ list_files_tool│  │                │  │ compare_pd_runs│
      │ get_manifest   │  │                │  │ search_logs_tool│
-     │ update_manifest│  │                │  │ generate_report_tool│
+     │ update_manifest│  │                │  │ get_design_report│
      └───────┬────────┘  └───────┬────────┘  └───────┬────────┘
              │                   │                    │
              ▼                   ▼                    ▼

@@ -1,0 +1,188 @@
+"""Input snapshots and freshness.
+
+A run records, at dispatch, the sha256 of each file it consumed. On read we
+compare against today's files and say ``current``, ``stale`` (and why) or
+``unverified``. Freshness is always computed on read and never stored: a
+finished run's record is immutable, the workspace under it is not.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from src.reports.model import InputFile, Inputs, Result
+
+CURRENT = "current"
+STALE = "stale"
+UNVERIFIED = "unverified"
+
+# Kinds whose verdict claims the whole design (see Freshness.of_inputs).
+WHOLE_DESIGN_KINDS = frozenset({"synth", "lint"})
+
+
+def sha256_file(path: str) -> Optional[str]:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def _rel(workspace: str, path: str) -> Optional[str]:
+    """Workspace-relative POSIX path, or None when ``path`` is outside it."""
+    abs_path = path if os.path.isabs(path) else os.path.join(workspace, path)
+    try:
+        rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(workspace))
+    except ValueError:
+        return None
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return None
+    return rel.replace(os.sep, "/")
+
+
+def snapshot_files(workspace: str, paths: Iterable[str],
+                   roles: Optional[Dict[str, str]] = None) -> List[dict]:
+    """``[{path, role, sha256}]`` for files inside the workspace, in order.
+
+    Files outside the workspace (a gate netlist handed in by absolute path
+    always lives under a run directory, which IS inside) are skipped: a path
+    we cannot name relative to the workspace cannot be re-checked later.
+    """
+    out: List[dict] = []
+    seen = set()
+    for p in paths:
+        rel = _rel(workspace, p)
+        if not rel or rel in seen:
+            continue
+        seen.add(rel)
+        out.append({
+            "path": rel,
+            "role": (roles or {}).get(rel),
+            "sha256": sha256_file(os.path.join(workspace, rel)),
+        })
+    return out
+
+
+def manifest_roles(workspace: str) -> Dict[str, str]:
+    """``{path: role}`` from the manifest; {} when it cannot be read."""
+    try:
+        from src.tools import manifest as manifest_mod
+
+        return {f.path: f.role for f in manifest_mod.read_manifest(workspace).files}
+    except Exception:
+        return {}
+
+
+class Freshness:
+    """Freshness of results against the workspace as it is right now.
+
+    One instance per report read: file hashes and the manifest are read once.
+    """
+
+    def __init__(self, workspace: str, roles: Optional[Dict[str, str]] = None):
+        self.workspace = workspace
+        self._hashes: Dict[str, Optional[str]] = {}
+        self.roles = manifest_roles(workspace) if roles is None else roles
+
+    def _now_hash(self, rel: str) -> Optional[str]:
+        if rel not in self._hashes:
+            self._hashes[rel] = sha256_file(os.path.join(self.workspace, rel))
+        return self._hashes[rel]
+
+    def of_inputs(self, inputs: Inputs, whole_design: bool = False) -> Tuple[str, str]:
+        """``(state, reason)`` for one recorded input set.
+
+        ``whole_design``: the run claims to cover the entire design (synthesis,
+        a full lint), so an RTL file that exists now and was not an input makes
+        it stale. A simulation legitimately compiles a subset.
+        """
+        files = inputs.files
+        if files is None:
+            return UNVERIFIED, "this run did not record its input files"
+        if not files:
+            return UNVERIFIED, "this run recorded no input files"
+        changed: List[str] = []
+        unknown = 0
+        for f in files:
+            if f.sha256 is None:
+                unknown += 1
+                continue
+            now = self._now_hash(f.path)
+            if now is None:
+                changed.append(f"{f.path} removed")
+            elif now != f.sha256:
+                changed.append(f"{f.path} changed")
+        if changed:
+            return STALE, _join(changed)
+        had = {f.path for f in files}
+        if whole_design:
+            added = sorted(p for p, role in self.roles.items() if role == "rtl" and p not in had)
+            if added:
+                return STALE, _join([f"{p} was not part of that run" for p in added])
+        if unknown == len(files):
+            return UNVERIFIED, "input files could not be hashed when the run started"
+        return CURRENT, ""
+
+    def of(self, result: Result, by_id: Dict[str, Result],
+           _depth: int = 0) -> Tuple[str, str]:
+        """Freshness of a result, inheriting staleness from its parent.
+
+        A gate-level sim or an STA is about the run that produced the netlist:
+        when that run no longer describes the design, neither does its child.
+        """
+        state, reason = self.of_inputs(
+            result.inputs,
+            whole_design=result.kind in WHOLE_DESIGN_KINDS
+            and all(c.scope == "design" for c in result.checks),
+        )
+        parent = by_id.get(result.parent_id) if result.parent_id else None
+        if parent is None or _depth > 8:
+            return state, reason
+        p_state, p_reason = self.of(parent, by_id, _depth + 1)
+        if p_state == STALE:
+            return STALE, f"{parent.id} is stale ({p_reason})"
+        if state == STALE:
+            return state, reason
+        if p_state == UNVERIFIED and result.kind != "synth":
+            # The child's own inputs may be fine, but what it ran ON is unknown.
+            return UNVERIFIED, f"{parent.id}: {p_reason}"
+        return state, reason
+
+
+def _join(items: List[str], limit: int = 3) -> str:
+    if len(items) <= limit:
+        return ", ".join(items)
+    return ", ".join(items[:limit]) + f" and {len(items) - limit} more"
+
+
+def inputs_from_copies(workspace: str, copies_dir: str,
+                       roles: Dict[str, str]) -> Optional[List[InputFile]]:
+    """Recover an input list for a run that predates recording, from the
+    copies it kept (synthesis ``<run>/inputs/``).
+
+    The copies are flattened to basenames, so a copy is matched to a workspace
+    file only when exactly ONE manifest design file has that basename. Any
+    ambiguity returns None (unverified) rather than a guess.
+    """
+    if not os.path.isdir(copies_dir):
+        return None
+    by_base: Dict[str, List[str]] = {}
+    for p in roles:
+        by_base.setdefault(os.path.basename(p), []).append(p)
+    out: List[InputFile] = []
+    for name in sorted(os.listdir(copies_dir)):
+        src = os.path.join(copies_dir, name)
+        if not os.path.isfile(src):
+            continue
+        if name == "constraints.sdc" or name.endswith("_spec.yaml"):
+            continue  # generated by the run, not a workspace input
+        matches = by_base.get(name, [])
+        if len(matches) != 1:
+            return None
+        out.append(InputFile(path=matches[0], role=roles.get(matches[0]),
+                             sha256=sha256_file(src)))
+    return out or None

@@ -285,7 +285,6 @@ def _synth_to_run(workspace: str, item: Dict[str, Any]) -> Dict[str, Any]:
         "platform": item.get("platform"),
         "elapsedSec": item.get("elapsed_sec"),
         "ppa": ppa,
-        "reportAvailable": item.get("report_available", False),
         "autoChecks": item.get("auto_checks"),
         # Failing stage + reason (F12) so a failed run card can name the stage
         # and one-line cause without opening logs. Absent → null.
@@ -429,32 +428,6 @@ def _snapshot_code(workspace: str, manifest: Optional[manifest_mod.DesignManifes
                 "language": "systemverilog" if rel.endswith((".sv", ".svh")) else "verilog",
             })
     return out
-
-
-def _snapshot_report(workspace: str) -> Optional[Dict[str, Any]]:
-    """Latest available report as {filename, content, run_id} — same as GET /report."""
-    run_dir = get_run_dir(workspace, None)
-    report_path = None
-    run_id = None
-    if run_dir:
-        candidate = os.path.join(run_dir, "design_report.md")
-        if os.path.exists(candidate):
-            report_path, run_id = candidate, os.path.basename(run_dir)
-    if not report_path:
-        loose = sorted(
-            [f for f in os.listdir(workspace) if f.endswith("_report.md")],
-            key=lambda x: os.path.getmtime(os.path.join(workspace, x)),
-            reverse=True,
-        )
-        if loose:
-            report_path = os.path.join(workspace, loose[0])
-    if not report_path:
-        return None
-    with open(report_path, "r", encoding="utf-8", errors="ignore") as f:
-        content = f.read()
-    # Field name must match the frontend ReportData shape (run_id), same as the
-    # /report endpoint's ReportResponse — NOT runId.
-    return {"filename": os.path.basename(report_path), "content": content, "run_id": run_id}
 
 
 def build_actions_router(
@@ -746,15 +719,21 @@ def build_actions_router(
                 scope_modules = scope_modules - manifest_mod.modules_defined_by(workspace, manifest, widened)
             warnings, errors, by_file = _split_lint_diagnostics(result.get("diagnostics") or [])
             passed = bool(result.get("success"))
+            # Same record the agent's linter_tool leaves (src/reports): the
+            # Lint button and the tool are one run kind in the report.
+            from src.reports.producers import emit_lint
+            record_id = emit_lint(workspace, result, rel_files, manifest_files)
             _ui_log_result(
                 workspace, session_id, "linter_tool", call_id,
                 {"status": "passed" if passed else "failed", "engine": result.get("engine"),
                  "warnings": len(warnings), "errors": len(errors), "notes": notes,
-                 "scopeModules": sorted(scope_modules), "filesRead": result.get("filesRead")},
+                 "scopeModules": sorted(scope_modules), "filesRead": result.get("filesRead"),
+                 "recordId": record_id},
                 ok=passed,
             )
             return {
                 "empty": False,
+                "recordId": record_id,
                 "result": result,
                 "files": rel_files,
                 "warnings": warnings,
@@ -795,6 +774,8 @@ def build_actions_router(
             # Same channel simulate/synthesize use: honest notes about what a
             # file override changed (which manifest files it left out).
             "manifestWarnings": out["notes"],
+            # The report record of this lint (GET runs/{id}/report).
+            "recordId": out.get("recordId"),
         })
 
     # ---- Simulate (sync, isolated run) -------------------------------------
@@ -1087,7 +1068,6 @@ def build_actions_router(
                 "files": _snapshot_files(workspace, roles, manifest.ignore),
                 "spec": _snapshot_spec(workspace, manifest.ignore),
                 "code": _snapshot_code(workspace, manifest),
-                "report": _snapshot_report(workspace),
                 "synthesisRuns": list(list_synthesis_runs(workspace)),
                 # v2 additions — same shapes as GET /activity and GET /dir, so
                 # the first paint of the Activity dock and file tree costs no
@@ -1208,6 +1188,37 @@ def build_actions_router(
             "currentStage": status.get("current_stage"),
             "ppa": ppa,
         }})
+
+    @router.get("/runs/{run_id}/report")
+    async def get_run_report(session_id: str, run_id: str, identity=Depends(get_identity)):
+        """One run's report record + freshness (src/reports). Any run kind:
+        synthesis, simulation, STA (``synth_0003.sta_0001``) or an event-backed
+        record (``lint-3fa9c2e1``). Read-only. Registered BEFORE ``/report``:
+        the router's ``{session_id:path}`` is greedy."""
+        from src.reports.design_report import run_report
+        from src.reports.model import ID_RE
+
+        uid = require_owned(session_id, identity)
+        workspace = await require_workspace(session_id)
+        if not ID_RE.match(run_id):
+            _err("invalid_run_id", f"'{run_id}' is not a run or record id.", status=400)
+        payload = await run_scoped(
+            session_id, workspace, lambda: run_report(workspace, run_id), _uid=uid, _id=identity)
+        if payload is None:
+            _err("not_found", f"Run {run_id} not found.", status=404)
+        return _ok(payload)
+
+    @router.get("/report")
+    async def get_design_report(session_id: str, identity=Depends(get_identity)):
+        """The design report: newest real verdict per check, each with its run
+        and freshness. Computed on read; nothing is stored or generated."""
+        from src.reports.design_report import design_report
+
+        uid = require_owned(session_id, identity)
+        workspace = await require_workspace(session_id)
+        report = await run_scoped(
+            session_id, workspace, lambda: design_report(workspace), _uid=uid, _id=identity)
+        return _ok({"report": report})
 
     @router.get("/runs/{run_id}/status")
     async def get_run_status(session_id: str, run_id: str, identity=Depends(get_identity)):

@@ -1,0 +1,253 @@
+"""The design report: where a design stands, computed on read.
+
+One row per check, taken from the newest run that gave a real verdict about
+the whole design, each naming its run and whether that run still describes
+today's files. There is deliberately NO overall verdict: a session has many
+runs, and a roll-up of them is ambiguous (invariant 4).
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from src.reports import adapters, inputs as inputs_mod, record as record_mod
+from src.reports.model import Check, Result
+
+# Rows shown as "not run" before anything has produced them. Everything else
+# appears once it has run. (label, id)
+CORE_CHECKS: List[Tuple[str, str]] = [
+    ("lint", "Lint"),
+    ("sim.rtl", "RTL sim"),
+    ("timing", "Timing"),
+    ("signoff", "Signoff"),
+    ("sim.gate", "Gate sim"),
+]
+_REAL = ("pass", "fail", "warn")
+MAX_RECORDS = 60
+
+
+def parse_ts(value: Any) -> Optional[datetime]:
+    """ISO timestamp -> aware UTC. A naive value is UTC, never local time."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _when(r: Result) -> datetime:
+    return parse_ts(r.finished_at) or parse_ts(r.started_at) or datetime.min.replace(tzinfo=timezone.utc)
+
+
+def collect_results(workspace: str, detail_id: Optional[str] = None) -> List[Result]:
+    """Every result in the workspace: synthesis, simulation and STA runs
+    (adapted) plus event-backed records. Unreadable runs are skipped."""
+    from src.tools.sim_manager import list_sim_runs
+    from src.tools.synthesis_manager import list_synthesis_runs
+
+    roles = inputs_mod.manifest_roles(workspace)
+    out: List[Result] = []
+    try:
+        synth_items = list_synthesis_runs(workspace)
+    except Exception:
+        synth_items = []
+    for item in synth_items:
+        run_id = item.get("run_id")
+        r = adapters.synth_result(workspace, item, roles, detail=(run_id == detail_id))
+        if r is None:
+            continue
+        out.append(r)
+        for sta_id in adapters.list_sta_ids(os.path.join(workspace, "synth_runs", run_id)):
+            sta = adapters.sta_result(workspace, run_id, sta_id)
+            if sta is not None:
+                out.append(sta)
+    try:
+        sims = list_sim_runs(workspace)
+    except Exception:
+        sims = []
+    for run in sims:
+        r = adapters.sim_result(workspace, run)
+        if r is not None:
+            out.append(r)
+    seen = {r.id for r in out}
+    for r in record_mod.read_records(workspace):
+        if r.id not in seen:
+            seen.add(r.id)
+            out.append(r)
+    return out
+
+
+def read_result(workspace: str, result_id: str) -> Optional[Result]:
+    """One result by id, with steps and artifacts. None when it does not exist."""
+    for r in collect_results(workspace, detail_id=result_id):
+        if r.id == result_id:
+            return r
+    return None
+
+
+def _brief(r: Result) -> Dict[str, Any]:
+    return {"id": r.id, "kind": r.kind, "tool": r.tool, "plugin": r.plugin,
+            "status": r.status, "finished_at": r.finished_at or r.started_at,
+            "note": r.note}
+
+
+def _design_info(workspace: str) -> Dict[str, Any]:
+    info: Dict[str, Any] = {"top": None, "platform": None, "file_count": 0, "files_changed_at": None}
+    try:
+        from src.tools import manifest as manifest_mod
+
+        m = manifest_mod.read_manifest(workspace)
+    except Exception:
+        return info
+    design = [f.path for f in m.files if f.role in ("rtl", "include", "sdc")]
+    newest = 0.0
+    for rel in design:
+        try:
+            newest = max(newest, os.path.getmtime(os.path.join(workspace, rel)))
+        except OSError:
+            pass
+    info.update(
+        top=m.synthTop or None, platform=m.platform or None, file_count=len(design),
+        files_changed_at=datetime.fromtimestamp(newest, timezone.utc).isoformat() if newest else None,
+    )
+    return info
+
+
+def _rows(results: List[Result], fresh: inputs_mod.Freshness,
+          by_id: Dict[str, Result]) -> List[Dict[str, Any]]:
+    groups: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
+    for r in results:
+        if r.status not in ("passed", "failed"):
+            continue
+        for c in r.checks:
+            if c.scope != "design":
+                continue
+            groups.setdefault((c.id, c.subject), []).append((r, c))
+    rows: List[Dict[str, Any]] = []
+    for (cid, subject), cands in groups.items():
+        cands.sort(key=lambda rc: _when(rc[0]), reverse=True)
+        chosen = next((rc for rc in cands if rc[1].verdict in _REAL), cands[0])
+        r, c = chosen
+        # A newer run that reached this check and gave no verdict does not
+        # replace a real one; it is said out loud under the row.
+        notes = [f"{nr.id}: no verdict ({nc.detail})" if nc.detail else f"{nr.id}: no verdict"
+                 for nr, nc in cands if _when(nr) > _when(r) and nc.verdict == "none"][:3]
+        state, reason = fresh.of(r, by_id)
+        rows.append({
+            "id": cid, "label": c.label, "subject": subject, "verdict": c.verdict,
+            "detail": c.detail, "source": c.source,
+            "run_id": r.id, "kind": r.kind, "finished_at": r.finished_at or r.started_at,
+            "freshness": state, "freshness_reason": reason, "newer": notes,
+        })
+    core_order = {cid: i for i, (cid, _) in enumerate(CORE_CHECKS)}
+    rows.sort(key=lambda row: (core_order.get(row["id"], len(core_order)), row["id"], row["subject"] or ""))
+    return rows
+
+
+def _metrics(results: List[Result], fresh: inputs_mod.Freshness,
+             by_id: Dict[str, Result]) -> Optional[Dict[str, Any]]:
+    synths = sorted((r for r in results if r.kind == "synth" and r.status in ("passed", "failed") and r.metrics),
+                    key=_when, reverse=True)
+    if not synths:
+        return None
+    cur = synths[0]
+    base = by_id.get(cur.parent_id) if cur.parent_id else None
+    if base is None or not base.metrics:
+        base = synths[1] if len(synths) > 1 else None
+    items: List[Dict[str, Any]] = []
+    for m in cur.metrics:
+        row = m.model_dump()
+        prev = base.metric(m.id) if base else None
+        if prev is not None:
+            delta = m.value - prev.value
+            row["delta"] = delta
+            row["delta_pct"] = (delta / abs(prev.value) * 100.0) if prev.value else None
+            if m.better and delta != 0:
+                row["improved"] = (delta < 0) == (m.better == "lower")
+        items.append(row)
+    state, reason = fresh.of(cur, by_id)
+    return {"run_id": cur.id, "baseline_run_id": base.id if base else None,
+            "freshness": state, "freshness_reason": reason, "items": items}
+
+
+def _spec_rows(metrics: Optional[Dict[str, Any]], by_id: Dict[str, Result]) -> List[Dict[str, Any]]:
+    """Targets the run was actually given, against what it measured. Today
+    that is the clock period; a spec states nothing else measurable."""
+    if not metrics:
+        return []
+    run = by_id.get(metrics["run_id"])
+    if run is None:
+        return []
+    target = run.inputs.params.get("clock_period_ns")
+    if not isinstance(target, (int, float)) or isinstance(target, bool):
+        return []
+    measured = run.metric("min_period")
+    slack = run.metric("worst_slack")
+    value = measured.value if measured else (float(target) - slack.value if slack else None)
+    if value is None:
+        return []
+    timing = run.check("timing")
+    return [{
+        "id": "clock_period", "label": "Clock period", "target": float(target),
+        "measured": value, "unit": "ns",
+        "derived": measured is None,   # target - slack, not read from a report
+        "qualifier": (measured or slack).qualifier,
+        "verdict": timing.verdict if timing else "none",
+        "run_id": run.id, "freshness": metrics["freshness"],
+    }]
+
+
+def design_report(workspace: str) -> Dict[str, Any]:
+    results = collect_results(workspace)
+    by_id = {r.id: r for r in results}
+    fresh = inputs_mod.Freshness(workspace)
+    rows = _rows(results, fresh, by_id)
+    have = {row["id"] for row in rows}
+    metrics = _metrics(results, fresh, by_id)
+    records = sorted(results, key=_when, reverse=True)
+    return {
+        "schema_version": 1,
+        "design": _design_info(workspace),
+        "checks": rows,
+        "not_run": [{"id": cid, "label": label} for cid, label in CORE_CHECKS if cid not in have],
+        "in_flight": [_brief(r) for r in results if r.status == "running"],
+        "spec": _spec_rows(metrics, by_id),
+        "metrics": metrics,
+        "records": [_brief(r) for r in records[:MAX_RECORDS]],
+        "record_count": len(records),
+    }
+
+
+def run_report(workspace: str, result_id: str) -> Optional[Dict[str, Any]]:
+    """One result plus its freshness and, for a synthesis run, deltas against
+    its parent (else the previous synthesis run)."""
+    results = collect_results(workspace, detail_id=result_id)
+    by_id = {r.id: r for r in results}
+    r = by_id.get(result_id)
+    if r is None:
+        return None
+    fresh = inputs_mod.Freshness(workspace)
+    state, reason = fresh.of(r, by_id)
+    payload: Dict[str, Any] = {"result": r.model_dump(), "freshness": state,
+                               "freshness_reason": reason, "baseline_run_id": None}
+    if r.kind == "synth" and r.metrics:
+        base = by_id.get(r.parent_id) if r.parent_id else None
+        if base is None or not base.metrics:
+            older = sorted((x for x in results if x.kind == "synth" and x.metrics and _when(x) < _when(r)),
+                           key=_when, reverse=True)
+            base = older[0] if older else None
+        if base is not None:
+            payload["baseline_run_id"] = base.id
+            for row in payload["result"]["metrics"]:
+                prev = base.metric(row["id"])
+                if prev is None:
+                    continue
+                delta = row["value"] - prev.value
+                row["delta"] = delta
+                row["delta_pct"] = (delta / abs(prev.value) * 100.0) if prev.value else None
+                if row.get("better") and delta != 0:
+                    row["improved"] = (delta < 0) == (row["better"] == "lower")
+    return payload

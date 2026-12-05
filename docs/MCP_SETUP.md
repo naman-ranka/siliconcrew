@@ -205,7 +205,6 @@ workspace/default/
 ├── counter_4bit_tb.v
 ├── waveform.vcd
 ├── constraints.sdc
-├── counter_4bit_report.md
 └── orfs_results/
     └── sky130hd/
         └── counter_4bit/
@@ -260,7 +259,8 @@ needs before any session exists.
 - `search_logs_tool` - Search synthesis logs
 
 ### Reporting (1 tool)
-- `generate_report_tool` - Create final report
+- `get_design_report` - Where the design stands (computed on read)
+- `get_run_report` - One run's checks, metrics, findings and artifacts
 
 ### Hidden by default (4 tools)
 `schematic_tool` (SVG netlist), `build_interactive_sim` (browser dashboard),
@@ -293,7 +293,7 @@ I'll design a 2-bit counter following the expert workflow.
 [Calls linter_tool on testbench]
 [Calls run_simulation]
 [If pass: calls synthesis_tool]
-[Calls generate_report_tool]
+[Calls get_design_report]
 ```
 
 All following the **exact best practices from SYSTEM_PROMPT**!

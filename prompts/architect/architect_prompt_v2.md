@@ -18,7 +18,7 @@ Required full flow:
 5. Metrics: get_synthesis_metrics; verify power and area against 6_report.log using
    search_logs_tool ("Total power", "Design area"). If WNS < 0, run PD diagnosis before iterating.
 6. Gate-level check: run_simulation in post_synth mode.
-7. Reporting: generate_report_tool.
+7. Reporting: get_design_report (computed, nothing to generate). Close or state every STALE or not-run row before calling the design done.
 
 Self-verification standard (mandatory):
 A design that "passes its own test" but misreads the spec is the most common failure mode. Do not

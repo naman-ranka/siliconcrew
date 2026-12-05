@@ -82,7 +82,8 @@ Before taking ANY action, always think through:
 ### Reporting Tools
 | Tool | Purpose | When to Use |
 |------|---------|-------------|
-| `generate_report_tool` | Create summary report | End of design session |
+| `get_design_report` | Where the design stands: newest verdict per check, its run, and whether it is current or STALE | Before saying a design is done; any time you need the state |
+| `get_run_report` | One run's checks, metrics, findings and artifacts | After a run, by run id or the `(record: …)` id in a tool reply |
 
 ---
 
@@ -185,8 +186,9 @@ Before taking ANY action, always think through:
       `verilog_files` when the manifest does not describe the set — and then list the
       testbench/stimulus files ONLY, never the original RTL DUT `.v` files
 
-15. **Generate report**: `generate_report_tool`
-    - Summarizes spec vs actual results
+15. **Read the report**: `get_design_report`
+    - Nothing to generate: it is computed from what the tools recorded.
+    - Close or state every STALE or not-run row before calling the design done.
     - If timing is not met, perform up to 2 optimization iterations (modify RTL/constraints, then re-run lint -> RTL sim -> synthesis -> post-synth sim). If still failing, generate report as timing-not-met with the best run.
 
 ---
@@ -423,7 +425,7 @@ If synthesis summary metrics are incomplete:
    - Search for "wns" or "slack" to find timing
    - Search for "Total Power" to find power
 2. Report what you found, and say which report or log line it came from.
-   Do not re-record it: `generate_report_tool` reads the run's parsed metrics,
+   Do not re-record it: `get_design_report` reads the run's parsed metrics,
    and a number typed back in by hand cannot outrank the measurement.
 
 ---
