@@ -155,7 +155,20 @@ export function WaveformViewer({ data: dataProp, runId: runIdProp }: WaveformVie
       if (!map.has(scope)) map.set(scope, []);
       map.get(scope)!.push(s);
     }
-    return Array.from(map.entries()).filter(([, sigs]) => sigs.length > 0);
+    // Within each scope, signals that change come first and signals that hold
+    // one value for the whole sim (parameters, localparams, tied nets) sink to
+    // the bottom, each part keeping the API's order. A testbench's coverage-bin
+    // constants otherwise fill the first screen and push clk/data off it.
+    const isConstant = (s: WaveformSignal) => {
+      const v = s.valuesStr ?? s.values.map(String);
+      return v.every((x) => x === v[0]);
+    };
+    return Array.from(map.entries())
+      .filter(([, sigs]) => sigs.length > 0)
+      .map(([scope, sigs]) => [
+        scope,
+        [...sigs.filter((s) => !isConstant(s)), ...sigs.filter(isConstant)],
+      ] as [string, WaveformSignal[]]);
   }, [waveformData]);
 
   // Parse the testbench's failure line ("y=251 expected 5 …") so we can flag the

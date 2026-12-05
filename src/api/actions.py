@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from src.api.activity import read_activity
 from src.api import workspace_fs
 from src.api import tool_catalog
+from src.utils.actor_context import actor_scope, set_tool_call_id
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.session_context import SessionContext, current_session_id, session_scope
 from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir, is_within
@@ -158,6 +159,9 @@ def _ui_log_call(workspace: str, session_id: str, tool: str, arguments: Dict[str
         log_tool_call(workspace, session_id, "ui", tool, arguments, tool_call_id=call_id)
     except Exception:
         pass
+    # A record the tool emits names this call. Callers run inside run_scoped's
+    # worker thread, whose context is a per-call copy: nothing leaks.
+    set_tool_call_id(call_id)
     return call_id
 
 
@@ -285,7 +289,6 @@ def _synth_to_run(workspace: str, item: Dict[str, Any]) -> Dict[str, Any]:
         "platform": item.get("platform"),
         "elapsedSec": item.get("elapsed_sec"),
         "ppa": ppa,
-        "reportAvailable": item.get("report_available", False),
         "autoChecks": item.get("auto_checks"),
         # Failing stage + reason (F12) so a failed run card can name the stage
         # and one-line cause without opening logs. Absent → null.
@@ -431,32 +434,6 @@ def _snapshot_code(workspace: str, manifest: Optional[manifest_mod.DesignManifes
     return out
 
 
-def _snapshot_report(workspace: str) -> Optional[Dict[str, Any]]:
-    """Latest available report as {filename, content, run_id} — same as GET /report."""
-    run_dir = get_run_dir(workspace, None)
-    report_path = None
-    run_id = None
-    if run_dir:
-        candidate = os.path.join(run_dir, "design_report.md")
-        if os.path.exists(candidate):
-            report_path, run_id = candidate, os.path.basename(run_dir)
-    if not report_path:
-        loose = sorted(
-            [f for f in os.listdir(workspace) if f.endswith("_report.md")],
-            key=lambda x: os.path.getmtime(os.path.join(workspace, x)),
-            reverse=True,
-        )
-        if loose:
-            report_path = os.path.join(workspace, loose[0])
-    if not report_path:
-        return None
-    with open(report_path, "r", encoding="utf-8", errors="ignore") as f:
-        content = f.read()
-    # Field name must match the frontend ReportData shape (run_id), same as the
-    # /report endpoint's ReportResponse — NOT runId.
-    return {"filename": os.path.basename(report_path), "content": content, "run_id": run_id}
-
-
 def build_actions_router(
     resolve_workspace: WorkspaceResolver,
     *,
@@ -524,7 +501,9 @@ def build_actions_router(
         )
 
         def runner():
-            with session_scope(ctx):
+            # A REST call is the user's gesture (the UI is the only REST
+            # client that acts): report notes read their author from here.
+            with session_scope(ctx), actor_scope("user", None, "rest"):
                 return fn(*args, **kwargs)
 
         try:
@@ -558,6 +537,9 @@ def build_actions_router(
             # Role validation lives in write_manifest (so every caller is covered);
             # here it just becomes a 400 instead of a 500.
             _err("invalid_role", str(exc), status=400)
+        except manifest_mod.ManifestUnreadable as exc:
+            # The file on disk could not be read: nothing was saved over it.
+            _err("manifest_unreadable", str(exc), status=409)
         return _ok({"manifest": manifest.model_dump()})
 
     @router.post("/files")
@@ -617,6 +599,11 @@ def build_actions_router(
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
             if in_git_dir(workspace, dest):
                 _err("invalid_path", GIT_DIR_REFUSAL, status=400)
+            try:
+                file_ops.refuse_unsafe_name(name)
+                file_ops.refuse_platform_file(workspace, os.path.relpath(dest, workspace))
+            except ValueError as exc:
+                _err("protected_file", str(exc), status=400)
             planned.append((upload, dest))
 
         saved: List[str] = []
@@ -750,15 +737,21 @@ def build_actions_router(
                 scope_modules = scope_modules - manifest_mod.modules_defined_by(workspace, manifest, widened)
             warnings, errors, by_file = _split_lint_diagnostics(result.get("diagnostics") or [])
             passed = bool(result.get("success"))
+            # Same record the agent's linter_tool leaves (src/reports): the
+            # Lint button and the tool are one run kind in the report.
+            from src.reports.producers import emit_lint
+            record_id = emit_lint(workspace, result, rel_files, manifest_files)
             _ui_log_result(
                 workspace, session_id, "linter_tool", call_id,
                 {"status": "passed" if passed else "failed", "engine": result.get("engine"),
                  "warnings": len(warnings), "errors": len(errors), "notes": notes,
-                 "scopeModules": sorted(scope_modules), "filesRead": result.get("filesRead")},
+                 "scopeModules": sorted(scope_modules), "filesRead": result.get("filesRead"),
+                 "recordId": record_id},
                 ok=passed,
             )
             return {
                 "empty": False,
+                "recordId": record_id,
                 "result": result,
                 "files": rel_files,
                 "warnings": warnings,
@@ -799,6 +792,8 @@ def build_actions_router(
             # Same channel simulate/synthesize use: honest notes about what a
             # file override changed (which manifest files it left out).
             "manifestWarnings": out["notes"],
+            # The report record of this lint (GET runs/{id}/report).
+            "recordId": out.get("recordId"),
         })
 
     # ---- Simulate (sync, isolated run) -------------------------------------
@@ -1061,6 +1056,15 @@ def build_actions_router(
             return {"result": parsed}
 
         out = await run_scoped(session_id, workspace, work, _uid=uid, _id=identity, mutates=flags["mutates"])
+        if not flags["mutates"]:
+            # A read-only tool still appended its call/result events, and a
+            # verdict tool (linter_tool) its report record, to the event log on
+            # local scratch. Hosted: let them ride the background flush, as MCP
+            # does, instead of waiting for the next mutating call (an instance
+            # recycle would otherwise drop them). Self-host: a no-op.
+            from src.platform_engines.workspace_flusher import get_workspace_flusher
+
+            get_workspace_flusher().mark_dirty(session_id)
         if "argError" in out:
             exc = out["argError"]
             _err("invalid_arguments", str(exc), details={"fields": exc.details}, status=400)
@@ -1091,7 +1095,6 @@ def build_actions_router(
                 "files": _snapshot_files(workspace, roles, manifest.ignore),
                 "spec": _snapshot_spec(workspace, manifest.ignore),
                 "code": _snapshot_code(workspace, manifest),
-                "report": _snapshot_report(workspace),
                 "synthesisRuns": list(list_synthesis_runs(workspace)),
                 # v2 additions — same shapes as GET /activity and GET /dir, so
                 # the first paint of the Activity dock and file tree costs no
@@ -1212,6 +1215,37 @@ def build_actions_router(
             "currentStage": status.get("current_stage"),
             "ppa": ppa,
         }})
+
+    @router.get("/runs/{run_id}/report")
+    async def get_run_report(session_id: str, run_id: str, identity=Depends(get_identity)):
+        """One run's report record + freshness (src/reports). Any run kind:
+        synthesis, simulation, STA (``synth_0003.sta_0001``) or an event-backed
+        record (``lint-3fa9c2e1``). Read-only. Registered BEFORE ``/report``:
+        the router's ``{session_id:path}`` is greedy."""
+        from src.reports.design_report import run_report
+        from src.reports.model import ID_RE
+
+        uid = require_owned(session_id, identity)
+        workspace = await require_workspace(session_id)
+        if not ID_RE.match(run_id):
+            _err("invalid_run_id", f"'{run_id}' is not a run or record id.", status=400)
+        payload = await run_scoped(
+            session_id, workspace, lambda: run_report(workspace, run_id), _uid=uid, _id=identity)
+        if payload is None:
+            _err("not_found", f"Run {run_id} not found.", status=404)
+        return _ok(payload)
+
+    @router.get("/report")
+    async def get_design_report(session_id: str, identity=Depends(get_identity)):
+        """The design report: newest real verdict per check, each with its run
+        and freshness. Computed on read; nothing is stored or generated."""
+        from src.reports.design_report import design_report
+
+        uid = require_owned(session_id, identity)
+        workspace = await require_workspace(session_id)
+        report = await run_scoped(
+            session_id, workspace, lambda: design_report(workspace), _uid=uid, _id=identity)
+        return _ok({"report": report})
 
     @router.get("/runs/{run_id}/status")
     async def get_run_status(session_id: str, run_id: str, identity=Depends(get_identity)):

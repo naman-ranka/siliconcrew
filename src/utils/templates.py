@@ -18,6 +18,10 @@ identity or absolute paths into state a tool consumes:
   (``run_simulation`` does ``os.path.exists`` on it), so the fork re-derives it
   against the copied run dir. [A2]
 
+* ``report_notes.jsonl`` — the template author's USER notes are re-attributed
+  to actor ``unknown`` (surface ``template``); verbatim they would read as
+  "You" to the forking user. Agent notes stay as written.
+
 Historical evidence (``attempt_events.jsonl``, ``completion.event`` markers,
 ``docker_*`` log tails) is copied VERBATIM — it is the trajectory the showcase
 exists to display, and the copied terminal status + completion markers keep old
@@ -331,6 +335,37 @@ def _rewrite_run_meta_netlists(ws: str) -> None:
                 pass
 
 
+def _reattribute_template_notes(ws: str) -> None:
+    """Report notes in a fork: the template author's USER notes become actor
+    ``unknown`` with surface ``template``. Copied verbatim (like the event log)
+    they would read as "You" in the forking user's workspace, which is false;
+    the agent's notes stay the agent's (an agent did write them). Tombstones
+    move with their notes so a removed note stays removed."""
+    path = os.path.join(ws, "report_notes.jsonl")
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            out.append(line)  # skipped on read anyway; never rewritten into something else
+            continue
+        if isinstance(entry, dict) and (entry.get("actor_kind") == "user"
+                                        or (entry.get("author") or {}).get("actor") == "user"):
+            entry["actor_kind"] = "unknown"
+            entry["author"] = {"actor": "unknown", "surface": "template"}
+            line = json.dumps(entry)
+        out.append(line)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("".join(x + "\n" for x in out))
+
+
 def _write_provenance(ws: str, template_id: str, name: str) -> dict:
     """Stamp ``.source_template.json`` — read by the workbench provenance chip.
 
@@ -483,6 +518,7 @@ def fork_from_template(
         )
         _clear_manifest_session_id(dst_ws)
         _rewrite_run_meta_netlists(dst_ws)
+        _reattribute_template_notes(dst_ws)
         provenance = _write_provenance(dst_ws, template_ref, name)
         # Durable copy for the "forked from" chip on hosted list endpoints (D8).
         try:
@@ -555,7 +591,8 @@ def _sanitize_exported_workspace(ws: str, redact_paths: Optional[List[str]] = No
     # Actor event logs are copied verbatim (they ARE the trajectory), but their
     # tool arguments/results can carry absolute host paths — redact those too.
     if redactions:
-        for log_name in ("attempt_events.jsonl", "attempt_log.json"):
+        # Report notes too: their bodies and evidence paths can name host paths.
+        for log_name in ("attempt_events.jsonl", "attempt_log.json", "report_notes.jsonl"):
             log_path = os.path.join(ws, log_name)
             if not os.path.isfile(log_path):
                 continue

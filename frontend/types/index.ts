@@ -178,14 +178,247 @@ export interface SynthesisRun {
   elapsed_sec: number | null;
   summary_metrics: Record<string, unknown> | null;
   auto_checks: Record<string, unknown> | null;
-  report_available: boolean;
-  report_filename: string | null;
+  current_stage?: string | null;
+  check_notes?: string | null;
 }
 
-export interface ReportData {
-  filename: string;
-  content: string;
-  run_id: string | null;
+// --- Reports (mirrors src/reports/model.py + design_report.py) ---------------
+// A report is computed on read: one Result record per tool run, and a design
+// report that picks the newest real verdict per check. Nothing is stored.
+
+export type ResultStatus = "running" | "passed" | "failed" | "error";
+/** `none` = the check ran and gave no verdict; `detail` says why. Never a pass. */
+export type Verdict = "pass" | "fail" | "warn" | "none";
+export type CheckScope = "design" | "partial";
+export type Freshness = "current" | "stale" | "unverified";
+
+export interface ReportStep {
+  id: string;
+  label: string;
+  /** pending | running | passed | failed | skipped */
+  status: string;
+  elapsed_sec?: number | null;
+}
+
+export interface ReportCheck {
+  id: string;
+  label: string;
+  subject?: string | null;
+  scope?: CheckScope;
+  verdict: Verdict;
+  detail: string;
+  source?: string | null;
+}
+
+export interface ReportMetric {
+  id: string;
+  label: string;
+  value: number;
+  unit: string;
+  better?: "lower" | "higher" | null;
+  qualifier?: string | null;
+  source?: string | null;
+  // Present only when a baseline run has the same metric.
+  delta?: number;
+  delta_pct?: number | null;
+  improved?: boolean;
+}
+
+export interface ReportFinding {
+  severity: "error" | "warning" | "info";
+  message: string;
+  file?: string | null;
+  line?: number | null;
+  code?: string | null;
+}
+
+export interface ReportArtifactRef {
+  /** waveform | layout | netlist | report | log | data | image | run */
+  role: string;
+  label: string;
+  /** Workspace-relative path, or a record id when role === "run". */
+  path: string;
+}
+
+export interface ResultInputFile {
+  path: string;
+  role?: string | null;
+  sha256?: string | null;
+}
+
+export interface Result {
+  schema_version: number;
+  id: string;
+  kind: string;
+  tool: string;
+  plugin?: string | null;
+  status: ResultStatus;
+  started_at?: string | null;
+  finished_at?: string | null;
+  elapsed_sec?: number | null;
+  parent_id?: string | null;
+  note?: string | null;
+  inputs?: {
+    top?: string | null;
+    /** null = this run recorded no input list; [] = recorded, none. */
+    files?: ResultInputFile[] | null;
+    params?: Record<string, unknown>;
+  };
+  steps: ReportStep[];
+  checks: ReportCheck[];
+  metrics: ReportMetric[];
+  findings: { total: number; items: ReportFinding[] };
+  artifacts: ReportArtifactRef[];
+  output_tail?: string | null;
+}
+
+/** GET /runs/{run_id}/report */
+export interface RunReport {
+  result: Result;
+  freshness: Freshness;
+  freshness_reason: string;
+  baseline_run_id: string | null;
+  /** Notes anchored to this record (Phase 2). Absent on older backends. */
+  notes?: ReportNote[];
+}
+
+export interface DesignReportCheckRow {
+  id: string;
+  label: string;
+  subject: string | null;
+  verdict: Verdict;
+  detail: string;
+  source: string | null;
+  run_id: string;
+  kind: string;
+  finished_at: string | null;
+  /** null = the check never ran (e.g. skipped): there is nothing to be fresh. */
+  freshness: Freshness | null;
+  freshness_reason: string | null;
+  /** The file-level cause behind a stale row, shared with the children that
+   *  inherit it (the banner groups by it); older backends omit it. */
+  freshness_root_reason?: string | null;
+  /** Newer runs that reached this check and gave no verdict. */
+  newer: string[];
+  /** Real verdicts of older synthesis runs (or their re-times) that no longer
+   *  describe the newest netlist; older backends omit it. */
+  earlier?: string[];
+}
+
+export interface RecordBrief {
+  id: string;
+  kind: string;
+  tool: string;
+  plugin: string | null;
+  status: ResultStatus;
+  finished_at: string | null;
+  note: string | null;
+}
+
+export interface DesignReportSpecRow {
+  id: string;
+  label: string;
+  target: number;
+  measured: number;
+  unit: string;
+  /** true = target - slack, not read from a report. */
+  derived: boolean;
+  /** What `measured` is ("min period" / "target minus slack"); newer backends. */
+  measured_label?: string | null;
+  qualifier: string | null;
+  verdict: Verdict;
+  run_id: string;
+  freshness: Freshness | null;
+  /** Not sent by every backend: the view falls back to its run's reason. */
+  freshness_reason?: string | null;
+}
+
+/** GET /report — deliberately carries NO overall verdict (invariant 4). */
+export interface DesignReport {
+  schema_version: number;
+  design: {
+    top: string | null;
+    platform: string | null;
+    file_count: number;
+    files_changed_at: string | null;
+  };
+  checks: DesignReportCheckRow[];
+  not_run: { id: string; label: string }[];
+  in_flight: RecordBrief[];
+  spec: DesignReportSpecRow[];
+  metrics: {
+    run_id: string;
+    baseline_run_id: string | null;
+    freshness: Freshness;
+    freshness_reason: string;
+    freshness_root_reason?: string | null;
+    items: ReportMetric[];
+  } | null;
+  records: RecordBrief[];
+  record_count: number;
+  /** Agent / user notes (Phase 2). Absent on backends without notes. */
+  notes?: ReportNote[];
+}
+
+// --- Report notes (the agent's and the user's voice; never a measurement) ---
+export type ReportNoteKind = "summary" | "analysis" | "risk" | "recommendation" | "question";
+export type NoteActor = "agent" | "user" | "mcp" | "unknown";
+
+export interface ReportNoteEvidence {
+  ref?: string;
+  file?: string;
+  line?: number;
+  state_at_write: string;
+  state_now: string;
+}
+
+/** A token's value as the backend resolved it at read time. */
+export type ResolvedRef =
+  | {
+      type: "metric";
+      run_id: string;
+      id: string;
+      label: string;
+      value: number;
+      unit: string;
+      qualifier?: string | null;
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | {
+      type: "check";
+      run_id: string;
+      id: string;
+      label: string;
+      verdict: Verdict;
+      detail: string;
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | {
+      type: "metrics" | "checks" | "findings";
+      run_id: string;
+      items: unknown[];
+      freshness: Freshness | null;
+      available: boolean;
+    }
+  | { type: "file"; path: string; available: boolean };
+
+export interface ReportNote {
+  key: string;
+  kind: ReportNoteKind;
+  /** Markdown, ≤ 4000 chars, with {{ref}} tokens and ![[embed]]s. */
+  body: string;
+  /** `<record id>`, `<record id>:check.<id>` or `path:line`; null = unanchored. */
+  anchor: string | null;
+  author: { actor: NoteActor; model: string | null; surface: string | null };
+  written_at: string;
+  outdated: boolean;
+  outdated_reason: string | null;
+  no_evidence: boolean;
+  evidence: ReportNoteEvidence[];
+  /** Keyed by the token text without braces/brackets. */
+  resolved: Record<string, ResolvedRef>;
 }
 
 // --- Design manifest (mirrors plans/phase0/data-model.md) -------------------
@@ -251,7 +484,6 @@ export interface RunSummary {
   // synth
   platform?: string | null;
   ppa?: PpaMetrics | null;
-  reportAvailable?: boolean;
   /** The stage the flow reached (and, on a failed run, failed at). */
   currentStage?: string | null;
   /** One-line failure/summary reason from the run's auto-checks. */
@@ -265,6 +497,11 @@ export interface PpaMetrics {
   tnsNs?: number | null;
   fmaxMhz?: number | null;
   powerMw?: number | null;
+  /** The honest timing set (same fields as GET /runs/{id}). */
+  worstSlackNs?: number | null;
+  timingMet?: boolean | null;
+  timingCorner?: string | null;
+  timingNote?: string | null;
 }
 
 export interface LintDiag {
@@ -369,6 +606,8 @@ export interface ActivityEvent {
   resultSummary: string;
   durationMs: number | null;
   runId: string | null;
+  /** Report record this call left (tools without a run directory). */
+  recordId?: string | null;
   threadId: string | null;
 }
 
@@ -465,7 +704,7 @@ export type WSMessageType =
   | { type: "error"; error: string };
 
 // UI State types
-export type ArtifactTab = "spec" | "code" | "waveform" | "schematic" | "layout" | "report";
+export type ArtifactTab = "spec" | "code" | "waveform" | "schematic" | "layout";
 
 
 // =============================================================================

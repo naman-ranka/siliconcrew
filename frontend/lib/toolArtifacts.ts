@@ -18,6 +18,35 @@ export function runIdFromText(text: string | null | undefined): string | null {
   return RUN_ID_RE.exec(text)?.[0] ?? null;
 }
 
+/** A result-record id as the backend accepts it (src/reports/model.py ID_RE). */
+export const RECORD_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$/;
+
+const RECORD_LINE_RE = /\(record:\s*([A-Za-z0-9_][A-Za-z0-9_.-]{0,79})\)/g;
+const RECORD_JSON_RE = /"record"\s*:\s*"([A-Za-z0-9_][A-Za-z0-9_.-]{0,79})"/;
+
+/**
+ * The report record a tool reply cites, or null. Two shapes, both written by
+ * the tool itself (never inferred from prose): a trailing `(record: <id>)`
+ * line (linter_tool) or a `"record": "<id>"` key in a JSON reply (cocotb,
+ * plugin command tools). The LAST `(record: …)` line wins — it is appended.
+ */
+export function recordIdFromText(text: string | null | undefined): string | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rec = (parsed as Record<string, unknown>).record;
+      return typeof rec === "string" && RECORD_ID_RE.test(rec) ? rec : null;
+    }
+  } catch {
+    /* not (whole) JSON — try the line / key forms */
+  }
+  let last: string | null = null;
+  for (const m of Array.from(text.matchAll(RECORD_LINE_RE))) last = m[1];
+  if (last) return last;
+  return RECORD_JSON_RE.exec(text)?.[1] ?? null;
+}
+
 function str(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
 }
@@ -108,7 +137,10 @@ function pythonAnalysisArtifactKey(
  *   write_spec / read_spec                         → spec
  *   run_simulation                                 → wave:<runId from result>
  *   start_synthesis / retry_pd / get_synthesis_metrics /
- *   read_stage_report / generate_report_tool       → report:<runId from args|result>
+ *   read_stage_report                              → report:<runId from args|result>
+ *   get_design_report                              → report (the design report)
+ *   get_run_report                                 → report:<run_id arg>
+ *   any other tool whose reply cites a record      → report:<record id>
  *   schematic_tool                                 → schematic:<svg name> (if extractable)
  *   waveform_tool                                  → wave:<runId> (vcd_file in a run dir)
  */
@@ -155,7 +187,12 @@ export const TOOL_ARTIFACT_RESOLVERS: Readonly<Record<string, ArtifactResolver>>
   retry_pd: reportArtifact,
   get_synthesis_metrics: reportArtifact,
   read_stage_report: reportArtifact,
-  generate_report_tool: reportArtifact,
+
+  get_design_report: () => "report",
+  get_run_report: (args) => {
+    const id = str(args.run_id)?.trim() ?? null;
+    return id && RECORD_ID_RE.test(id) ? `report:${id}` : null;
+  },
 
   schematic_tool: (args, resultText) => {
     const svg =
@@ -192,7 +229,12 @@ export function artifactKeyForToolCall(
   args: Record<string, unknown>,
   resultText?: string | null
 ): ArtifactKey | null {
-  return TOOL_ARTIFACT_RESOLVERS[toolName]?.(args, resultText) ?? null;
+  const key = TOOL_ARTIFACT_RESOLVERS[toolName]?.(args, resultText) ?? null;
+  if (key) return key;
+  // A tool with no artifact of its own may still have left a report record
+  // (lint, formal, cocotb, plugin command tools): open that.
+  const record = recordIdFromText(resultText);
+  return record ? `report:${record}` : null;
 }
 
 /** Same mapping for an activity event — the event's structured runId (when the

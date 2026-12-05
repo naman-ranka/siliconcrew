@@ -67,7 +67,7 @@ function ArtifactBody({ artifactKey, readOnly }: { artifactKey: string; readOnly
     case "wavefile":
       return <WaveFileArtifact path={parsed.ref ?? ""} />;
     case "report":
-      return <ReportArtifact runId={parsed.ref ?? ""} />;
+      return <ReportArtifact recordId={parsed.ref || null} />;
     case "layout":
       return <LayoutArtifact runId={parsed.ref ?? ""} />;
     case "schematic":

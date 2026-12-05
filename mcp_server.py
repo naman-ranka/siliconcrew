@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import quote, unquote
@@ -41,6 +42,7 @@ from mcp.types import (
     ResourceContents,
     TextResourceContents,
     ReadResourceResult,
+    ToolAnnotations,
 )
 
 from dotenv import load_dotenv
@@ -58,6 +60,7 @@ from src.utils.session_context import SessionContext, session_scope
 from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
 from src.utils.attached import AttachedFolderMissing, data_dir
 from src.utils.attempt_logger import log_tool_call, log_tool_result
+from src.utils.actor_context import ActorContext, actor_scope, tool_call_scope
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines import auth as auth_engine
@@ -110,15 +113,17 @@ SERVER_INSTRUCTIONS = """SiliconCrew is a chip-design platform: you take a
 Verilog/RTL design from spec through lint, simulation and synthesis by calling
 these tools.
 
-Start by selecting a session — nothing else works without one. A SiliconCrew
-session is not this MCP connection; it is a workspace on the server holding ONE
-design block (its RTL, testbenches, spec, reports, waveforms and synthesis
-runs). Call `create_session_tool` to start a new design, or `list_sessions_tool`
-then `set_active_session` to continue an existing one; `get_current_session`
-reports which session is active. On a self-hosted server whose operator allows
+Every design tool acts in a session. A SiliconCrew session is not this MCP
+connection; it is a workspace on the server holding ONE design block (its RTL,
+testbenches, spec, reports, waveforms and synthesis runs), named by a session
+id. Call `create_session_tool` to start a new design, or `list_sessions_tool`
+to find an existing one. On a self-hosted server whose operator allows
 it, `attach_folder` instead makes a folder that already exists on the server's
-machine the session's workspace, used in place. Every other tool acts on that session's
-workspace, and refuses to run until one is active.
+machine the session's workspace, used in place. Then pass that id as `session_id` to every other tool
+— the reliable way, and the only safe one when you work on more than one
+design. If you omit `session_id`, the tool uses your active session
+(`set_active_session` chooses it, `get_current_session` reports it), and
+refuses to run when there is none.
 
 These tools execute SERVER-SIDE, not in your sandbox. They read and write the
 session workspace on the SiliconCrew server — not your machine, your container,
@@ -148,14 +153,54 @@ from src.api.tool_catalog import (
 )
 
 
+# The explicit session handle (MCP 2026-07-28, SEP-2567). The spec removed
+# protocol-level sessions: a server that needs cross-call state mints its own
+# handle and the model passes it back as an ordinary tool argument. A
+# SiliconCrew session id IS such a handle — create_session_tool and
+# list_sessions_tool already mint and report it — so every tool that acts in a
+# workspace accepts it. Omitted, the call falls back to the caller's active
+# session (set_active_session), which keeps every existing client working.
+SESSION_HANDLE_ARG = "session_id"
+SESSION_HANDLE_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Session (design workspace) to act in: the id that create_session_tool "
+        "or list_sessions_tool reported. Omit to use the active session. Pass it "
+        "explicitly when you work on more than one design at a time."
+    ),
+}
+
+
+def tool_annotations(tool_name: str) -> ToolAnnotations | None:
+    """MCP behaviour hints, derived from the tool's own ``@policy``.
+
+    Only the one hint the policy can state honestly is set: a tool that acts
+    in a workspace and does not mutate it (``mutates=False``) is read-only —
+    read_file, get_manifest, linter_tool, get_synthesis_status and the like.
+    Clients use ``readOnlyHint`` to let such calls through without asking.
+    Everything else gets no annotations, which the spec reads as "may write".
+    The session tools are excluded on purpose: their ``mutates`` flag means
+    "needs a workspace sync", not "changes nothing" (create and delete a
+    session are not read-only).
+    """
+    if requires_session(tool_name) and tool_name not in _SHARED_MUTATING_TOOLS:
+        return ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    return None
+
+
 def langchain_to_mcp_schema(langchain_tool) -> Tool:
     """
     Automatically convert a LangChain tool to MCP Tool format.
     Extracts schema from the LangChain @tool decorator.
+
+    Every tool that needs a session also gets the optional ``session_id``
+    handle (see SESSION_HANDLE_ARG). It is added here, on the MCP surface
+    only, rather than to 30 wrapper signatures: the agent and /invoke already
+    run inside an explicit session, so only MCP callers need to name one.
     """
     # Get the tool's input schema (from Pydantic model or args_schema)
     input_schema = {}
-    
+
     if hasattr(langchain_tool, 'args_schema') and langchain_tool.args_schema:
         # Pydantic model - convert to JSON Schema
         input_schema = langchain_tool.args_schema.model_json_schema()
@@ -166,11 +211,26 @@ def langchain_to_mcp_schema(langchain_tool) -> Tool:
             "properties": {},
             "required": []
         }
-    
+
+    if requires_session(langchain_tool.name):
+        input_schema = dict(input_schema)
+        input_schema.setdefault("type", "object")
+        properties = dict(input_schema.get("properties") or {})
+        if SESSION_HANDLE_ARG in properties:
+            # A wrapper that already takes its own session_id would be
+            # shadowed by the handle; fail loudly at listing time instead.
+            raise ValueError(
+                f"{langchain_tool.name} already declares '{SESSION_HANDLE_ARG}'; "
+                "it collides with the MCP session handle"
+            )
+        properties[SESSION_HANDLE_ARG] = dict(SESSION_HANDLE_SCHEMA)
+        input_schema["properties"] = properties
+
     return Tool(
         name=langchain_tool.name,
         description=langchain_tool.description or f"Execute {langchain_tool.name}",
-        inputSchema=input_schema
+        inputSchema=input_schema,
+        annotations=tool_annotations(langchain_tool.name),
     )
 
 
@@ -210,6 +270,14 @@ class RTLDesignMCPServer:
             os.environ.get("SILICONCREW_MCP_DEFER_WORKSPACE_SYNC", "").strip().lower()
             in ("1", "true", "yes")
         )
+        # Who calls this server's tools (report-note attribution, not auth).
+        # An external MCP client is "mcp" with no known model. The Codex engine
+        # spawns its bound child with SILICONCREW_MCP_ACTOR=agent: that child
+        # serves one agent's turns, so its calls are the agent's. Only honoured
+        # in bound mode; any other server is an external client's.
+        self._actor = ActorContext(actor="mcp", model=None, surface="mcp")
+        if self.bound_session and os.environ.get("SILICONCREW_MCP_ACTOR", "").strip() == "agent":
+            self._actor = ActorContext(actor="agent", model=None, surface="codex")
 
         # Identity for capability gating. MCP itself is a signed-in feature;
         # stdio/self-host is the trusted local user (full access). Hosted/remote
@@ -766,8 +834,9 @@ Tools act on this session's workspace; files you create are stored there."""
         """
         Execute a tool and return results.
         """
-        if arguments is None:
-            arguments = {}
+        # A copy: the session handle is taken out of it below, and the caller's
+        # dict is not ours to change.
+        arguments = dict(arguments or {})
 
         # Bound-session isolation (Codex): refuse session management and any tool
         # aimed at a different session, and pin the active session to the bound
@@ -812,16 +881,44 @@ Tools act on this session's workspace; files you create are stored there."""
         # condition. (The same fact is stated once at connect time in
         # SERVER_INSTRUCTIONS; a client that ignored or never read those still
         # gets a way forward here.)
-        # Read once: on hosted every read is a metadata-store lookup, and one
-        # call must act on one answer even if a concurrent call switches it.
-        active_session = self.current_session
+        #
+        # The explicit handle comes first (MCP 2026-07-28 / SEP-2567: no
+        # protocol sessions; state travels as server-minted handles in tool
+        # arguments). It names the workspace for THIS call only and never moves
+        # the caller's active-session pointer, so two designs can be driven in
+        # parallel from one client without set_active_session races. It is
+        # removed from the arguments here: the wrappers never declare it.
+        explicit = arguments.pop(SESSION_HANDLE_ARG, None)
+        if explicit is not None and not isinstance(explicit, str):
+            return [TextContent(type="text", text=(
+                f"❌ '{SESSION_HANDLE_ARG}' must be a session id string, as "
+                "list_sessions_tool reports it."
+            ))]
+        explicit = (explicit or "").strip()
+        if explicit:
+            # Unlike the active pointer (which set_active_session already
+            # verified), a handle arrives unchecked on every call: it must name
+            # a session that exists and belongs to this caller (self-host: any
+            # existing session). An unknown id is refused, never materialized
+            # into a fresh workspace. Bound mode already refused any other id.
+            if not self.session_manager.owns_session(explicit, self.scoped_user_id()):
+                return [TextContent(type="text", text=(
+                    f"❌ Session '{explicit}' not found. Call list_sessions_tool "
+                    "for the ids you can use."
+                ))]
+            active_session = explicit
+        else:
+            # Read once: on hosted every read is a metadata-store lookup, and
+            # one call must act on one answer even if a concurrent call
+            # switches it.
+            active_session = self.current_session
         if not active_session:
             return [TextContent(type="text", text=(
                 f"❌ No active session, so '{name}' has no workspace to act on. "
                 "A session is a workspace holding one design. Call "
                 "create_session_tool to start a new design, or list_sessions_tool "
-                "then set_active_session to continue an existing one — then retry "
-                f"'{name}'."
+                f"to find an existing one — then retry '{name}' with its "
+                f"'{SESSION_HANDLE_ARG}', or call set_active_session first."
             ))]
 
         # Defense in depth (F1 root cause 3): current_session is now keyed per
@@ -883,6 +980,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # error path still needs a best-effort event (scope-entry failures —
         # e.g. hydration — never reach the inner logging).
         logged_result = {"done": False}
+        # MCP clients send no call id: mint one, so the call, its result and
+        # any record the tool emits pair by id rather than by order.
+        call_id = f"mcp-{uuid.uuid4().hex[:12]}"
+        actor = self.actor_context()
 
         def _invoke_with_call_log(args):
             log_tool_call(
@@ -891,9 +992,11 @@ Tools act on this session's workspace; files you create are stored there."""
                 source="mcp",
                 tool=name,
                 arguments=args,
+                tool_call_id=call_id,
             )
             try:
-                result = tool_func.invoke(args)
+                with actor_scope(actor.actor, actor.model, actor.surface), tool_call_scope(call_id):
+                    result = tool_func.invoke(args)
             except Exception as exc:
                 log_tool_result(
                     workspace=get_workspace_path(),
@@ -904,6 +1007,7 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=str(exc),
                     arguments=args,
+                    tool_call_id=call_id,
                 )
                 logged_result["done"] = True
                 raise
@@ -915,6 +1019,7 @@ Tools act on this session's workspace; files you create are stored there."""
                 result=str(result),
                 status="success",
                 arguments=args,
+                tool_call_id=call_id,
             )
             logged_result["done"] = True
             return result
@@ -980,6 +1085,7 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=str(e),
                     arguments=arguments,
+                    tool_call_id=call_id,
                 )
             else:
                 # The tool succeeded (its success event is logged in-scope)
@@ -996,9 +1102,13 @@ Tools act on this session's workspace; files you create are stored there."""
                     status="error",
                     error=f"workspace sync failed after the call succeeded: {e}",
                     arguments=arguments,
+                    tool_call_id=call_id,
                 )
             get_workspace_flusher().mark_dirty(active_session)
             return [TextContent(type="text", text=f"Error executing {name}: {str(e)}")]
+
+    def actor_context(self) -> ActorContext:
+        return self._actor
 
     def _hosted_auth_middleware(self):
         """Starlette middleware enforcing WorkOS bearer auth — hosted only.

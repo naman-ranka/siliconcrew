@@ -97,7 +97,7 @@ function installMocks(page: Page) {
           synthTop: "sync_fifo", simTop: "sync_fifo_tb", clockPeriodNs: 10, platform: "sky130hd",
           testbenches: [], ignore: [],
         },
-        runs: [], files: [], spec: null, code: [], report: null, synthesisRuns: [],
+        runs: [], files: [], spec: null, code: [], synthesisRuns: [],
         activity: FORK_ACTIVITY, rootDir: ROOT_DIR,
       });
     if (p.endsWith("/activity") && m === "GET")

@@ -24,7 +24,6 @@ describe("store loading flags", () => {
     useStore.setState({
       runsLoading: false,
       manifestLoading: false,
-      reportLoading: false,
       codeLoading: false,
     });
   });
@@ -33,7 +32,6 @@ describe("store loading flags", () => {
     const s = useStore.getState();
     expect(s.runsLoading).toBe(false);
     expect(s.manifestLoading).toBe(false);
-    expect(s.reportLoading).toBe(false);
     expect(s.codeLoading).toBe(false);
   });
 

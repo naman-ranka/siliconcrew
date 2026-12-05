@@ -79,6 +79,25 @@ describe("WaveformViewer", () => {
     expect(screen.getAllByText("count")).toHaveLength(1);
   });
 
+  it("lists signals that change before constants within a scope, keeping order otherwise", () => {
+    const sig = (name: string, values: number[]) => ({
+      name, full_name: `tb.${name}`, scope: "tb", width: 1, isBus: false,
+      times: values.map((_, i) => i * 1000), values, valuesStr: values.map(String), xFlags: values.map(() => false),
+    });
+    useStore.setState({
+      waveformData: {
+        filename: "counter.vcd", endtime: 5000, timescale: "1ps", unitSeconds: 1e-12, signalCount: 5,
+        signals: [sig("C_BIN_A", [3]), sig("CPB", [16, 16]), sig("clk", [0, 1, 0]), sig("NBINS", [12]), sig("rx", [1, 0])],
+      } as any,
+    });
+    render(<WaveformViewer />);
+    const order = ["C_BIN_A", "CPB", "clk", "NBINS", "rx"]
+      .map((n) => [n, screen.getByText(n)] as const)
+      .sort(([, a], [, b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+      .map(([n]) => n);
+    expect(order).toEqual(["clk", "rx", "C_BIN_A", "CPB", "NBINS"]);
+  });
+
   it("surfaces the backend too-large signal instead of an empty 'no signals' state", () => {
     // Backend caps VCD parsing at 25 MB and returns tooLarge + size with no
     // signals. The viewer must own that honestly, not fall through to the normal

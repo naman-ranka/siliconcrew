@@ -8,7 +8,8 @@ import type {
   SpecData,
   CodeFile,
   WaveformData,
-  ReportData,
+  DesignReport,
+  RunReport,
   SynthesisRun,
   DesignManifest,
   RunSummary,
@@ -429,17 +430,6 @@ export const workspaceApi = {
   listSynthesisRuns: (sessionId: string) =>
     apiFetch<SynthesisRun[]>(`/api/workspace/${encodeSessionId(sessionId)}/synthesis-runs`),
 
-  getReport: (sessionId: string, runId?: string | null) =>
-    apiFetch<ReportData>(
-      `/api/workspace/${encodeSessionId(sessionId)}/report${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`
-    ),
-
-  generateReport: (sessionId: string, runId?: string | null) =>
-    apiFetch<ReportData>(
-      `/api/workspace/${encodeSessionId(sessionId)}/report/generate${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`,
-      { method: "POST" }
-    ),
-
   listLayouts: (sessionId: string) =>
     apiFetch<{ layouts: string[]; missing_binaries: string[] }>(
       `/api/workspace/${encodeSessionId(sessionId)}/layouts`
@@ -630,7 +620,7 @@ export const workbenchApi = {
     actionFetch<{ ok: true; runs: RunSummary[] }>(`${ws(sessionId)}/runs?kind=${kind}`).then((r) => r.runs),
 
   // F4: one hydration returning the whole workbench (manifest+runs+files+spec+
-  // code+report), replacing the ~18-call fan-out on initial load.
+  // code), replacing the ~18-call fan-out on initial load.
   getWorkbench: (sessionId: string) =>
     actionFetch<{
       ok: true;
@@ -639,7 +629,6 @@ export const workbenchApi = {
       files: FileInfo[];
       spec: SpecData | null;
       code: CodeFile[];
-      report: ReportData | null;
       synthesisRuns: SynthesisRun[];
       // v2 additions (same shapes as GET /activity and GET /dir) so the first
       // paint of the Activity dock + file tree costs no extra round trips.
@@ -658,6 +647,24 @@ export const workbenchApi = {
       `${ws(sessionId)}/activity${qs ? `?${qs}` : ""}`
     );
   },
+
+  // Reports are computed on read (src/reports): nothing is stored or
+  // generated. The design report carries NO overall verdict (invariant 4).
+  getDesignReport: (sessionId: string) =>
+    actionFetch<{ ok: true; report: DesignReport }>(`${ws(sessionId)}/report`).then((r) => r.report),
+
+  // One record (any run kind: synth_0002, sim_0001, synth_0003.sta_0001,
+  // lint-d52bf43d, …) with its freshness and, for synth, metric deltas.
+  getRunReport: (sessionId: string, runId: string) =>
+    actionFetch<{ ok: true } & RunReport>(
+      `${ws(sessionId)}/runs/${encodeURIComponent(runId)}/report`
+    ).then((r): RunReport => ({
+      result: r.result,
+      freshness: r.freshness,
+      freshness_reason: r.freshness_reason,
+      baseline_run_id: r.baseline_run_id ?? null,
+      ...(Array.isArray(r.notes) ? { notes: r.notes } : {}),
+    })),
 
   getRun: (sessionId: string, runId: string) =>
     actionFetch<{ ok: true; run: RunSummary }>(`${ws(sessionId)}/runs/${encodeURIComponent(runId)}`).then((r) => r.run),

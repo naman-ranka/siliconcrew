@@ -11,15 +11,7 @@ name: Staging E2E
 # dispatch inputs are visible in the run's event payload to repo readers —
 # prefer the secrets).
 
-# NOTE: workflow_dispatch only becomes dispatchable once this file exists on
-# the default branch — until this PR merges, the push trigger below (scoped to
-# the PR branch) is how it runs.
 on:
-  push:
-    branches: [claude/silicon-crew-pr-review-a7pxqf]
-    paths:
-      - ".github/workflows/staging-e2e.yml"
-      - "frontend/e2e-staging/**"
   workflow_dispatch:
     inputs:
       base_url:

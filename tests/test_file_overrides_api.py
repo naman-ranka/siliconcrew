@@ -7,6 +7,7 @@ Empty/absent override = today's manifest-driven behavior, byte-for-byte.
 """
 import json
 import os
+import re
 
 import pytest
 
@@ -438,7 +439,11 @@ def test_linter_tool_wrapper_covering_the_manifest_set_has_no_notes(tmp_path, mo
     )
     out = wrappers.linter_tool.func(verilog_files=["counter.v"])
     # iverilog is a syntax check, and the verdict says so (no lint rules ran).
-    assert out == "Syntax OK — syntax/elaboration check only, no lint rules ran. (engine: iverilog)"
+    # The verdict line is unchanged; the reply then names its report record
+    # (src/reports) so the run can be cited, and nothing else follows.
+    verdict, _, record = out.partition("\n")
+    assert verdict == "Syntax OK — syntax/elaboration check only, no lint rules ran. (engine: iverilog)"
+    assert re.fullmatch(r"\(record: lint-[0-9a-f]{8}\)", record)
 
 
 def test_start_synthesis_wrapper_filters_non_sources_with_the_twin_note(tmp_path, monkeypatch):

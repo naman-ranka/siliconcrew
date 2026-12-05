@@ -7,7 +7,9 @@ import type { ArtifactKind } from "@/types";
 //   spec               — the design spec (singleton, no ref)
 //   wave:<runId>       — a run's waveform
 //   wavefile:<path>    — a loose workspace VCD (not tied to a run)
-//   report:<runId>     — a run's report
+//   report             — the design report (singleton, no ref; computed on read)
+//   report:<id>        — one record's report: any run or record id
+//                        (synth_0002, sim_0001, synth_0003.sta_0001, lint-…)
 //   layout:<runId>     — a run's layout
 //   schematic:<name>   — a schematic by file name
 //   image:<path>       — a workspace image (png/jpg/webp/gif/svg)
@@ -36,12 +38,14 @@ export interface ParsedArtifactKey {
 
 export function makeArtifactKey(kind: ArtifactKind, ref?: string): ArtifactKey {
   if (kind === "spec") return "spec";
+  if (kind === "report" && !ref) return "report";
   return `${kind}:${ref ?? ""}`;
 }
 
 /** Parse an artifact key; returns null for anything that isn't a valid key. */
 export function parseArtifactKey(key: string): ParsedArtifactKey | null {
   if (key === "spec") return { kind: "spec", ref: null };
+  if (key === "report") return { kind: "report", ref: null };
   const i = key.indexOf(":");
   if (i <= 0) return null;
   const kind = key.slice(0, i);

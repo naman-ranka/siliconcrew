@@ -42,7 +42,6 @@ export function artifactKeyForFile(path: string): ArtifactKey {
   // waveform viewer via the path-backed key (never Monaco-as-text).
   if (lower.endsWith(".vcd")) return runId ? `wave:${runId}` : `wavefile:${path}`;
   if (lower.endsWith(".gds") && runId) return `layout:${runId}`;
-  if (lower.endsWith(".md") && runId) return `report:${runId}`;
   if (lower.endsWith(".svg") && !lower.endsWith(".gds.svg") && !runId) {
     return `schematic:${path}`;
   }
@@ -78,6 +77,7 @@ export function artifactLabel(key: ArtifactKey): string {
   const parsed = parseArtifactKey(key);
   if (!parsed) return key;
   if (parsed.kind === "spec") return "Spec";
+  if (parsed.kind === "report" && !parsed.ref) return "Design report";
   if (BASENAME_KINDS.has(parsed.kind)) {
     const ref = parsed.ref ?? "";
     return ref.split("/").pop() || ref || KIND_LABEL[parsed.kind];

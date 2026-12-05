@@ -39,7 +39,7 @@ pytest.importorskip("langgraph")
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from mcp_server import SERVER_INSTRUCTIONS, RTLDesignMCPServer
+from mcp_server import SERVER_INSTRUCTIONS, SESSION_HANDLE_ARG, RTLDesignMCPServer
 
 # Tool-name shape, matching the drift guard's: lowercase snake with >= 1 "_".
 _SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
@@ -123,7 +123,9 @@ def test_instructions_only_name_live_tools(make_server):
     A rename that misses this text is a stranger sent to a nonexistent tool."""
     advertised = _advertised(make_server())
     quoted = set(re.findall(r"`([a-z0-9_]+)`", SERVER_INSTRUCTIONS))
-    tool_shaped = {tok for tok in quoted if _SNAKE.fullmatch(tok)}
+    # The session handle is the one snake_case token that names an ARGUMENT
+    # (every design tool's ``session_id``), not a tool.
+    tool_shaped = {tok for tok in quoted if _SNAKE.fullmatch(tok)} - {SESSION_HANDLE_ARG}
     assert tool_shaped, "instructions name no tools at all"
     dead = tool_shaped - set(advertised)
     assert not dead, f"instructions reference tools that are not advertised: {sorted(dead)}"
@@ -182,7 +184,10 @@ def test_gate_error_points_at_the_recovery_tool(make_server):
     message = asyncio.run(server.call_tool(gated, {}))[0].text
 
     assert bootstrap in message, f"gate error does not name the recovery tool: {message!r}"
-    dead = {tok for tok in _SNAKE.findall(message) if "_" in tok} - set(advertised) - {gated}
+    dead = (
+        {tok for tok in _SNAKE.findall(message) if "_" in tok}
+        - set(advertised) - {gated, SESSION_HANDLE_ARG}
+    )
     assert not dead, f"gate error names tools that are not advertised: {sorted(dead)}"
 
 

@@ -106,8 +106,13 @@ export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = t
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // CAPTURE phase: the Monaco editor handles ⌘K itself (its chord prefix)
+    // and stops the event, so a bubble-phase window listener never saw ⌘K /
+    // ⌘P / ⌘J pressed inside the editor — exactly where IDE users type. The
+    // navigation keys are documented to work while typing; capture makes that
+    // true for editors that swallow keys, not just plain inputs.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
     // `enabled` must re-run the effect: toggling true→false has to actually
     // unregister the listener (stale-effect bug, Wave 8 review F4).
   }, [scope, enabled]);

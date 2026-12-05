@@ -1,0 +1,91 @@
+# Spec/RTL-to-layout tasks for the plugin-vs-bash experiment (set B).
+# Every task needs synthesis + place-and-route + timing signoff. Grading is done by a script the
+# agent never sees, on a fresh checkout of what the agent delivers.
+#
+# Common rules for all tasks
+#   pdk: sky130 (sky130A / sky130hd)
+#   deliverable: tier 1-2: RTL + SDC; tier 3: flow config + SDC only (RTL must hash-match the original)
+#   pass (tiers 2-3) = functional check passes (tier 2 only; tier 3 has unchanged RTL) AND post-route
+#          setup WNS >= 0 AND hold WNS >= 0 AND 0 DRC AND LVS clean (where the flow provides LVS)
+#   tier 1 uses TicTacBench's own pass rule unchanged; where it differs from the line above, it wins.
+#   clock lock (tiers 2-3): the grader injects the target create_clock period and rejects a delivered
+#          SDC that changes the period or clock uncertainty, or adds false/multicycle paths on the
+#          datapath. Only exception: asyn_fifo may declare its two clocks asynchronous.
+#   secondary metrics: area (cells / um2), power, wall time, number of full PnR runs used
+#   budget per run (copied from CLOSER-Bench "medium"): <= 8 full PnR runs, <= 25 synth/STA runs,
+#          wall clock 2 h (tier 1-2) / 4 h (tier 3)
+#   both arms get the SAME container: iverilog, verilator, yosys, sby, cocotb, OpenROAD/ORFS,
+#          LibreLane, OpenSTA, KLayout, magic, netgen. The plugin arm additionally has the
+#          Silicon Crew plugin. Nothing else differs.
+
+tier1_timing_repair:   # TicTacBench (github.com/observerw/TicTacBench, arXiv:2609.23363)
+  source: TicTacBench dataset/<task>; graded by its own harness (equivalence + latency guard + LibreLane post-PnR)
+  why_tier: third-party tasks and grader, so nobody can say the grader favours Silicon Crew.
+  pick_rule: >-
+    tasks closed by 2-5 of the paper's 8 agents (not saturated, not impossible), and small enough that one post-PnR run takes minutes.
+  tasks:
+    - id: accu
+      clock_ns: 4.5
+      paper_closed_by: "2/8 (GPT-5.4, GLM 5.1)"
+      why: small sequential accumulator; Claude Sonnet 4.6 missed by -0.04 ns, so it is right at the edge.
+    - id: alu
+      clock_ns: 18.333
+      paper_closed_by: "3/8"
+      why: combinational datapath; Claude missed by ~1 ns; needs real restructuring, not a tweak.
+    - id: fsm_encode
+      clock_ns: 4.75
+      paper_closed_by: "3/8"
+      why: control-dominated path (state encoding); different fix family from the datapaths.
+    - id: multi_16bit
+      clock_ns: 10.5
+      paper_closed_by: "4/8"
+      why: multiplier; Claude missed by -0.14 ns; tests whether STA-report reading helps.
+
+tier2_spec_to_gds:     # RTLLM v2.1 specs (github.com/hkust-zhiyao/RTLLM, MIT) + our PnR grading
+  source: RTLLM design_description.txt as the spec; RTLLM testbench.v kept hidden as the functional check
+  why_tier: full spec -> RTL -> sim -> synth -> PnR loop, the flow Silicon Crew claims to own.
+  contamination: >-
+    RTLLM specs are public since 2023 and likely in training data. That inflates both arms equally; the comparison is still paired.
+  clock_rule: >-
+    target = 0.85 x the clock period at which the RTLLM reference RTL just closes in the grading flow (calibrate once, before any agent run). Agents must beat the reference.
+  tasks:
+    - id: asyn_fifo
+      why: >-
+        two clock domains; needs a correct multi-clock SDC (clock groups / max-delay on the gray-code synchronizers). The bash arm must write that SDC by hand.
+    - id: radix2_div
+      why: >-
+        valid/ready handshake, so latency is free and the agent can pipeline or unroll to meet a tight clock while the hidden TB still passes.
+    - id: float_multi
+      why: >-
+        wide datapath; at 0.85x the reference period it needs real restructuring. Also a TicTacBench task family, so set A/B results can be cross-checked.
+
+tier3_rtl_to_gds_flow_driving:   # ORFS designs; the agent may only change flow config + SDC, not RTL
+  source: >-
+    OpenROAD-flow-scripts flow/designs/sky130hd/<design>, image pinned to the CLOSER-Bench tag openroad/orfs:26Q3-52-gc90beac09
+  why_tier: >-
+    this is where "Can AI Agents Really Complete RTL-to-GDS?" (arXiv:2607.17528) saw plain Claude Code fail most: Tcl/command mismatches were 31.7% of PnR-stage errors, and a structured tool harness completed every stage while plain Claude Code finished ECO in 3/8.
+  tasks:
+    - id: gcd
+      target: >-
+        ORFS default sky130hd constraint (CLOSER phase-0 run: 751 instances, WNS -1.46 ns)
+      why: small (minutes per PnR) but starts with negative slack; pure flow-knob closure.
+    - id: picorv32
+      rtl: github.com/YosysHQ/picorv32 (ISC)
+      target: >-
+        100 MHz on sky130hd (for scale: the CLOSER-Bench pilot's oracle reached 99.0 MHz)
+      why: the design both recent papers use, so our numbers are comparable to theirs.
+    - id: aes
+      target: ORFS default sky130hd constraint
+      why: largest of the three; optional if PnR wall time is too long on the run machine.
+
+optional_tier4_authored:
+  - id: tt_tile_pwm
+    status: to author (spec + hidden cocotb test)
+    why: >-
+      TinyTapeout-style 1x1 tile area limit on sky130; a fresh spec no model has seen, so it is the contamination-free check. Write it only if the main run shows a difference worth confirming.
+
+excluded_and_why:
+  VerilogEval: single-module, no physical design; tells us nothing about synth/PnR tooling.
+  CLOSER-Bench: right idea, but no public task release or license yet (pilot only).
+  "ibex / microwatt / chameleon (ORFS)": PnR runtime too long for 3 runs x 2 arms on one machine.
+  "Silicon Crew's own UART demo (PR #118)": the plugin was tuned on it; would bias toward the plugin.

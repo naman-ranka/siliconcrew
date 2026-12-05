@@ -30,6 +30,8 @@ PRICING = {
     "gpt-5.5": {"input": 5.00, "output": 30.00},
     "gpt-5.3-codex": {"input": 2.00, "output": 12.00},
     # Anthropic
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00},
     "claude-opus-4-8": {"input": 5.00, "output": 25.00},
     "claude-sonnet-5": {"input": 3.00, "output": 15.00},
     "claude-haiku-4-5": {"input": 1.00, "output": 5.00},
@@ -68,10 +70,14 @@ CATALOG = [
     {"id": "gpt-5.6-luna", "label": "GPT-5.6 Luna", "provider": "openai",
      "tier": "fast", "hint": "Fast, economical option for clear repeatable work."},
     # Anthropic
+    {"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "provider": "anthropic",
+     "tier": "capable", "hint": "Most capable; best for hard, multi-step debugging."},
+    {"id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "provider": "anthropic",
+     "tier": "balanced", "hint": "Fast, strong tool use for everyday RTL work."},
     {"id": "claude-opus-4-8", "label": "Claude Opus 4.8", "provider": "anthropic",
-     "tier": "capable", "hint": "Most capable; best for hard, multi-step work."},
+     "tier": "capable", "hint": "Previous-generation Opus."},
     {"id": "claude-sonnet-5", "label": "Claude Sonnet 5", "provider": "anthropic",
-     "tier": "balanced", "hint": "Near-Opus quality at Sonnet speed; reliable tool use."},
+     "tier": "balanced", "hint": "Previous-generation Sonnet."},
     {"id": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "provider": "anthropic",
      "tier": "fast", "hint": "Fastest Anthropic model for routine tasks."},
 ]
