@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, Cpu, FileCode2, RefreshCw, Waves } from "lucide-react";
+import { ArrowRight, BarChart3, Cpu, FileCode2, RefreshCw, Waves } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useSessionUi } from "@/lib/workbenchUiStore";
 import { isTerminal } from "@/lib/useWorkbenchSync";
@@ -19,8 +19,8 @@ import type { RunSummary } from "@/types";
 const SECTION_LABEL =
   "px-3 pb-1 pt-3 flex items-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70";
 
-/** The artifact a run opens to by default: waveform for sims, report for
- *  synth — same convention as the tool cards. */
+/** The artifact a run opens to by default: waveform for sims, the run report
+ *  for synth — same convention as the tool cards. */
 export function primaryArtifactKey(r: RunSummary): string {
   return r.kind === "sim" ? `wave:${r.id}` : `report:${r.id}`;
 }
@@ -58,6 +58,22 @@ export function ArtifactIndex() {
 
   return (
     <div className="h-full overflow-y-auto thin-scrollbar" data-testid="artifact-index">
+      {/* The design report: where the design stands, each check naming its
+          run. A view to open — never a status badge (invariant 4). */}
+      <div className="px-1.5 pt-2">
+        <button
+          type="button"
+          data-testid="agent-open-design-report"
+          onClick={() => {
+            if (sid) openArtifact(sid, "report");
+          }}
+          className="group flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left hover:bg-surface-2"
+        >
+          <BarChart3 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="flex-1 text-[12px]">Design report</span>
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40 opacity-0 group-hover:opacity-100" aria-hidden />
+        </button>
+      </div>
       <div className={cn(SECTION_LABEL, "pt-3")} data-testid="agent-runs-section">
         Runs
         <span className="ml-auto font-mono text-muted-foreground/50">{runs.length}</span>

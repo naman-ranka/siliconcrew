@@ -13,7 +13,6 @@ vi.mock("@/lib/api", () => {
       listSchematics: vi.fn().mockResolvedValue([]),
       listSynthesisRuns: vi.fn().mockResolvedValue([]),
       getWaveform: vi.fn().mockResolvedValue({ filename: "x.vcd", endtime: 240, signals: [] }),
-      getReport: vi.fn().mockResolvedValue({ filename: "r.md", content: "# r", run_id: "synth_0001" }),
     },
     workbenchApi: {
       getManifest: vi.fn(),
@@ -27,12 +26,15 @@ vi.mock("@/lib/api", () => {
       getRunStatus: vi.fn(),
       pinRun: vi.fn(),
       compareRuns: vi.fn(),
+      getDesignReport: vi.fn(),
+      getRunReport: vi.fn(),
     },
   };
 });
 
 import { useStore } from "@/lib/store";
 import { workbenchApi, workspaceApi } from "@/lib/api";
+import { DESIGN_REPORT, clone } from "./support/reportFixtures";
 
 const SESSION = {
   id: "s1",
@@ -86,8 +88,8 @@ describe("workbench store: selectRun loads the sim waveform", () => {
   });
 });
 
-describe("workbench store: selectRun banner + synth report", () => {
-  it("selecting a synth run loads its report and shows the report tab", async () => {
+describe("workbench store: selectRun on a synth run", () => {
+  it("selects it without fetching or switching tabs (reports are computed on read by their tab)", async () => {
     const synthRun = {
       id: "synth_0002",
       kind: "synth" as const,
@@ -95,7 +97,6 @@ describe("workbench store: selectRun banner + synth report", () => {
       createdAt: new Date().toISOString(),
       top: "cpu_top",
       pinned: false,
-      reportAvailable: true,
     };
     useStore.setState({ runs: [synthRun] as any });
 
@@ -103,8 +104,95 @@ describe("workbench store: selectRun banner + synth report", () => {
 
     const s = useStore.getState();
     expect(s.selectedRunId).toBe("synth_0002");
-    expect(s.activeArtifactTab).toBe("report");
-    expect(workspaceApi.getReport).toHaveBeenCalledWith("s1", "synth_0002");
+    expect(s.selectedSynthesisRunId).toBe("synth_0002");
+    expect(s.activeArtifactTab).toBe("spec");
+    expect(workbenchApi.getRunReport).not.toHaveBeenCalled();
+    expect(workbenchApi.getDesignReport).not.toHaveBeenCalled();
+  });
+});
+
+describe("workbench store: design report slice (SWR)", () => {
+  const SESSION_B = { ...SESSION, id: "s2", name: "s2" };
+
+  beforeEach(() => {
+    useStore.setState({
+      designReport: { status: "empty", data: null, error: null, fetchedAt: null },
+    });
+  });
+
+  it("loads the report and stamps when it was read", async () => {
+    (workbenchApi.getDesignReport as any).mockResolvedValue(clone(DESIGN_REPORT));
+    await useStore.getState().loadDesignReport();
+    const slice = useStore.getState().designReport;
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledWith("s1");
+    expect(slice.status).toBe("ready");
+    expect(slice.data?.checks.length).toBe(DESIGN_REPORT.checks.length);
+    expect(typeof slice.fetchedAt).toBe("number");
+  });
+
+  it("a refetch error never blanks a populated report", async () => {
+    (workbenchApi.getDesignReport as any).mockResolvedValueOnce(clone(DESIGN_REPORT));
+    await useStore.getState().loadDesignReport();
+    const fetchedAt = useStore.getState().designReport.fetchedAt;
+    (workbenchApi.getDesignReport as any).mockRejectedValueOnce(new Error("HTTP 500"));
+    await useStore.getState().loadDesignReport();
+    const slice = useStore.getState().designReport;
+    expect(slice.status).toBe("error");
+    expect(slice.error).toContain("500");
+    expect(slice.data).not.toBeNull();
+    expect(slice.data?.design.top).toBe("counter");
+    // The honest "checked Xm ago" keeps pointing at the last SUCCESSFUL read.
+    expect(slice.fetchedAt).toBe(fetchedAt);
+  });
+
+  it("a response for a session the user switched away from is dropped", async () => {
+    let resolve!: (v: unknown) => void;
+    (workbenchApi.getDesignReport as any).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const p = useStore.getState().loadDesignReport();
+    // Switch to B mid-flight (the session-switch reset is what selectSession does).
+    useStore.setState({
+      currentSession: SESSION_B as any,
+      designReport: { status: "empty", data: null, error: null, fetchedAt: null },
+    });
+    resolve(clone(DESIGN_REPORT));
+    await p;
+    expect(useStore.getState().designReport.data).toBeNull();
+    expect(useStore.getState().designReport.status).toBe("empty");
+  });
+
+  it("a revalidate landing after the flight's last check still gets its trailing read", async () => {
+    // Review 2 (PR 145), extra B: the flight's body finished (no rerun asked),
+    // but singleFlight's .finally has not cleared it yet. A revalidate that
+    // runs in that window joins the finished flight; it must still read again.
+    let resolveFirst!: (v: unknown) => void;
+    const first = new Promise((r) => (resolveFirst = r));
+    (workbenchApi.getDesignReport as any)
+      .mockReturnValueOnce(first)
+      .mockResolvedValue(clone(DESIGN_REPORT));
+    const p1 = useStore.getState().loadDesignReport();
+    let p2: Promise<void> | null = null;
+    // Registered after the store's own await on `first`: runs right after the
+    // flight's body returns, before the .finally that clears the flight.
+    first.then(() => {
+      p2 = useStore.getState().loadDesignReport();
+    });
+    resolveFirst(clone(DESIGN_REPORT));
+    await p1;
+    await p2;
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(2);
+  });
+
+  it("a runs refresh re-reads the design report only once it has been read", async () => {
+    (workbenchApi.listRuns as any).mockResolvedValue([]);
+    await useStore.getState().loadRuns();
+    expect(workbenchApi.getDesignReport).not.toHaveBeenCalled();
+
+    (workbenchApi.getDesignReport as any).mockResolvedValue(clone(DESIGN_REPORT));
+    await useStore.getState().loadDesignReport();
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(1);
+    await useStore.getState().loadRuns();
+    await Promise.resolve();
+    expect(workbenchApi.getDesignReport).toHaveBeenCalledTimes(2);
   });
 });
 

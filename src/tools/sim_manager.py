@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import re
 import shutil
 import subprocess
@@ -433,6 +434,21 @@ def run_sim_isolated(
     staged_data = _stage_data_files(workspace, run_dir)
 
     created_at = _now_iso()
+    _t0 = time.monotonic()
+    # What this run is ABOUT, hashed before it starts: the report compares
+    # these against the workspace later to say whether the verdict still
+    # describes the design (src/reports/inputs.py). Never fatal.
+    try:
+        from src.reports.inputs import manifest_roles, snapshot_files
+
+        input_snapshot = snapshot_files(
+            workspace,
+            list(abs_files) + ([abs_netlist] if abs_netlist else [])
+            + [d["source"] for d in staged_data if d.get("source")],
+            roles=manifest_roles(workspace),
+        )
+    except Exception:
+        input_snapshot = None
     log_abs = os.path.join(run_dir, SIM_LOG_FILENAME)
     timeout = resolve_sim_timeout(mode, timeout)
     sim_result = _runner(
@@ -506,6 +522,10 @@ def run_sim_isolated(
         "kind": "sim",
         "status": status,
         "createdAt": created_at,
+        "finishedAt": _now_iso(),
+        "elapsedSec": round(time.monotonic() - _t0, 3),
+        # {"files": [{path, role, sha256}]} or absent when hashing failed.
+        **({"inputs": {"files": input_snapshot}} if input_snapshot is not None else {}),
         "top": top_module,
         "pinned": False,
         "parentRunId": parent_run_id,

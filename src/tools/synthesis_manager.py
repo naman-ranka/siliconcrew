@@ -656,6 +656,38 @@ def _read_json(path: str) -> Dict[str, Any]:
         return json.load(f)
 
 
+def _input_snapshot(workspace: str, sources: List[str], copies: List[str],
+                    spec_copy: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    """``[{path, role, sha256}]`` for a run's sources. None when it cannot be
+    built — the report then says "unverified" instead of guessing.
+
+    ``spec_copy``: the run's copy of the spec YAML the constraints guardrail
+    read (its clock target and clock port). It is an input like the RTL:
+    editing the clock target must make this run's timing stale, naming the
+    file. Workspace ``.sdc`` files never reach synthesis (constraints flow
+    through the spec; ``compile_sources`` drops them), so there is no other
+    constraints file to record. A clock period passed as an explicit override
+    is recorded in ``inputs.params`` only: it has no file, so there is nothing
+    to compare it against on read (documented limit).
+    """
+    try:
+        from src.reports.inputs import _rel, manifest_roles, sha256_file
+
+        roles = manifest_roles(workspace)
+        out = []
+        for src, copy in zip(sources, copies):
+            rel = _rel(workspace, src)
+            if rel:
+                out.append({"path": rel, "role": roles.get(rel), "sha256": sha256_file(copy)})
+        if spec_copy:
+            # _find_latest_spec only looks at the workspace root.
+            out.append({"path": os.path.basename(spec_copy), "role": "spec",
+                        "sha256": sha256_file(spec_copy)})
+        return out
+    except Exception:
+        return None
+
+
 def _copy_inputs(verilog_files: List[str], input_dir: str) -> List[str]:
     copied = []
     for src in verilog_files:
@@ -664,6 +696,82 @@ def _copy_inputs(verilog_files: List[str], input_dir: str) -> List[str]:
         shutil.copy2(src, dst)
         copied.append(dst)
     return copied
+
+
+INCLUDES_DIRNAME = "includes"
+_INCLUDE_RE = re.compile(r'^\s*`include\s+"([^"\n]+)"', re.MULTILINE)
+_MAX_INCLUDE_DEPTH = 8
+
+
+def _has_staged_includes(run_dir: str) -> bool:
+    inc = os.path.join(run_dir, INCLUDES_DIRNAME)
+    return os.path.isdir(inc) and any(files for _, _, files in os.walk(inc))
+
+
+def _strip_verilog_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _stage_included_files(
+    workspace: str, source_files: List[str], run_dir: str
+) -> tuple[List[str], List[str]]:
+    """Copy files the sources `include into <run_dir>/includes/.
+
+    ORFS only sees what is staged into the run dir, so a design whose RTL does
+    `include "defs.vh"` (or the classic `include "timescale.v"`) failed at
+    yosys with "Can't open include file" unless the caller also listed the
+    header as a source — and listing it compiles it as its own unit, which
+    breaks headers holding bare macros or parameters. Headers are resolved
+    next to the including file first, then at the workspace root, and only
+    ever from inside the workspace; nested includes are followed. Returns the
+    workspace-relative paths staged (unresolvable includes are left for yosys
+    to report, unchanged) and the conflicts: two different files reached by
+    the same include string. They share one staged path, so only the first is
+    staged; the others are named so the caller can say so. Includes inside
+    comments are ignored; `ifdef'd-out ones are still staged (harmless: the
+    header is only read if the branch is taken). Only the quoted form
+    `include "x" is handled.
+
+    Example: a.v and b.v both doing `include "defs.vh" from different dirs
+    stage only the first defs.vh, and the second is returned as a conflict."""
+    ws = os.path.realpath(workspace)
+    inc_root = os.path.join(run_dir, INCLUDES_DIRNAME)
+    staged: List[str] = []
+    conflicts: List[str] = []
+    seen: set = set()
+    queue = [(os.path.realpath(f), 0) for f in source_files]
+    while queue:
+        path, depth = queue.pop(0)
+        if path in seen or depth > _MAX_INCLUDE_DEPTH:
+            continue
+        seen.add(path)
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        for name in _INCLUDE_RE.findall(_strip_verilog_comments(text)):
+            name = name.strip().replace("\\", "/")
+            if not name or os.path.isabs(name) or ".." in name.split("/"):
+                continue
+            for base in (os.path.dirname(path), ws):
+                cand = os.path.realpath(os.path.join(base, name))
+                if not (cand == ws or cand.startswith(ws + os.sep)) or not os.path.isfile(cand):
+                    continue
+                dst = os.path.join(inc_root, name)
+                rel = os.path.relpath(cand, ws)
+                if not os.path.exists(dst):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(cand, dst)
+                    staged.append(rel)
+                elif rel not in staged and rel not in conflicts:
+                    with open(cand, "rb") as a, open(dst, "rb") as b:
+                        if a.read() != b.read():
+                            conflicts.append(rel)
+                queue.append((cand, depth + 1))
+                break
+    return staged, conflicts
 
 
 def _find_latest_spec(workspace: str) -> Optional[str]:
@@ -684,20 +792,39 @@ def _copy_active_spec(workspace: str, run_dir: str) -> Optional[str]:
 
 
 def _write_default_sdc(
-    sdc_path: str, clock_period_ns: float, clock_port: str = "clk", platform: Optional[str] = None
+    sdc_path: str,
+    clock_period_ns: float,
+    clock_port: str = "clk",
+    platform: Optional[str] = None,
+    io_delay_pct: Optional[float] = None,
 ) -> float:
     """Write the per-run SDC, converting the canonical ns period into the
     platform's SDC time unit (asap7 liberty is ps — issue #63). Returns the
-    period value actually written."""
+    period value actually written.
+
+    ``io_delay_pct`` > 0 also constrains the I/O: every non-clock input gets a
+    set_input_delay and every output a set_output_delay of that percentage of
+    the period, relative to the same clock — the usual "the outside world uses
+    this much of the cycle" budget. Without it, ports are unconstrained and
+    input-to-register / register-to-output paths are not timed at all."""
     unit = platform_time_unit(platform)
     period = ns_to_platform_time(clock_period_ns, platform)
     header = f"# {clock_period_ns} ns expressed in the platform SDC time unit ({unit}).\n" if unit != "ns" else ""
+    io_lines = ""
+    if io_delay_pct and float(io_delay_pct) > 0:
+        io_delay = round(ns_to_platform_time(clock_period_ns * float(io_delay_pct) / 100.0, platform), 6)
+        io_lines = (
+            f"  set _sc_clk [get_clocks {{{clock_port}}}]\n"
+            f"  set_input_delay {io_delay} -clock $_sc_clk [all_inputs -no_clocks]\n"
+            f"  set_output_delay {io_delay} -clock $_sc_clk [all_outputs]\n"
+        )
     # Guarded SDC so missing ports do not hard-fail synthesis scripts.
     content = (
         f"{header}"
         f"set _sc_clk_ports [get_ports {{{clock_port}}}]\n"
         f"if {{[llength $_sc_clk_ports] > 0}} {{\n"
         f"  create_clock -period {period} $_sc_clk_ports\n"
+        f"{io_lines}"
         "}\n"
     )
     with open(sdc_path, "w", encoding="utf-8") as f:
@@ -754,6 +881,7 @@ def _constraints_guardrail(
     fallback_clock_period_ns: Optional[float],
     constraints_mode: str = "auto",
     platform: Optional[str] = None,
+    io_delay_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     result = {
         "status": "fail",
@@ -781,7 +909,8 @@ def _constraints_guardrail(
         # run that still reports "completed". The note says so.
         period = fallback_clock_period_ns if fallback_clock_period_ns and fallback_clock_period_ns > 0 else 10.0
         sdc_path = os.path.join(run_dir, "constraints.sdc")
-        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port="clk", platform=platform)
+        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port="clk",
+                           platform=platform, io_delay_pct=io_delay_pct)
         result.update({
             "status": "pass",
             "note": (
@@ -803,7 +932,8 @@ def _constraints_guardrail(
             return result
         sdc_path = os.path.join(run_dir, "constraints.sdc")
         _write_default_sdc(
-            sdc_path=sdc_path, clock_period_ns=fallback_clock_period_ns, clock_port="clk", platform=platform
+            sdc_path=sdc_path, clock_period_ns=fallback_clock_period_ns, clock_port="clk", platform=platform,
+            io_delay_pct=io_delay_pct,
         )
         # Same guess as bypass_default: the port is the literal "clk", never
         # verified against the netlist, and _write_default_sdc guards
@@ -849,7 +979,8 @@ def _constraints_guardrail(
             spec.clock_period_ns if spec.clock_period_ns > 0 else 10.0
         )
         sdc_path = os.path.join(run_dir, "constraints.sdc")
-        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port="clk", platform=platform)
+        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port="clk",
+                           platform=platform, io_delay_pct=io_delay_pct)
         result.update({
             "status": "pass",
             "note": (
@@ -887,7 +1018,8 @@ def _constraints_guardrail(
             spec.clock_period_ns if spec.clock_period_ns > 0 else 10.0
         )
         sdc_path = os.path.join(run_dir, "constraints.sdc")
-        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port=fallback_port, platform=platform)
+        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=period, clock_port=fallback_port,
+                           platform=platform, io_delay_pct=io_delay_pct)
         period_note = (
             f"Applied the explicit requested clock ({period} ns)"
             if requested_clock is not None
@@ -920,7 +1052,8 @@ def _constraints_guardrail(
     requested_clock = fallback_clock_period_ns if fallback_clock_period_ns and fallback_clock_period_ns > 0 else None
     if requested_clock is not None:
         clock_port = clock_ports[0]
-        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=requested_clock, clock_port=clock_port, platform=platform)
+        _write_default_sdc(sdc_path=sdc_path, clock_period_ns=requested_clock, clock_port=clock_port,
+                           platform=platform, io_delay_pct=io_delay_pct)
         result.update({
             "status": "pass",
             "note": f"Explicit requested clock override applied on spec clock port '{clock_port}'.",
@@ -939,6 +1072,7 @@ def _constraints_guardrail(
         clock_period_ns=spec.clock_period_ns,
         clock_port=clock_ports[0],
         platform=platform,
+        io_delay_pct=io_delay_pct,
     )
 
     result.update({
@@ -1450,8 +1584,23 @@ def _run_equiv_check(golden_files: List[str], gate_file: str, top_module: str, t
         "equiv_status -assert",
     ]
     cmd = ["yosys", "-q", "-p", "; ".join(script)]
+    from src.platform_engines.sandbox import SandboxUnavailable, untrusted_env, wrap_argv
+
+    # yosys parses user RTL (`include can name any path) and its errors come
+    # back in the note: run it confined to the run dir, with a scrubbed env.
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, stdin=subprocess.DEVNULL)
+        run_dir = os.path.commonpath([os.path.abspath(p) for p in list(golden_files) + [gate_file]])
+    except ValueError:
+        run_dir = os.path.dirname(os.path.abspath(gate_file))
+    if not os.path.isdir(run_dir):
+        run_dir = os.path.dirname(run_dir)
+    try:
+        argv = wrap_argv(cmd, run_dir)
+    except SandboxUnavailable as exc:
+        return {"status": "skip", "note": f"equivalence check not run: {exc}"}
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_sec,
+                              stdin=subprocess.DEVNULL, env=untrusted_env(run_dir))
     except subprocess.TimeoutExpired:
         return {"status": "fail", "note": "equivalence timed out"}
     except Exception as exc:
@@ -1514,31 +1663,25 @@ def _run_orfs(
     aspect_ratio: float,
     core_margin: float,
     timeout: int,
+    orfs_overrides: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     results_dir = _ensure_dir(os.path.join(run_dir, "orfs_results"))
     logs_dir = _ensure_dir(os.path.join(run_dir, "orfs_logs"))
     reports_dir = _ensure_dir(os.path.join(run_dir, "orfs_reports"))
 
-    rel_files = [f"/workspace/inputs/{os.path.basename(x)}" for x in input_files]
-    _check_flow_tokens(top_module, platform, rel_files)
-    config_mk = os.path.join(run_dir, "config.mk")
-    config = (
-        f"export DESIGN_NAME = {top_module}\n"
-        f"export PLATFORM = {platform}\n"
-        f"export VERILOG_FILES = {' '.join(rel_files)}\n"
-        "export SDC_FILE = /workspace/constraints.sdc\n"
-        f"export CORE_UTILIZATION = {utilization}\n"
-        f"export CORE_ASPECT_RATIO = {aspect_ratio}\n"
-        f"export CORE_MARGIN = {core_margin}\n"
-        # Determinism: pin NUM_CORES so P&R parallelism (the only real source of
-        # run-to-run nondeterminism) is fixed and runs are reproducible.
-        f"export NUM_CORES = {_pinned_num_cores()}\n"
+    # One config writer for every flow entry point (full run, bounded first
+    # run, PD retry), so a first run takes ORFS overrides exactly as a retry
+    # does — same validation, same sink re-check, same LEC-last ordering.
+    _write_orfs_config(
+        run_dir=run_dir,
+        top_module=top_module,
+        platform=platform,
+        input_files=input_files,
+        utilization=utilization,
+        aspect_ratio=aspect_ratio,
+        core_margin=core_margin,
+        orfs_overrides=orfs_overrides,
     )
-    lec = _lec_check_export()
-    if lec:
-        config += lec + "\n"
-    with open(config_mk, "w", encoding="utf-8") as f:
-        f.write(config)
 
     volumes = [
         f"{results_dir}:/OpenROAD-flow-scripts/flow/results",
@@ -1581,6 +1724,10 @@ def _write_orfs_config(
         # set a different value explicitly if a retry intentionally varies it.
         f"export NUM_CORES = {_pinned_num_cores()}",
     ]
+    if _has_staged_includes(run_dir):
+        # Headers pulled in by `include (see _stage_included_files) live in
+        # their own dir so they are never compiled as VERILOG_FILES.
+        lines.append(f"export VERILOG_INCLUDE_DIRS = /workspace/{INCLUDES_DIRNAME}")
     for key, value in (orfs_overrides or {}).items():
         # Re-checked at the sink: overrides also arrive from a parent run's
         # run_meta.json (retry), which lives in the user-writable workspace.
@@ -1691,6 +1838,12 @@ def _copy_retry_inputs(parent_run_dir: str, child_run_dir: str, parent_meta: Opt
                 dst = os.path.join(child_inputs, name)
                 shutil.copy2(src, dst)
                 copied_inputs.append(dst)
+
+    parent_includes = os.path.join(parent_run_dir, INCLUDES_DIRNAME)
+    if os.path.isdir(parent_includes):
+        child_includes = os.path.join(child_run_dir, INCLUDES_DIRNAME)
+        if not os.path.exists(child_includes):
+            shutil.copytree(parent_includes, child_includes)
 
     copied_spec = None
     parent_spec = os.path.join(parent_run_dir, "spec")
@@ -1842,6 +1995,9 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         "top_module": args["top_module"],
         "input_files": [os.path.basename(x) for x in copied_inputs],
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
+        # A retry re-runs physical design on the parent's netlist: its sources
+        # are the parent's sources.
+        **({"input_snapshot": parent_meta["input_snapshot"]} if "input_snapshot" in parent_meta else {}),
         "requested_clock_period_ns": parent_meta.get("requested_clock_period_ns"),
         "effective_clock_period_ns": parent_meta.get("effective_clock_period_ns"),
         "clock_period_ns": parent_meta.get("clock_period_ns"),
@@ -1851,6 +2007,9 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         # the parent's SDC time unit (legacy parent -> no marker, by design).
         "sdc_time_unit": parent_meta.get("sdc_time_unit"),
         "constraints_mode": parent_meta.get("constraints_mode", "auto"),
+        # The SDC (I/O delays included) and staged headers are the parent's.
+        "io_delay_pct": parent_meta.get("io_delay_pct") or 0,
+        "staged_includes": parent_meta.get("staged_includes") or [],
         "utilization": args["utilization"],
         "aspect_ratio": args["aspect_ratio"],
         "core_margin": args["core_margin"],
@@ -2444,7 +2603,9 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
 
     inputs_dir = _ensure_dir(os.path.join(run_dir, "inputs"))
     copied_inputs = _copy_inputs(args["verilog_files"], inputs_dir)
+    staged_includes, include_conflicts = _stage_included_files(workspace, args["verilog_files"], run_dir)
     copied_spec = _copy_active_spec(workspace, run_dir)
+    orfs_overrides = args.get("orfs_overrides") or {}
 
     constraints = _constraints_guardrail(
         workspace,
@@ -2453,7 +2614,17 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         args.get("clock_period_ns"),
         constraints_mode=args.get("constraints_mode", "auto"),
         platform=platform,
+        io_delay_pct=args.get("io_delay_pct"),
     )
+    if include_conflicts:
+        # Two different headers reached by one include string would share one
+        # staged path, so one module would silently synthesize against the
+        # other's header. Refuse before ORFS rather than pick one.
+        constraints = {**constraints, "status": "fail", "note": (
+            f"`include name collision: {', '.join(include_conflicts)} differ from the "
+            f"header already staged under the same include path ({', '.join(staged_includes)}). "
+            "Rename one header or give the includes distinct paths, then rerun."
+        )}
     auto_checks = GuardrailSummary(constraints=constraints["status"], signoff="skip", equiv="skip")
 
     run_meta: Dict[str, Any] = {
@@ -2473,6 +2644,15 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         "platform": platform,
         "top_module": top_module,
         "input_files": [os.path.basename(x) for x in copied_inputs],
+        # Workspace-relative path + sha256 of each source AS COPIED (hashing the
+        # copy, not the workspace file, so an edit racing the dispatch cannot
+        # make the record describe bytes this run never saw). Read by
+        # src/reports to say whether this run still describes the design.
+        "input_snapshot": _input_snapshot(
+            workspace, args["verilog_files"], copied_inputs,
+            # "bypass" never reads the spec, so editing it says nothing about this run.
+            spec_copy=copied_spec if args.get("constraints_mode", "auto") != "bypass" else None,
+        ),
         "spec_file": os.path.basename(copied_spec) if copied_spec else None,
         "requested_clock_period_ns": args.get("clock_period_ns"),
         "effective_clock_period_ns": constraints.get("effective_clock_period_ns"),
@@ -2482,6 +2662,12 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         # normalization of report times back to ns; absent on legacy runs.
         "sdc_time_unit": constraints.get("sdc_time_unit"),
         "constraints_mode": args.get("constraints_mode", "auto"),
+        # Every SDC-writing branch of the guardrail applies it; a failed
+        # guardrail writes none, so record 0 rather than a delay never applied.
+        "io_delay_pct": (args.get("io_delay_pct") or 0) if constraints["status"] == "pass" else 0,
+        "orfs_overrides": orfs_overrides,
+        "staged_includes": staged_includes,
+        "include_conflicts": include_conflicts,
         "utilization": args["utilization"],
         "aspect_ratio": args["aspect_ratio"],
         "core_margin": args["core_margin"],
@@ -2557,6 +2743,7 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
             aspect_ratio=args["aspect_ratio"],
             core_margin=args["core_margin"],
             timeout=args["timeout"],
+            orfs_overrides=orfs_overrides,
         )
     else:
         # Bounded first run: reuse the retry path's target-based runner so the
@@ -2571,6 +2758,7 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
             core_margin=args["core_margin"],
             targets=_first_run_targets(max_stage),
             timeout=args["timeout"],
+            orfs_overrides=orfs_overrides,
         )
 
     run_meta["docker_command"] = docker_result.get("command")
@@ -2733,6 +2921,8 @@ def start_synthesis_job(
     run_equiv: bool = False,
     constraints_mode: str = "auto",
     max_stage: str = "finish",
+    orfs_overrides_json: str = "",
+    io_delay_pct: float = 0.0,
 ) -> Dict[str, Any]:
     # Validate the stage bound before reserving quota or touching disk. Same
     # rejected shape retry_pd_job uses for an unsupported stage.
@@ -2748,6 +2938,31 @@ def start_synthesis_job(
                            [f"/workspace/inputs/{os.path.basename(str(f))}" for f in (verilog_files or [])])
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
+    try:
+        orfs_overrides = _parse_orfs_overrides(orfs_overrides_json)
+    except ValueError as exc:
+        return {"status": "error", "message": str(exc)}
+    try:
+        io_delay_pct = float(io_delay_pct or 0)
+    except (TypeError, ValueError):
+        return {"status": "error", "message": f"io_delay_pct must be a number, got {io_delay_pct!r}."}
+    if not 0 <= io_delay_pct < 100:
+        return {"status": "error", "message": "io_delay_pct must be >= 0 and < 100 (percent of the clock period)."}
+    # A CORE_* override is what make runs with (it is exported after the
+    # dedicated argument), so it is what this run records — same rule as
+    # retry_pd_job.
+    for key, out_key, cast in _PD_PARAMETER_KEYS:
+        if key in orfs_overrides:
+            try:
+                value = cast(orfs_overrides[key])
+            except (TypeError, ValueError):
+                continue
+            if out_key == "utilization":
+                utilization = value
+            elif out_key == "aspect_ratio":
+                aspect_ratio = value
+            else:
+                core_margin = value
 
     # Quota gate (hosted): reject before doing any work if the user is over a cap
     # (concurrency / runs-per-day / monthly-compute). No-op in self-host.
@@ -2775,6 +2990,8 @@ def start_synthesis_job(
         "run_equiv": run_equiv,
         "constraints_mode": constraints_mode,
         "max_stage": max_stage,
+        "orfs_overrides": orfs_overrides,
+        "io_delay_pct": io_delay_pct,
     }
 
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
@@ -2844,9 +3061,15 @@ def retry_pd_job(
             "message": f"Source run '{source_run_id}' is missing top_module/platform metadata.",
         }
     try:
-        orfs_overrides = _parse_orfs_overrides(orfs_overrides_json)
+        child_overrides = _parse_orfs_overrides(orfs_overrides_json)
     except ValueError as exc:
         return {"status": "error", "message": str(exc)}
+    # A child keeps the knobs its parent ran with (a first run's overrides, or
+    # an earlier retry's) and layers its own on top — otherwise retrying one
+    # knob would silently drop the others and the child would not be the same
+    # flow with one change. Inherited values are re-checked at the config sink.
+    inherited = parent_meta.get("orfs_overrides")
+    orfs_overrides = {**(inherited if isinstance(inherited, dict) else {}), **child_overrides}
 
     try:
         _validate_retry_prerequisites(parent_run_dir, start_stage)
@@ -3237,6 +3460,10 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
             if meta.get("status") not in _TERMINAL_SYNTH_STATES:
                 meta["status"] = "failed"
                 meta["check_notes"] = f"Job execution error: {exc}"
+                # Explicit marker: the worker died before writing its own
+                # verdicts, so the auto_checks below are placeholders, not
+                # statements about the design (src/reports reads this).
+                meta["infra_error"] = f"job execution error: {exc}"[:500]
                 meta["auto_checks"] = meta.get(
                     "auto_checks",
                     {"constraints": "fail", "signoff": "fail", "equiv": "skip", "timing": "skip"},
@@ -3521,6 +3748,9 @@ def _reconcile_stale_status(
         "orchestrator lost (backend restarted or instance recycled); "
         f"no progress past the {timeout_sec}s ceiling"
     )
+    # The flow never concluded: whatever auto_checks the dispatch wrote are
+    # placeholders, not verdicts (src/reports maps this run to "error").
+    meta["infra_error"] = note
     meta["check_notes"] = f"{meta.get('check_notes')} | {note}" if meta.get("check_notes") else note
     if not meta.get("finished_at"):
         meta["finished_at"] = _now_iso()
@@ -3647,7 +3877,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
         # finished run doesn't read as "running" forever.
         meta = _reconcile_stale_status(run_dir, meta, workspace=workspace)
         _ensure_current_summary_metrics(run_dir, meta)
-        report_path = os.path.join(run_dir, "design_report.md")
         items.append(
             {
                 "run_id": run_id,
@@ -3670,8 +3899,6 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
                 # without opening logs (F12). Absent in run_meta → null.
                 "current_stage": meta.get("current_stage"),
                 "check_notes": meta.get("check_notes"),
-                "report_available": os.path.exists(report_path),
-                "report_filename": os.path.basename(report_path) if os.path.exists(report_path) else None,
             }
         )
 

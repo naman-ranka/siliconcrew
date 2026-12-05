@@ -48,7 +48,9 @@ def _shipped():
     skills — and these tests are about what SiliconCrew ships. Collection runs
     before fixtures, so this cannot lean on the layer isolation in conftest.
     """
-    return sk.discover_skills(sk.SKILLS_ROOT)
+    # "Ships" includes the skills of enabled bundled plugins (plugins/*/skills):
+    # builtin_skills() is the one definition of the shipped layer.
+    return sorted(sk.builtin_skills().values(), key=lambda s: s.name)
 
 
 def test_the_shipped_pack_is_not_empty():

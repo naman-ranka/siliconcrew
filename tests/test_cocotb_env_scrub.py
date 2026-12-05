@@ -49,16 +49,21 @@ def test_native_engine_uses_base_env_not_os_environ(monkeypatch, tmp_path):
     assert "PATH" in env
 
 
-def test_native_engine_default_still_inherits_os_environ(monkeypatch, tmp_path):
-    """Default (no base_env) is unchanged for xls/sby — they run tool binaries,
-    not user scripts, and rely on the inherited environment."""
+def test_native_engine_default_env_is_scrubbed(monkeypatch, tmp_path):
+    """Default (no base_env) is scrubbed too. xls/sby looked like 'tool binaries,
+    not user scripts', but a .sby can embed Python (--pycode-begin--) and run a
+    Yosys script, so no native child inherits the backend env any more."""
     import src.platform_engines.tool_engine as te
 
     monkeypatch.setattr(te.subprocess, "Popen", _FakePopen)
     monkeypatch.setenv("SC_INHERIT_ME", "yes")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
 
     te.NativeToolEngine().run(image="x", command="true", cwd=str(tmp_path), timeout=5)
-    assert _FakePopen.last_env.get("SC_INHERIT_ME") == "yes"
+    assert "SC_INHERIT_ME" not in _FakePopen.last_env
+    assert "DATABASE_URL" not in _FakePopen.last_env
+    assert _FakePopen.last_env.get("PATH")  # toolchains still resolve
+    assert _FakePopen.last_env.get("HOME") == str(tmp_path)
 
 
 def test_run_cocotb_passes_scrubbed_base_env(monkeypatch, tmp_path):

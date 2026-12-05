@@ -74,7 +74,7 @@ function installMocks(page: import("@playwright/test").Page) {
     if (p.endsWith("/workbench") && m === "GET")
       return json(route, {
         ok: true, manifest: MANIFEST.manifest, runs: [], files: [], spec: null, code: [],
-        report: null, synthesisRuns: [], activity: [],
+        synthesisRuns: [], activity: [],
         rootDir: [
           { name: "alu.v", path: "alu.v", kind: "file", size: 22, modified: "2026-07-01T10:00:00" },
           { name: "cpu_tb.v", path: "cpu_tb.v", kind: "file", size: 24, modified: "2026-07-01T10:00:00" },

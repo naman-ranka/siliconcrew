@@ -76,6 +76,7 @@ from src.api.tool_catalog import (
     tool_names_in_set,
     tools_in_set,
 )
+from src.utils.actor_context import actor_scope
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.session_context import SessionContext, get_current_session, session_scope
 
@@ -152,9 +153,13 @@ class SubagentActivityMiddleware(AgentMiddleware):
         )
 
     def wrap_tool_call(self, request, handler):
+        from src.utils.actor_context import tool_call_scope
+
         name, args, cid = self._begin(request)
         try:
-            result = handler(request)
+            # The id the call was logged under: a record the tool emits names it.
+            with tool_call_scope(cid):
+                result = handler(request)
         except Exception as exc:
             self._finish(name, args, cid, error=exc)
             raise
@@ -162,9 +167,12 @@ class SubagentActivityMiddleware(AgentMiddleware):
         return result
 
     async def awrap_tool_call(self, request, handler):
+        from src.utils.actor_context import tool_call_scope
+
         name, args, cid = self._begin(request)
         try:
-            result = await handler(request)
+            with tool_call_scope(cid):
+                result = await handler(request)
         except Exception as exc:
             self._finish(name, args, cid, error=exc)
             raise
@@ -445,6 +453,11 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
     tally exists.
     """
     from src.agents.architect import ReasoningStripMiddleware
+    from src.agents.loop_guards import (
+        LoopGuardMiddleware,
+        ToolCrashRecoveryMiddleware,
+        VerificationGateMiddleware,
+    )
     from src.llm import create_llm
     from src.platform_engines.provenance import agent_provenance_scope
     from src.platform_engines.settings import get_settings
@@ -463,8 +476,20 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
             # it must be taken before the child can write a file.
             blindfold = Blindfold(ctx.workspace) if spec.get("blind") else None
             prompt = child_prompt(role, spec, task, bodies, blindfold=blindfold)
+            # The same loop guards as the architect (architect_middleware), in
+            # an order that keeps this function's own invariants:
+            # - the meter sits INSIDE the gate, so it counts each model call
+            #   as it returns. The gate's re-ask is a second call through the
+            #   meter, and an answer the gate discards is already counted even
+            #   when the re-ask raises (the success path reads the same total
+            #   from the merged message);
+            # - crash recovery is INNERMOST on tool calls, inside the activity
+            #   hook and the blindfold: a crash reaches the event log as the
+            #   error result the child saw, and a refusal never reaches a tool.
             middleware = [
                 ReasoningStripMiddleware(),
+                LoopGuardMiddleware(),
+                VerificationGateMiddleware(),
                 meter,
                 SubagentActivityMiddleware(role, index, ctx),
             ]
@@ -472,12 +497,13 @@ def _run_one(role, spec, task, index, ctx, model_name, api_key, read_only) -> Di
                 # INSIDE the activity hook: a refused call still lands in the
                 # event log, as an error, with the reason the child was given.
                 middleware.append(BlindfoldMiddleware(blindfold))
+            middleware.append(ToolCrashRecoveryMiddleware())
             # Bound around the invocation, released in the contextmanager's
             # finally: this runs on a POOLED thread, and a stamp left behind is
             # read by whatever job that worker is handed next.
             with agent_provenance_scope(
                 _child_provenance(role, spec, prompt, bodies, resolved)
-            ):
+            ), actor_scope("agent", model_name, f"{SUBAGENT_SOURCE_PREFIX}:{role}"):
                 graph = create_agent(
                     model=create_llm(model_name=model_name, temperature=0.0, api_key=api_key),
                     tools=tools_in_set(spec["tool_set"], read_only=read_only),

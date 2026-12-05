@@ -318,7 +318,14 @@ def run_python_analysis(
         )
     else:
         engine = "native"
-        argv = [sys.executable, "-I", candidate, *args]
+        from src.platform_engines.sandbox import SandboxUnavailable, wrap_argv
+
+        try:
+            # Confined to the workspace, no network, read-only / (when
+            # bubblewrap is available; see src/platform_engines/sandbox.py).
+            argv = wrap_argv([sys.executable, "-I", candidate, *args], workspace)
+        except SandboxUnavailable as exc:
+            raise PythonAnalysisError(str(exc)) from exc
         exit_code, stdout, stderr, timed_out = _run_argv(
             argv, cwd=workspace, env=_scrubbed_env(workspace),
             preexec_fn=_posix_rlimits(), timeout=timeout,

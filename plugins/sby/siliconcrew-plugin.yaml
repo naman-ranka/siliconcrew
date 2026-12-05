@@ -1,0 +1,21 @@
+# SymbiYosys formal verification — a bundled SiliconCrew plugin.
+# Format: docs/PLUGINS.md. Validate: python -m src.plugins validate plugins/sby
+schema_version: 1
+name: sby
+version: 1.0.0
+description: >-
+  Formal verification with SymbiYosys (yosys + yosys-smtbmc + z3): prove or
+  refute assertions over all reachable states instead of chosen vectors.
+license: Apache-2.0
+homepage: https://github.com/naman-ranka/siliconcrew/tree/main/plugins/sby
+upstream:
+  name: SymbiYosys
+  url: https://github.com/YosysHQ/sby
+  license: ISC
+enabled_by_default: true
+runtime:
+  image: siliconcrew-sby:latest
+  dockerfile: Dockerfile
+  native_binaries: [sby, yosys, yosys-smtbmc, z3]
+tools:
+  - tools:sby_tool

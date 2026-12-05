@@ -2,6 +2,8 @@ import subprocess
 import os
 import shutil
 
+from src.platform_engines.sandbox import untrusted_env, wrap_argv
+
 def run_iverilog(verilog_files, output_executable="simulation.out", cwd=None, timeout=60):
     """
     Compiles and runs Verilog files using Icarus Verilog.
@@ -37,8 +39,9 @@ def run_iverilog(verilog_files, output_executable="simulation.out", cwd=None, ti
     proc = None
     try:
         proc = subprocess.Popen(
-            compile_cmd,
+            wrap_argv(compile_cmd, cwd),
             cwd=cwd,
+            env=untrusted_env(cwd),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, stdin=subprocess.DEVNULL
@@ -77,8 +80,9 @@ def run_iverilog(verilog_files, output_executable="simulation.out", cwd=None, ti
     proc = None
     try:
         proc = subprocess.Popen(
-            run_cmd,
+            wrap_argv(run_cmd, cwd),
             cwd=cwd,
+            env=untrusted_env(cwd),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True, stdin=subprocess.DEVNULL

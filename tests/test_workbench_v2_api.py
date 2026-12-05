@@ -655,9 +655,12 @@ def test_invoke_signed_in_gate(tmp_path):
     app = FastAPI()
     app.include_router(build_actions_router(resolve, get_identity=lambda: Anon()))
     c = TestClient(app)
-    r = c.post(f"/api/workspace/{SID}/invoke", json={"tool": "generate_report_tool", "arguments": {}})
+    r = c.post(f"/api/workspace/{SID}/invoke", json={"tool": "write_spec", "arguments": {}})
     assert r.status_code == 401
     assert r.json()["detail"]["error"]["code"] == "signin_required"
+    # Reading the design report is not gated: it is read-only and unprotected.
+    r = c.post(f"/api/workspace/{SID}/invoke", json={"tool": "get_design_report", "arguments": {}})
+    assert r.status_code == 200, r.text
 
 
 def test_shared_policy_single_source():

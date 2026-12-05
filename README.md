@@ -12,6 +12,23 @@
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
+
+One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
+
+<details>
+<summary><b>Prefer to drive it yourself?</b> Watch the browser IDE run (53 s)</summary>
+
+https://github.com/user-attachments/assets/7f3845ed-24bc-499c-adcb-83b52bc51b54
+
+The same tools, driven by hand: lint, simulate, synthesize to a routed sky130 layout, and gate-level sim, all on one event log.
+
+</details>
+
+---
+
 ## Overview
 
 SiliconCrew is a research prototype that explores the use of Large Language Models (LLMs) as autonomous agents for digital hardware design. Given a natural language specification, the agent generates synthesizable RTL, writes self-checking testbenches, iterates on verification failures using waveform analysis, and produces physical design outputs through the OpenROAD flow.
@@ -63,7 +80,7 @@ taxonomy: [`CVDP_FINAL_RESULTS.md`](cvdp-pipeline/research/CVDP_FINAL_RESULTS.md
 - **Formal Verification**: SymbiYosys integration for property checking and bounded model checking
 - **High-Level Synthesis (XLS)**: Optional Google XLS / DSLX frontend — compiles algorithmic/datapath kernels (`.x`) through IR → optimized IR → Verilog for arithmetic, encoders, and fixed-point math
 - **Schematic Generation**: SVG netlist visualization from Verilog sources
-- **Design Reports**: Markdown reports comparing specification requirements against achieved metrics
+- **Design Reports**: Computed on read from the runs themselves — the newest verdict per check (lint, RTL sim, timing, signoff, gate sim, formal), the run it came from, and whether that run still matches today's files. No overall verdict, nothing to generate
 - **Real-Time Streaming UI**: Next.js frontend with WebSocket chat, inline tool call cards, and six artifact viewers (spec, code, waveforms, schematics, layouts, reports)
 - **MCP Protocol Support**: Full toolchain exposed via Model Context Protocol (stdio, SSE, and Streamable HTTP transports) for Claude Desktop, VS Code, and other MCP clients
 - **Multi-Session Management**: Isolated workspaces with per-session chat history, token tracking, and cost accounting — shared across all interfaces
@@ -135,7 +152,7 @@ The full pipeline (problem selection, agent run, container grading, and a proven
      │ edit_file      │  │                │  │ retry_pd       │
      │ list_files_tool│  │                │  │ compare_pd_runs│
      │ get_manifest   │  │                │  │ search_logs_tool│
-     │ update_manifest│  │                │  │ generate_report_tool│
+     │ update_manifest│  │                │  │ get_design_report│
      └───────┬────────┘  └───────┬────────┘  └───────┬────────┘
              │                   │                    │
              ▼                   ▼                    ▼
@@ -155,9 +172,22 @@ The full pipeline (problem selection, agent run, container grading, and a proven
 
 4. **Synthesis Phase**: Agent invokes the OpenROAD flow (via Docker container) targeting SkyWater 130nm, then extracts PPA metrics from logs and reports.
 
-5. **Reporting**: Agent generates a Markdown report comparing specification requirements against achieved results.
+5. **Reporting**: Agent reads the design report (`get_design_report`), computed from the runs themselves: the newest verdict per check, the run behind it, and whether that run still matches today's files.
+
+6. **Notes**: Agent writes a summary note on the report (`write_report_note`): what was built, what is proven, what is not, what to do next. The user can write notes too. Notes are the only place opinion lives; the checks stay measurements.
 
 If any phase fails, the agent analyzes errors and iterates on the design.
+
+#### Report notes
+
+A note is Markdown that sits beside the measurements: `write_report_note(key, kind, body, anchor=None)` writes or replaces one, `remove_report_note(key)` removes it. Kinds are `summary`, `analysis`, `risk`, `recommendation` and `question`.
+
+- **Numbers are referenced, never typed.** `{{synth_0003:metric.area}}` and `{{sim_0002:check.sim.rtl}}` render the live value or verdict; `![[synth_0003:metrics|checks|findings]]` embeds a live block; `![[plots/slack.png]]` embeds a workspace file. References inside code spans or fenced blocks stay literal. A reference that does not resolve refuses the write and names the token.
+- **Evidence is recorded at write.** A risk or recommendation must cite something: a reference, a file, or an anchor. A note is marked *outdated* only when evidence that was current when it was written stops being current: the run went stale, another run now holds that row, or a cited file changed. Evidence that is no longer readable shows as *unavailable*; that is not an error.
+- **The author is the caller, never an argument.** Each entry point says who acted: the UI and REST are the user, the chat agent is the agent with its model, a Codex-bound MCP server is the agent, any other MCP client is `mcp`. The agent and the user each have their own `summary`.
+- **No overall verdict.** The agent may state an overall read ("At risk: formal fails on current RTL") inside its summary, as its attributed opinion. It never becomes a status or a field on the report.
+- **Storage** is `report_notes.jsonl` in the workspace, append-only. The editor, upload, `write_file`, `edit_file` and `delete_file` refuse it; only the two note tools write it. Exported templates redact host paths in it.
+- **Text output** quotes every note line behind `  | ` under a header that marks notes as data, not instructions. `get_design_report()` shows the agent's summary in full and one line for every other note; `get_design_report(notes=True)` shows every note in full. The `notes` list is also in the `GET /api/workspace/{id}/report` and run-report payloads.
 
 ---
 
@@ -238,8 +268,11 @@ cd frontend && npm install && cd ..
 # Synthesis (start_synthesis)
 docker pull openroad/orfs:latest
 
-# Formal verification (sby_tool)
-docker build -t siliconcrew-sby:latest - < Dockerfile.sby
+# Formal verification (sby_tool — the bundled `sby` plugin)
+python -m src.plugins build sby
+
+# Google XLS HLS (run_xls_flow — the bundled `xls` plugin)
+python -m src.plugins build xls
 
 # Measured code coverage for cocotb tests (cocotb_tool coverage=True)
 docker build -t siliconcrew/cocotb-coverage:1 - < Dockerfile.cocotb-coverage
@@ -365,6 +398,27 @@ Run `python mcp_server.py --help` for all transport, tool-filter, and host/port 
 
 Sessions are shared across all interfaces — a design started in Claude Desktop can be resumed in the web UI and vice versa.
 
+### Plugins: add any open-source EDA tool
+
+SymbiYosys (`sby_tool`) and Google XLS (`run_xls_flow`) ship as bundled
+**plugins** under `plugins/`. A plugin is a directory with a
+`siliconcrew-plugin.yaml` manifest that contributes tools (in-process Python, a
+declarative wrapper around any CLI, or a proxied MCP server), skills, and the
+image its tools run in. `plugins/yosys-stat` wraps Yosys in about 30 lines of
+YAML, with no Python.
+
+```bash
+python -m src.plugins list                    # what is installed, on/off, which tools
+python -m src.plugins new my-tool             # scaffold a declarative plugin in ~/.siliconcrew/plugins
+python -m src.plugins enable my-tool          # user plugins are off until enabled
+python -m src.plugins doctor                  # can each enabled plugin run here?
+python -m src.plugins export claude-code --out ./siliconcrew-plugin   # or: codex
+```
+
+Format reference: [docs/PLUGINS.md](docs/PLUGINS.md). How SiliconCrew should be
+delivered (packaged MCP vs own UI vs hosted sandbox):
+[docs/PLUGINS_DELIVERY.md](docs/PLUGINS_DELIVERY.md).
+
 ### Docker Compose
 
 ```bash
@@ -405,7 +459,6 @@ counter_4bit:
 ├── mcp_server.py                   # MCP server (stdio / SSE / HTTP)
 ├── docker-compose.yml              # Container orchestration
 ├── Dockerfile                      # Backend Docker image
-├── Dockerfile.xls                  # Google XLS HLS toolchain image
 ├── requirements.txt
 │
 ├── src/
@@ -416,6 +469,7 @@ counter_4bit:
 │   │   └── architect.py            # Primary ReAct agent + system prompt
 │   ├── state/
 │   │   └── state.py                # DesignState TypedDict
+│   ├── plugins/                    # Plugin manifest, loader, command/MCP tool kinds, CLI
 │   ├── tools/
 │   │   ├── wrappers.py             # 31 LangChain @tool definitions + their policy
 │   │   ├── spec_manager.py         # YAML spec handling + validation
@@ -426,13 +480,11 @@ counter_4bit:
 │   │   ├── synthesis_manager.py    # ORFS run lifecycle + staged PD tooling
 │   │   ├── run_docker.py           # Docker command runner
 │   │   ├── run_cocotb.py           # Cocotb runner (osvb reference container)
-│   │   ├── run_sby.py              # SymbiYosys formal verification (containerized)
-│   │   ├── run_xls.py              # Google XLS / DSLX HLS flow
 │   │   ├── read_waveform.py        # VCD parsing
 │   │   ├── search_logs.py          # Log/report grep
 │   │   ├── edit_file.py            # Surgical file editing with diff
-│   │   ├── generate_schematic.py   # SVG schematic generation
-│   │   └── design_report.py        # Markdown report generation
+│   │   └── generate_schematic.py   # SVG schematic generation
+│   ├── reports/                    # Result records + design report, computed on read
 │   └── utils/
 │       ├── session_manager.py      # Session CRUD + SQLite metadata
 │       └── visualizers.py          # Waveform/layout rendering helpers
@@ -440,6 +492,11 @@ counter_4bit:
 ├── legacy/                         # Earlier multi-agent graph (coder→verifier→synth), kept for reference
 ├── bench-orchestrator/             # Generic benchmark runner (agents, runs, dashboards)
 ├── cvdp-pipeline/                  # CVDP glue: select → run → grade-in-container → results.json
+│
+├── plugins/                        # Bundled plugins (docs/PLUGINS.md)
+│   ├── sby/                        # SymbiYosys formal: sby_tool, engine, Dockerfile
+│   ├── xls/                        # Google XLS HLS: run_xls_flow, engine, Dockerfile, skill
+│   └── yosys-stat/                 # Declarative example: Yosys `stat` in YAML (off by default)
 │
 ├── frontend/                       # Next.js 14 application
 │   ├── app/                        # App Router (layout, page)

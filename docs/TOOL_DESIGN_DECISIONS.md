@@ -230,7 +230,7 @@ TOOL_CATEGORIES = {
     "verification": ["waveform_tool", "cocotb_tool", "sby_tool"],
     "synthesis": ["synthesis_tool", "ppa_tool", "search_logs_tool", ...],
     "editing": ["edit_file_tool", "load_yaml_spec_file"],
-    "reporting": ["save_metrics_tool", "generate_report_tool"]
+    "reporting": ["get_design_report", "get_run_report"]
 }
 
 # Filter is applied in list_tools()

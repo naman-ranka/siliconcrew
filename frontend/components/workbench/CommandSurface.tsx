@@ -5,6 +5,7 @@ import {
   Activity,
   ArrowRight,
   BarChart3,
+  StickyNote,
   ChevronDown,
   ChevronRight,
   CircuitBoard,
@@ -96,11 +97,15 @@ export const SURFACE_ICONS: Record<string, LucideIcon> = {
   get_synthesis_status: Gauge,
   read_stage_report: ClipboardList,
   compare_pd_runs: GitCompare,
+  run_sta: Gauge,
   search_logs_tool: Search,
   schematic_tool: CircuitBoard,
   get_manifest: Settings2,
   update_manifest: Settings2,
-  generate_report_tool: BarChart3,
+  get_design_report: BarChart3,
+  get_run_report: BarChart3,
+  write_report_note: StickyNote,
+  remove_report_note: StickyNote,
   run_python_analysis: FileCode2,
   write_spec: FileText,
   read_spec: FileText,
@@ -709,8 +714,13 @@ export function CommandSurface() {
   }, [open, setOpen]);
 
   // W6: opening focuses the rail filter (type-to-filter, mirroring ⌘K).
+  // The Surface stays mounted across closes, so the last query survives;
+  // select it so the first keystroke of a new search REPLACES it instead of
+  // appending ("Update ManifestSynthesize" → "No matching commands").
   React.useEffect(() => {
-    if (open) filterRef.current?.focus();
+    if (!open) return;
+    filterRef.current?.focus();
+    filterRef.current?.select();
   }, [open]);
 
   // W4/A18: the Surface's auth-intent replay host. After the sign-in round

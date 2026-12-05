@@ -20,6 +20,7 @@ mcp[cli]>=2.3,<3
 streamlit>=1.40.1
 gradio>=4.0.0
 fastapi>=0.109.0
+opentelemetry-api<1.46  # 1.46.0 changed _logs.get_logger(); fastapi 0.165.x telemetry calls the old signature and every request raises TypeError
 uvicorn[standard]>=0.27.0
 websockets>=12.0
 watchdog

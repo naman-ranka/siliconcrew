@@ -42,16 +42,19 @@ export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "cocotb_tool",
   "delete_file",
   "edit_file",
-  "generate_report_tool",
+  // Notes live in report_notes.jsonl in the workspace.
+  "remove_report_note",
   "retry_pd",
   "run_simulation",
   "run_python_analysis",
+  "run_sta",
   "run_xls_flow",
   "sby_tool",
   "schematic_tool",
   "start_synthesis",
   "update_manifest",
   "write_file",
+  "write_report_note",
   "write_spec",
 ]);
 
@@ -62,6 +65,8 @@ export const RUN_DIR_PREFIX: Readonly<Record<string, string>> = {
   [TOOL.simulation]: "sim_runs",
   [TOOL.startSynthesis]: "synth_runs",
   [TOOL.retryPd]: "synth_runs",
+  // writes its record under synth_runs/<run>/sta/
+  run_sta: "synth_runs",
 };
 
 /** dirCache prefixes a completed tool call invalidates; empty = nothing moved. */

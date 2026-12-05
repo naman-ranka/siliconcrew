@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -27,7 +27,8 @@ import { parseArtifactKey } from "@/lib/artifactKeys";
 import { openArtifact } from "@/lib/openArtifact";
 import { prettifyToolName } from "@/lib/commandSurface";
 import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
-import type { ArtifactKind, ToolCall, ToolResult } from "@/types";
+import type { ArtifactKind, RunReport, ToolCall, ToolResult } from "@/types";
+import { verdictMeta } from "@/components/workbench/report/format";
 
 interface ToolCallCardProps {
   toolCall: ToolCall;
@@ -82,6 +83,63 @@ export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
       Open {KIND_OPEN_LABEL[parsed.kind]}
       <ArrowRight className="h-3 w-3 text-muted-foreground/50" aria-hidden />
     </button>
+  );
+}
+
+/** The record a finished call left (report/wave/layout keys name a run). */
+function recordIdOf(key: string | null): string | null {
+  if (!key) return null;
+  const p = parseArtifactKey(key);
+  if (!p || !p.ref) return null;
+  return p.kind === "report" || p.kind === "wave" || p.kind === "layout" ? p.ref : null;
+}
+
+/** Mockup F: the first line of the record's run report — verdict mark,
+ *  check label, key detail — from the run-report cache only. The record is
+ *  read lazily once, when the card is expanded; never on a timer. */
+export function RecordSummaryLine({
+  recordId,
+  expanded,
+  showOpen = true,
+}: {
+  recordId: string;
+  expanded: boolean;
+  /** false when the card's own "Open report" button already sits below. */
+  showOpen?: boolean;
+}) {
+  const sessionId = useStore((s) => s.currentSession?.id ?? null);
+  const data = useStore((s) => (s.artifactCache[`report:${recordId}`]?.data ?? null) as RunReport | null);
+  const load = useStore((s) => s.loadRunReport);
+  useEffect(() => {
+    if (expanded && !data && sessionId) void load(recordId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded, recordId, sessionId]);
+  if (!data || !data.result) return null;
+  const checks = data.result.checks ?? [];
+  const lead = checks.find((c) => c.verdict === "fail") ?? checks.find((c) => c.verdict === "warn") ?? checks[0];
+  if (!lead) return null;
+  const v = verdictMeta(lead.verdict);
+  const detail = lead.verdict === "none" ? `${v.label}${lead.detail ? `: ${lead.detail}` : ""}` : lead.detail;
+  return (
+    <div className="ml-5 mt-1 flex min-w-0 items-baseline gap-1.5 text-[11px]" data-testid="tool-record-summary">
+      <span className={cn("shrink-0 font-mono", v.className)} aria-label={v.label} data-verdict={lead.verdict}>
+        {v.mark}
+      </span>
+      <span className="shrink-0 text-foreground/80">{lead.label}</span>
+      {detail ? <span className="min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span> : null}
+      {checks.length > 1 ? (
+        <span className="shrink-0 text-muted-foreground/60">+{checks.length - 1} more</span>
+      ) : null}
+      {sessionId && showOpen ? (
+        <button
+          type="button"
+          onClick={() => openArtifact(sessionId, `report:${recordId}`)}
+          className="ml-auto shrink-0 text-primary hover:underline"
+        >
+          Open report
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -197,6 +255,7 @@ export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps)
         </div>
       )}
 
+      {recordIdOf(openKey) ? <RecordSummaryLine recordId={recordIdOf(openKey)!} expanded={isExpanded} showOpen={!openKey?.startsWith("report:")} /> : null}
       {openKey && <OpenArtifactButton artifactKey={openKey} />}
     </div>
   );
