@@ -30,6 +30,20 @@ Severity = Literal["error", "warning", "info"]
 # Safe inside a note reference (``{{id:metric.area}}``) and a URL segment.
 ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,79}$")
 
+# First segment of every check id the platform (and its first-party plugins)
+# emits. A command plugin's checks live under ``plugin.<plugin name>.<id>``,
+# a namespace no core id uses, and no user plugin may take one of these names.
+CORE_CHECK_ROOTS = frozenset({
+    "lint", "syntax", "sim", "timing", "signoff", "equiv", "constraints", "drc",
+    "sby", "formal", "cocotb", "xls", "plugin",
+})
+PLUGIN_CHECK_PREFIX = "plugin."
+
+
+def plugin_check_id(plugin_name: str, check_id: str) -> str:
+    return f"{PLUGIN_CHECK_PREFIX}{plugin_name}.{check_id}"
+
+
 MAX_FINDINGS = 200
 MAX_DETAIL = 400
 

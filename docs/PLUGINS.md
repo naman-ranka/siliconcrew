@@ -145,8 +145,9 @@ To say more, declare it:
 
 ```yaml
     report:
-      # Only if this tool judges the design. The row id is namespaced by the
-      # plugin ("yosys-stat.stat"), so a plugin cannot write "lint" or "timing".
+      # Only if this tool judges the design. The row id is namespaced as
+      # "plugin.<plugin name>.<id>" ("plugin.yosys-stat.stat"), a namespace no
+      # core check uses, so a plugin cannot write "lint", "timing" or "sim.rtl".
       check: {id: stat, label: Yosys stat}
       metrics:
         - {id: cells, label: Cells, regex: 'Number of cells:\s+(\d+)', pick: last, better: lower}
@@ -165,6 +166,9 @@ To say more, declare it:
   `severity`, `file`, `line` and `code`.
 - Ids match `^[a-z][a-z0-9_.-]{0,39}$`; each regex is at most 300 characters
   and is compiled when the manifest loads, so a bad one fails the load.
+- A user plugin may not be named after a core check namespace (`lint`,
+  `syntax`, `sim`, `timing`, `signoff`, `equiv`, `constraints`, `drc`, `sby`,
+  `formal`, `cocotb`, `xls`, `plugin`); such a plugin is refused at load.
 
 `plugins/yosys-stat/siliconcrew-plugin.yaml` declares metrics and findings
 and no `check`: stat counts rank designs, they do not pass or fail one.

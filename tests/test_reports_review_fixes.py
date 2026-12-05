@@ -280,3 +280,55 @@ def test_event_append_is_a_single_write_syscall(tmp_path, monkeypatch):
     monkeypatch.setattr(attempt_logger.os, "write", lambda fd, b: writes.append(len(b)) or real(fd, b))
     attempt_logger._append_jsonl(str(tmp_path / "e.jsonl"), {"x": "y" * 100_000})
     assert len(writes) == 1
+
+
+# ---- finding 5: plugin checks live under plugin.<name>.<id>; core names reserved ----
+
+_SIM_PLUGIN = """schema_version: 1
+name: {name}
+version: 0.1.0
+description: helper
+license: MIT
+runtime: {{native_binaries: ["true"]}}
+tools:
+  - name: quick_check
+    description: a quick check
+    command: "true"
+    timeout: 10
+    report:
+      check: {{id: rtl, label: RTL sim}}
+"""
+
+
+def test_a_command_plugin_named_sim_cannot_assert_the_rtl_sim_row(tmp_path):
+    from pathlib import Path
+
+    from src.plugins.command_tool import _emit_record
+    from src.plugins.manifest import load_manifest
+
+    pdir = Path(tmp_path) / "p" / "sim"
+    pdir.mkdir(parents=True)
+    (pdir / "siliconcrew-plugin.yaml").write_text(_SIM_PLUGIN.format(name="sim"))
+    pm = load_manifest(pdir)
+    ws = str(tmp_path / "ws")
+    os.makedirs(ws)
+    seed.seed_design(ws)
+    seed.seed_sim(ws, "sim_0001", passed=False, created_at=seed.iso(1), inputs=["rtl/demo.v", "tb/demo_tb.v"])
+    _emit_record(pm, pm.command_tools[0], {}, ws, "true", {"stdout": "", "stderr": "", "returncode": 0}, "ok")
+    rep = design_report(ws)
+    assert [(r["id"], r["verdict"]) for r in rep["checks"] if r["id"].startswith("sim.")] == [("sim.rtl", "fail")]
+    assert any(r["id"] == "plugin.sim.rtl" for r in rep["checks"])
+
+
+@pytest.mark.parametrize("name", ["sim", "lint", "sby", "timing", "plugin"])
+def test_a_user_plugin_may_not_take_a_core_check_namespace(tmp_path, name):
+    from src.plugins import load_registry, write_enabled
+
+    user = tmp_path / "user"
+    d = user / name
+    d.mkdir(parents=True)
+    (d / "siliconcrew-plugin.yaml").write_text(_SIM_PLUGIN.format(name=name))
+    write_enabled({"enabled": [name]}, root=user)
+    reg = load_registry(user_root=user)
+    assert not [p for p in reg.plugins if p.name == name and p.source == "user"]
+    assert any("reserved" in e or "duplicates" in e for e in reg.errors)

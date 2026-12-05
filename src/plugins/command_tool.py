@@ -324,10 +324,13 @@ def _emit_record(plugin: PluginManifest, spec: CommandToolSpec, values: Dict[str
                 params[a.name] = v
         checks = []
         if spec.report.check_id:
-            # Namespaced by the plugin: a third-party manifest cannot write a
-            # row that reads as the platform's own "lint" or "timing".
+            # Namespaced under "plugin.<name>.", which no core id uses: a
+            # manifest named "sim" declaring check "rtl" must not write a row
+            # that reads as the platform's own "sim.rtl".
+            from src.reports.model import plugin_check_id
+
             checks.append(Check(
-                id=f"{plugin.name}.{spec.report.check_id}",
+                id=plugin_check_id(plugin.name, spec.report.check_id),
                 label=spec.report.check_label or spec.report.check_id,
                 verdict="pass" if status == "ok" else "fail",
                 detail={"ok": "finished OK", "failed": "reported a failure",

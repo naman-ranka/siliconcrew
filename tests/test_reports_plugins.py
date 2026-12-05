@@ -161,11 +161,11 @@ def test_a_declared_check_is_namespaced_by_the_plugin(tmp_path, ws):
     assert rec["plugin"] == "stat-tool@1.0.0" and rec["kind"] == "command"
     (check,) = rec["checks"]
     # A third party cannot write a row that reads as the platform's own lint.
-    assert check["id"] == "stat-tool.lint" and check["verdict"] == "pass"
+    assert check["id"] == "plugin.stat-tool.lint" and check["verdict"] == "pass"
     assert rec["metrics"][0]["value"] == 42
     assert rec["inputs"]["files"][0]["path"] == "rtl/alu.v"
     ids = {r["id"] for r in design_report(str(ws))["checks"]}
-    assert "stat-tool.lint" in ids and "lint" not in ids
+    assert "plugin.stat-tool.lint" in ids and "lint" not in ids
 
 
 def test_a_failing_run_with_a_check_is_a_fail(tmp_path, ws):
