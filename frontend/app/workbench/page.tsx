@@ -15,8 +15,10 @@ export default function WorkbenchRedirect() {
 
   useEffect(() => {
     // lastSessionId is persisted (localStorage) and hydrated synchronously.
-    const last = useWorkbenchUiStore.getState().lastSessionId;
-    router.replace(last ? sessionUrl(last) : "/");
+    // The view you last used there (per-session shell) comes along; none
+    // stored → the bare URL, i.e. the default view.
+    const { lastSessionId: last, perSession } = useWorkbenchUiStore.getState();
+    router.replace(last ? sessionUrl(last, { view: perSession[last]?.shell ?? null }) : "/");
   }, [router]);
 
   return null;
