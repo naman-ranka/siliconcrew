@@ -239,3 +239,50 @@ def test_real_verilator_assert_fails_a_wrong_design():
     assert run["status"] == "failed", run.get("stdoutTail")
     assert run["simStatus"] == "sim_failed"
     assert "Assertion failed" in (run["stdoutTail"] + run["stderrTail"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_compile_timeout_kills_the_whole_build_tree(tmp_path, monkeypatch):
+    """A Verilator build is verilator -> make -> g++. A timeout that kills only
+    the direct child leaves the compilers running after we report 'timed out'."""
+    import time
+    from src.platform_engines import sandbox
+
+    monkeypatch.setenv("NATIVE_SANDBOX", "off")
+    sandbox.reset_sandbox_cache()
+    pidfile = tmp_path / "child.pid"
+    cmd = ["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"]
+    res = rs._run_compile_cmd(cmd, str(tmp_path), 1, None)
+    assert res["returncode"] == -1 and "timed out" in res["stderr"]
+    pid = int(pidfile.read_text().strip())
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("grandchild of the compile survived the timeout")
+    sandbox.reset_sandbox_cache()
+
+
+@pytest.mark.requires_eda
+@pytest.mark.skipif(not _have_tools, reason="needs iverilog, verilator and make")
+def test_real_verilator_does_not_load_a_file_left_out_of_the_compile_set():
+    """-I <source dir> would make Verilator search that dir as a module library
+    and silently pick up an unlisted alu.sv beside top.sv."""
+    ws = tempfile.mkdtemp()
+    os.makedirs(os.path.join(ws, "rtl"))
+    _write(os.path.join(ws, "rtl", "top.sv"),
+           "module top(input logic [3:0] a, output logic [3:0] y); alu u(.a(a), .y(y)); endmodule\n")
+    _write(os.path.join(ws, "rtl", "alu.sv"),
+           "module alu(input logic [3:0] a, output logic [3:0] y); assign y = a; endmodule\n")
+    _write(os.path.join(ws, "rtl", "tb.sv"),
+           "module tb; logic [3:0] y; top t(.a(4'd1), .y(y));\n"
+           "initial begin #1 $display(\"TEST PASSED\"); $finish; end endmodule\n")
+    run = sm.run_sim_isolated(ws, ["rtl/tb.sv", "rtl/top.sv"], "tb", engine="verilator",
+                              pass_marker="TEST PASSED")
+    assert run["simStatus"] == "compile_failed", run.get("stdoutTail")
+    assert "alu" in (run["stdoutTail"] + run["stderrTail"])

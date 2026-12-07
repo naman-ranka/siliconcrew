@@ -1,6 +1,7 @@
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional
@@ -320,21 +321,53 @@ def _remove_quietly(path: Optional[str]) -> None:
             pass
 
 
+def _kill_group(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def _run_compile_cmd(cmd: List[str], cwd: str, timeout: int, filelist: Optional[str],
                      env_extra: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    # Own process group: a Verilator build is a tree (verilator -> make -> g++
+    # jobs). subprocess.run's timeout kills only the direct child, which would
+    # leave the compilers running and writing into the run dir after we have
+    # already reported "timed out". On timeout the whole group goes.
+    popen_kwargs: Dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc: Optional[subprocess.Popen] = None
     try:
         # Sandboxed: `include / $readmem paths are user-controlled (see sandbox.py).
-        proc = subprocess.run(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd, env_extra),
-                              capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired as exc:
+        proc = subprocess.Popen(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd, env_extra),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                stdin=subprocess.DEVNULL, **popen_kwargs)
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=10)
+        except Exception:
+            stdout, stderr = "", ""
         return {
             "returncode": -1,
-            "stdout": _as_text(exc.stdout),
-            "stderr": _join_lines(_as_text(exc.stderr), f"Compilation timed out after {timeout}s."),
+            "stdout": _as_text(stdout),
+            "stderr": _join_lines(_as_text(stderr), f"Compilation timed out after {timeout}s."),
             "command": " ".join(cmd),
         }
     except Exception as exc:
+        _kill_group(proc)
         return {
             "returncode": -1,
             "stdout": "",
@@ -345,8 +378,8 @@ def _run_compile_cmd(cmd: List[str], cwd: str, timeout: int, filelist: Optional[
         _remove_quietly(filelist)
     return {
         "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
+        "stdout": stdout,
+        "stderr": stderr,
         "command": " ".join(cmd),
     }
 
@@ -419,6 +452,12 @@ def _compile_verilator(
       -Wno-fatal / -Wno-lint / -Wno-style
                  a simulation must not refuse a design over lint warnings that
                  Icarus accepts; linter_tool is where those are reported.
+      --relative-includes, and NO -I per source directory
+                 Verilator treats every -I directory as a module LIBRARY too, so
+                 -I <source dir> would let it silently load a file the caller
+                 left out of the compile set (and outside the run's input
+                 snapshot). `include resolves beside the including file instead,
+                 the same rule linter_tool uses.
     The build runs make + the C++ compiler inside the same sandbox as iverilog,
     writing only under <run dir>/obj_dir.
     """
@@ -427,19 +466,17 @@ def _compile_verilator(
         return {"returncode": -1, "stdout": "",
                 "stderr": "Simulation engine 'verilator' is not installed on this server.",
                 "command": "verilator"}
-    include_dirs = sorted({os.path.dirname(os.path.abspath(p)) for p in compile_files if p})
     filelist, err = _write_filelist(compile_files, cwd, "verilator_")
     if err:
         return {"returncode": -1, "stdout": "", "stderr": err,
                 "command": "verilator (filelist generation)"}
     exe = verilator_executable(cwd, top_module)
     cmd = [vc["exe"], "--binary", "--assert", "--timing", "--trace",
-           "-Wno-fatal", "-Wno-lint", "-Wno-style",
+           "-Wno-fatal", "-Wno-lint", "-Wno-style", "--relative-includes",
            "-j", "0", "--Mdir", os.path.join(cwd, VERILATOR_MDIR),
            "-o", os.path.basename(exe)]
     if top_module:
         cmd += ["--top-module", top_module]
-    cmd += [f"-I{inc}" for inc in include_dirs]
     cmd += ["-f", filelist]
     return _run_compile_cmd(cmd, cwd, timeout, filelist, env_extra=vc.get("env") or None)
 
