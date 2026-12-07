@@ -178,6 +178,7 @@ def _authorities(tmp_path) -> Dict[Tuple[str, str], Set[str]]:
             _validated_set_literal(run_simulation.run_simulation, "mode"),
         ("run_simulation", "sim_profile"):
             _validated_set_literal(run_simulation.run_simulation, "sim_profile"),
+        ("run_simulation", "engine"): set(run_simulation.SIM_ENGINES),
         ("start_synthesis", "constraints_mode"):
             _validated_set_literal(sm._constraints_guardrail, "constraints_mode"),
         ("start_synthesis", "max_stage"): synth_stages,

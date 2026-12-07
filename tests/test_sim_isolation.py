@@ -19,7 +19,7 @@ def _fake_runner_factory(status="test_passed", write_vcd=True, marker="dump.vcd"
     """
 
     def runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-               platform, sim_profile, pass_marker, timeout, log_path=None):
+               platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         if write_vcd:
             with open(os.path.join(cwd, marker), "w", encoding="utf-8") as f:
                 f.write("$date fake $end\n")
@@ -149,7 +149,7 @@ def test_post_synth_resolves_run_against_workspace_not_sim_dir(tmp_path):
     captured = {}
 
     def spy_runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-                   platform, sim_profile, pass_marker, timeout, log_path=None):
+                   platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         captured.update(
             run_id=run_id, netlist_file=netlist_file, platform=platform, cwd=cwd
         )
@@ -215,7 +215,7 @@ def test_isolated_post_synth_echoes_resolved_contract(tmp_path):
     captured = {}
 
     def spy_runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-                   platform, sim_profile, pass_marker, timeout, log_path=None):
+                   platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         captured.update(netlist_file=netlist_file, platform=platform, run_id=run_id)
         with open(os.path.join(cwd, f"{top_module}.out"), "w") as f:
             f.write("bin")
@@ -268,7 +268,7 @@ def test_isolated_post_synth_missing_cache_recovery_propagates(tmp_path):
     _make_synth_run_with_contract(ws)
 
     def cache_miss_runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-                          platform, sim_profile, pass_marker, timeout, log_path=None):
+                          platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         with open(os.path.join(cwd, f"{top_module}.out"), "w") as f:
             f.write("bin")
         return {"status": "compile_failed", "pass_marker_found": False,
@@ -338,7 +338,7 @@ def test_post_synth_platform_comes_from_the_run_not_the_manifest(tmp_path):
     captured = {}
 
     def spy_runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-                   platform, sim_profile, pass_marker, timeout, log_path=None):
+                   platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         captured.update(netlist_file=netlist_file, platform=platform)
         with open(os.path.join(cwd, f"{top_module}.out"), "w") as f:
             f.write("bin")
@@ -380,7 +380,7 @@ def test_post_synth_uses_manifest_platform_only_when_run_recorded_none(tmp_path)
     captured = {}
 
     def spy_runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-                   platform, sim_profile, pass_marker, timeout, log_path=None):
+                   platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         captured.update(platform=platform)
         with open(os.path.join(cwd, f"{top_module}.out"), "w") as f:
             f.write("bin")

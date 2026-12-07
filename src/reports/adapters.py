@@ -373,7 +373,7 @@ def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
             parent_id=(run.get("resolvedRunId") or run.get("parentRunId") or None) if gate else None,
             note=str(note) if note else None,
             inputs=Inputs(top=run.get("top"), files=files,
-                          params={k: v for k, v in {"mode": mode, "platform": (run.get("provenance") or {}).get("pdk") if gate else None}.items() if v}),
+                          params={k: v for k, v in {"mode": mode, "engine": run.get("engine"), "platform": (run.get("provenance") or {}).get("pdk") if gate else None}.items() if v}),
             checks=checks, findings=Findings.of(findings), artifacts=artifacts,
             output_tail=tail[-4000:] or None,
         )
