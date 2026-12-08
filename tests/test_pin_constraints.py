@@ -272,3 +272,13 @@ def test_retry_records_pins_from_the_staged_file_not_the_parent_claim(tmp_path):
     rec = sm._staged_pin_record(str(rd), None)  # staged, not claimed
     assert rec["source"] == "inherited from parent run" and rec["commands"] == 1
     assert rec["staged_sha256"] == pc.sha256_text("set_io_pin_constraint -direction output -region right:*\n")
+
+
+def test_file_at_the_line_limit_survives_the_sink(tmp_path):
+    # Codex review: the two provenance header lines pushed a file accepted at
+    # dispatch over MAX_LINES at the sink.
+    text = "set_pin_length -hor_length 1\n" * pc.MAX_LINES
+    staged = pc.render_staged_file(pc.validate_pin_constraints(text), "io_pins.tcl")
+    rd = tmp_path / "run"; rd.mkdir()
+    (rd / pc.PIN_CONSTRAINTS_FILENAME).write_text(staged)
+    assert sm._restage_pin_constraints(str(rd)) is True

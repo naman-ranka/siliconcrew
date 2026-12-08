@@ -1726,8 +1726,15 @@ def _restage_pin_constraints(run_dir: str) -> bool:
         return False
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         text = f.read()
+    # Limits apply to the commands, not to the provenance header this code
+    # added (a file at the dispatch limit must not fail here). A comment line
+    # ending in a backslash is still refused by the validator.
+    body = "\n".join(
+        ln for ln in text.splitlines()
+        if not (ln.strip().startswith("#") and not ln.rstrip().endswith("\\"))
+    )
     try:
-        canonical = pin_constraints.validate_pin_constraints(text)
+        canonical = pin_constraints.validate_pin_constraints(body)
     except pin_constraints.PinConstraintsError as exc:
         raise ValueError(f"Staged pin constraints no longer validate: {exc}") from exc
     # Keep the dispatch-time provenance line only if it is exactly the shape
