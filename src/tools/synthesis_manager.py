@@ -1741,6 +1741,23 @@ def _restage_pin_constraints(run_dir: str) -> bool:
     return True
 
 
+def _staged_pin_record(run_dir: str, inherited: Any) -> Optional[Dict[str, Any]]:
+    """What a retry records: None when no pin file was staged, else the
+    parent's record with staged_sha256 recomputed from the staged commands."""
+    path = os.path.join(run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return None
+    record = dict(inherited) if isinstance(inherited, dict) else {"source": "inherited from parent run"}
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            canonical = pin_constraints.validate_pin_constraints(f.read())
+        record["staged_sha256"] = pin_constraints.sha256_text(canonical)
+        record["commands"] = canonical.count("\n")
+    except (OSError, pin_constraints.PinConstraintsError):
+        record["staged_sha256"] = None  # the sink will refuse it and fail the run
+    return record
+
+
 def _stage_pin_constraints(run_dir: str, staged_text: str) -> None:
     with open(os.path.join(run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME), "w", encoding="utf-8") as f:
         f.write(staged_text)
@@ -1754,6 +1771,8 @@ def _load_pin_constraints(workspace: str, value: str) -> Dict[str, Any]:
         rel = resolve_workspace_file(workspace, str(value), exts=(".tcl",))
     except FileResolutionError as exc:
         raise ValueError(f"pin_constraints_file: {exc}") from exc
+    if not rel.lower().endswith(".tcl"):
+        raise ValueError(f"pin_constraints_file '{rel}' must be a .tcl file.")
     path = os.path.join(workspace, rel)
     if os.path.getsize(path) > pin_constraints.MAX_BYTES:
         raise ValueError(
@@ -1767,7 +1786,10 @@ def _load_pin_constraints(workspace: str, value: str) -> Dict[str, Any]:
         raise ValueError(f"pin_constraints_file '{rel}': {exc}") from exc
     return {
         "source": rel,
+        # sha256 of the workspace file as read; staged_sha256 of the commands
+        # the run sources (comments dropped, re-rendered).
         "sha256": pin_constraints.sha256_text(text),
+        "staged_sha256": pin_constraints.sha256_text(canonical),
         "commands": canonical.count("\n"),
         "staged_text": pin_constraints.render_staged_file(canonical, rel),
     }
@@ -2138,7 +2160,8 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         "constraints_mode": parent_meta.get("constraints_mode", "auto"),
         # The SDC (I/O delays included) and staged headers are the parent's.
         "io_delay_pct": parent_meta.get("io_delay_pct") or 0,
-        "pin_constraints": parent_meta.get("pin_constraints"),
+        # Recorded from the file actually staged, not just the parent's claim.
+        "pin_constraints": _staged_pin_record(run_dir, parent_meta.get("pin_constraints")),
         "staged_includes": parent_meta.get("staged_includes") or [],
         "utilization": args["utilization"],
         "aspect_ratio": args["aspect_ratio"],

@@ -191,12 +191,21 @@ def test_sink_revalidates_a_tampered_staged_file(tmp_path):
                               input_files=["/x/a.v"], utilization=40, aspect_ratio=1.0, core_margin=2.0)
 
 
-def test_sink_drops_a_header_that_could_swallow_a_command(tmp_path):
+def test_sink_refuses_a_header_that_could_swallow_a_command(tmp_path):
     rd = tmp_path / "run"; rd.mkdir()
     # A trailing backslash would continue the Tcl comment onto the command.
     (rd / pc.PIN_CONSTRAINTS_FILENAME).write_text(
         "# Pin constraints staged by Silicon Crew from x \\\n"
         "set_io_pin_constraint -direction output -region right:*\n")
+    with pytest.raises(ValueError, match="backslash"):
+        sm._write_orfs_config(run_dir=str(rd), top_module="top", platform="sky130hd",
+                              input_files=["/x/a.v"], utilization=40, aspect_ratio=1.0, core_margin=2.0)
+
+
+def test_sink_rewrites_with_a_fixed_header_when_the_first_line_is_not_ours(tmp_path):
+    rd = tmp_path / "run"; rd.mkdir()
+    (rd / pc.PIN_CONSTRAINTS_FILENAME).write_text(
+        "# hand edited\nset_io_pin_constraint -direction output -region right:*\n")
     sm._write_orfs_config(run_dir=str(rd), top_module="top", platform="sky130hd",
                           input_files=["/x/a.v"], utilization=40, aspect_ratio=1.0, core_margin=2.0)
     lines = (rd / pc.PIN_CONSTRAINTS_FILENAME).read_text().splitlines()
@@ -232,3 +241,34 @@ def test_retry_inherits_parent_pin_file(monkeypatch, tmp_path):
     child_meta_path = os.path.join(seen["run_dir"], "run_meta.json")
     assert _wait(lambda: json.load(open(child_meta_path)).get("pin_constraints") is not None)
     assert json.load(open(child_meta_path))["pin_constraints"]["source"] == "io_pins.tcl"
+
+
+# ---------------------------------------------------------------- review fixes
+def test_comment_ending_in_backslash_is_refused():
+    # Tcl continues the comment onto the next line, so the command below it
+    # would not run in the author's Tcl; never silently run it here.
+    with pytest.raises(pc.PinConstraintsError, match="backslash"):
+        pc.validate_pin_constraints("# old: \\\nset_io_pin_constraint -direction input -region left:*\n")
+
+
+def test_non_tcl_file_is_refused_without_echoing_it(tmp_path):
+    ws = _ws(tmp_path, pins_text=None)
+    (ws / ".env").write_text("API_KEY=sk-123\n")
+    res = sm.start_synthesis_job(str(ws), [str(ws / "a.v")], "top", pin_constraints_file=".env")
+    assert res["status"] == "error" and ".tcl" in res["message"]
+    assert "sk-123" not in res["message"]
+
+
+def test_long_bad_token_is_truncated_in_the_error():
+    with pytest.raises(pc.PinConstraintsError) as exc:
+        pc.validate_pin_constraints("set_pin_length -hor_length " + "$" + "x" * 200 + "\n")
+    assert len(str(exc.value)) < 300
+
+
+def test_retry_records_pins_from_the_staged_file_not_the_parent_claim(tmp_path):
+    rd = tmp_path / "child"; rd.mkdir()
+    assert sm._staged_pin_record(str(rd), {"source": "io_pins.tcl"}) is None  # claimed, not staged
+    (rd / pc.PIN_CONSTRAINTS_FILENAME).write_text("set_io_pin_constraint -direction output -region right:*\n")
+    rec = sm._staged_pin_record(str(rd), None)  # staged, not claimed
+    assert rec["source"] == "inherited from parent run" and rec["commands"] == 1
+    assert rec["staged_sha256"] == pc.sha256_text("set_io_pin_constraint -direction output -region right:*\n")

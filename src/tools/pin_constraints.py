@@ -108,9 +108,10 @@ def _split_words(line: str, lineno: int) -> List[Tuple[str, bool]]:
             j += 1
         word = line[i:j]
         if not _BARE_RE.match(word):
+            shown = word if len(word) <= 40 else word[:37] + "..."
             hint = " Put bus names in braces, e.g. {data_in[7:0]}." if "[" in word else ""
             raise PinConstraintsError(
-                f"line {lineno}: '{word}' is not a plain word (no $, [ ], ;, quotes, "
+                f"line {lineno}: '{shown}' is not a plain word (no $, [ ], ;, quotes, "
                 f"backslashes or '#' outside a full-line comment).{hint}"
             )
         words.append((word, False))
@@ -178,6 +179,14 @@ def validate_pin_constraints(text: str) -> str:
     out: List[str] = []
     for lineno, raw in enumerate(lines, start=1):
         line = raw.strip()
+        if line.startswith("#") and line.endswith("\\"):
+            # Tcl would continue this comment onto the next line, so the
+            # author's next command is commented out there; say so instead of
+            # silently running it.
+            raise PinConstraintsError(
+                f"line {lineno}: a comment ending in a backslash continues onto the next line "
+                "in Tcl. Remove the trailing backslash."
+            )
         if not line or line.startswith("#"):
             continue
         if any(ord(c) < 32 and c != "\t" for c in line):
