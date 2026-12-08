@@ -12,6 +12,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from src.tools import pin_constraints
 from src.tools.pdk_units import platform_time_unit, ns_to_platform_time, time_unit_to_ns
 from src.tools.run_docker import run_docker_command
 from src.tools.spec_manager import load_yaml_file
@@ -444,6 +445,9 @@ _ORFS_OVERRIDE_DENIED_KEYS = frozenset({
     "REPORTS_DIR", "OBJECTS_DIR", "YOSYS_EXE", "OPENROAD_EXE", "KLAYOUT_CMD", "OPENSTA_EXE",
     "PYTHON_EXE", "TIME_CMD", "SYNTH_SCRIPT", "SYNTH_HIERARCHICAL_SCRIPT",
     "TCLLIBPATH", "TCL_LIBRARY", "TERM",
+    # A Tcl file floorplan.tcl sources. Pin constraints go through the
+    # pin_constraints_file argument, which validates and stages the file.
+    "IO_CONSTRAINTS",
 })
 _ORFS_OVERRIDE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:=+\- ]*$")
 
@@ -479,6 +483,13 @@ def _check_orfs_override(key: str, value: Any) -> None:
     """Raise ValueError unless ``key=value`` is a plain ORFS tuning knob."""
     if not _ORFS_OVERRIDE_KEY_RE.match(key):
         raise ValueError(f"Invalid ORFS override key '{key}'. Keys must match ^[A-Z][A-Z0-9_]*$.")
+    if key == "IO_CONSTRAINTS":
+        raise ValueError(
+            "ORFS override 'IO_CONSTRAINTS' is not allowed as an override: write the pin "
+            "constraints (set_io_pin_constraint / place_pin lines) to a workspace file and pass "
+            "it as start_synthesis(pin_constraints_file=...). That validates the file and stages "
+            "it into the run."
+        )
     if (key in _ORFS_OVERRIDE_DENIED_KEYS or _ORFS_OVERRIDE_DENIED_SUFFIX_RE.search(key)
             or key.startswith(("LD_", "PYTHON", "GIT_"))):
         raise ValueError(
@@ -1702,6 +1713,66 @@ def _golden_references(golden_files: List[str], module: str) -> bool:
     return False
 
 
+def _restage_pin_constraints(run_dir: str) -> bool:
+    """Re-validate the run's staged pin file at the sink; True when present.
+
+    The file was validated at dispatch, but the run dir sits in the
+    user-writable workspace and ORFS *sources* it, so it is parsed again and
+    rewritten from its tokens right before the flow reads it (the same rule
+    overrides follow). A file that no longer parses raises ValueError.
+    """
+    path = os.path.join(run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return False
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    try:
+        canonical = pin_constraints.validate_pin_constraints(text)
+    except pin_constraints.PinConstraintsError as exc:
+        raise ValueError(f"Staged pin constraints no longer validate: {exc}") from exc
+    # Keep the dispatch-time provenance line only if it is exactly the shape
+    # render_staged_file writes (a stray trailing backslash would continue a
+    # Tcl comment onto the first command and silently drop it).
+    first = text.splitlines()[0] if text else ""
+    header = first if re.match(r"^# Pin constraints staged by Silicon Crew from [A-Za-z0-9_./+\-]+$", first) \
+        else "# Pin constraints (re-validated at flow start)"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(header + "\n" + canonical)
+    return True
+
+
+def _stage_pin_constraints(run_dir: str, staged_text: str) -> None:
+    with open(os.path.join(run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME), "w", encoding="utf-8") as f:
+        f.write(staged_text)
+
+
+def _load_pin_constraints(workspace: str, value: str) -> Dict[str, Any]:
+    """Resolve, read and validate a workspace pin file. Raises ValueError."""
+    from src.tools.file_resolver import FileResolutionError, resolve_workspace_file
+
+    try:
+        rel = resolve_workspace_file(workspace, str(value), exts=(".tcl",))
+    except FileResolutionError as exc:
+        raise ValueError(f"pin_constraints_file: {exc}") from exc
+    path = os.path.join(workspace, rel)
+    if os.path.getsize(path) > pin_constraints.MAX_BYTES:
+        raise ValueError(
+            f"pin_constraints_file '{rel}' is larger than {pin_constraints.MAX_BYTES // 1024} KB."
+        )
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    try:
+        canonical = pin_constraints.validate_pin_constraints(text)
+    except pin_constraints.PinConstraintsError as exc:
+        raise ValueError(f"pin_constraints_file '{rel}': {exc}") from exc
+    return {
+        "source": rel,
+        "sha256": pin_constraints.sha256_text(text),
+        "commands": canonical.count("\n"),
+        "staged_text": pin_constraints.render_staged_file(canonical, rel),
+    }
+
+
 def _run_orfs(
     run_dir: str,
     top_module: str,
@@ -1782,6 +1853,9 @@ def _write_orfs_config(
         # run_meta.json (retry), which lives in the user-writable workspace.
         _check_orfs_override(str(key), value)
         lines.append(f"export {key} = {value}")
+    if _restage_pin_constraints(run_dir):
+        # After the overrides, which can never name IO_CONSTRAINTS anyway.
+        lines.append(f"export IO_CONSTRAINTS = {pin_constraints.PIN_CONSTRAINTS_CONTAINER_PATH}")
     # Append LEC disable LAST on hosted so the crash workaround can't be
     # re-enabled by an override (see _lec_check_export). Self-host: no-op.
     lec = _lec_check_export()
@@ -1936,6 +2010,12 @@ def _copy_retry_constraints(parent_run_dir: str, child_run_dir: str) -> None:
     parent_constraints = os.path.join(parent_run_dir, "constraints.sdc")
     if os.path.exists(parent_constraints):
         shutil.copy2(parent_constraints, os.path.join(child_run_dir, "constraints.sdc"))
+    # The parent's staged pin file travels with it: a retry from floorplan
+    # re-sources it, and later stages keep the pins the parent placed. It is
+    # re-validated at the sink like everything else read from a parent.
+    parent_pins = os.path.join(parent_run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME)
+    if os.path.isfile(parent_pins) and not os.path.islink(parent_pins):
+        shutil.copyfile(parent_pins, os.path.join(child_run_dir, pin_constraints.PIN_CONSTRAINTS_FILENAME))
 
 
 def _validate_retry_prerequisites(parent_run_dir: str, start_stage: str) -> Dict[str, str]:
@@ -2058,6 +2138,7 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
         "constraints_mode": parent_meta.get("constraints_mode", "auto"),
         # The SDC (I/O delays included) and staged headers are the parent's.
         "io_delay_pct": parent_meta.get("io_delay_pct") or 0,
+        "pin_constraints": parent_meta.get("pin_constraints"),
         "staged_includes": parent_meta.get("staged_includes") or [],
         "utilization": args["utilization"],
         "aspect_ratio": args["aspect_ratio"],
@@ -2715,6 +2796,9 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
         # guardrail writes none, so record 0 rather than a delay never applied.
         "io_delay_pct": (args.get("io_delay_pct") or 0) if constraints["status"] == "pass" else 0,
         "orfs_overrides": orfs_overrides,
+        # Source path + sha256 of the workspace pin file this run staged as
+        # io_constraints.tcl (None: ORFS placed pins freely).
+        "pin_constraints": args.get("pin_constraints"),
         "staged_includes": staged_includes,
         "include_conflicts": include_conflicts,
         "utilization": args["utilization"],
@@ -2975,6 +3059,7 @@ def start_synthesis_job(
     max_stage: str = "finish",
     orfs_overrides_json: str = "",
     io_delay_pct: float = 0.0,
+    pin_constraints_file: str = "",
 ) -> Dict[str, Any]:
     # Validate the stage bound before reserving quota or touching disk. Same
     # rejected shape retry_pd_job uses for an unsupported stage.
@@ -3000,6 +3085,14 @@ def start_synthesis_job(
         return {"status": "error", "message": f"io_delay_pct must be a number, got {io_delay_pct!r}."}
     if not 0 <= io_delay_pct < 100:
         return {"status": "error", "message": "io_delay_pct must be >= 0 and < 100 (percent of the clock period)."}
+    # Pin constraints are read and validated HERE, before quota or disk, so a
+    # bad line is an immediate error naming it — not a failed floorplan later.
+    pins: Optional[Dict[str, Any]] = None
+    if pin_constraints_file and str(pin_constraints_file).strip():
+        try:
+            pins = _load_pin_constraints(workspace, str(pin_constraints_file).strip())
+        except (ValueError, OSError) as exc:
+            return {"status": "error", "message": str(exc)}
     # A CORE_* override is what make runs with (it is exported after the
     # dedicated argument), so it is what this run records — same rule as
     # retry_pd_job.
@@ -3044,7 +3137,14 @@ def start_synthesis_job(
         "max_stage": max_stage,
         "orfs_overrides": orfs_overrides,
         "io_delay_pct": io_delay_pct,
+        "pin_constraints": (
+            {k: v for k, v in pins.items() if k != "staged_text"} if pins else None
+        ),
     }
+    if pins:
+        # Staged at dispatch from the bytes just validated, so an edit racing
+        # the queue cannot change what this run places pins with.
+        _stage_pin_constraints(run_dir, pins["staged_text"])
 
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
     # tombstone-able out-of-process from second zero — run_id-only status

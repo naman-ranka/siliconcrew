@@ -554,6 +554,7 @@ def start_synthesis(
     ] = "finish",
     orfs_overrides_json: str = "",
     io_delay_pct: float = 0.0,
+    pin_constraints_file: str = "",
 ) -> str:
     """
     Starts an ORFS run and returns immediately with `run_id` — the one durable
@@ -608,6 +609,17 @@ def start_synthesis(
             clock period (20 is a common budget). 0 (default) leaves ports
             unconstrained, so input-to-register and register-to-output paths
             are not timed — set it when a block's I/O timing matters.
+        pin_constraints_file: Workspace .tcl file that fixes which die edge
+            (or exact spot) each I/O pin goes on; empty lets ORFS place pins
+            freely. One command per line, OpenROAD pin-placer commands only:
+            set_io_pin_constraint, place_pin, exclude_io_pin_region,
+            set_pin_length, set_pin_length_extension, set_pin_thick_multiplier.
+            Arguments must be literal: put bus ranges in braces, no $ or [cmd].
+            Example: `set_io_pin_constraint -pin_names {data_in[31:0] clk}
+            -region left:*` and `set_io_pin_constraint -direction output
+            -region right:*`. Validated before the run is queued (the error
+            names the line); the run sources a re-rendered copy, and retries
+            inherit it.
     """
     workspace = get_workspace_path()
     verilog_files = _normalize_verilog_files_arg(verilog_files)
@@ -642,6 +654,7 @@ def start_synthesis(
         max_stage=max_stage,
         orfs_overrides_json=orfs_overrides_json,
         io_delay_pct=io_delay_pct,
+        pin_constraints_file=pin_constraints_file,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, abs_files, extra_notes=notes), indent=2
