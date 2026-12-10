@@ -12,6 +12,7 @@ vi.mock("@/lib/api", () => ({
 import { useStore } from "@/lib/store";
 import { FileExplorer } from "@/components/workbench/FileExplorer";
 import { BottomDock } from "@/components/workbench/BottomDock";
+import { RunsSection } from "@/components/workbench/RunsPane";
 import type { ActivityEvent } from "@/types";
 
 const SESSION = {
@@ -130,8 +131,8 @@ describe("FileExplorer — internal files hidden by default", () => {
   });
 });
 
-describe("BottomDock", () => {
-  it("shows Activity/Runs tabs with counts and lists runs on the Runs tab", () => {
+describe("BottomDock (Activity) + RunsSection (left column)", () => {
+  it("the dock is Activity only; the Runs section lists runs with their one fact", () => {
     const ev: ActivityEvent = {
       id: "ev1",
       ts: new Date().toISOString(),
@@ -165,11 +166,13 @@ describe("BottomDock", () => {
       },
     });
 
-    render(<BottomDock />);
+    const dock = render(<BottomDock />);
     expect(screen.getByRole("button", { name: /Activity/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Runs/ })).toBeNull();
+    dock.unmount();
 
-    // Switch to the Runs tab — the sim run row shows up with its failure time.
-    fireEvent.click(screen.getByRole("button", { name: /Runs/ }));
+    render(<RunsSection />);
+    expect(screen.getByTestId("runs-count")).toHaveTextContent("1");
     expect(screen.getByText("sim_0001")).toBeInTheDocument();
     expect(screen.getByText(/failed @ 240ns/)).toBeInTheDocument();
   });
@@ -190,8 +193,7 @@ describe("BottomDock", () => {
       synthJob: { runId: "synth_0001", status: "running", currentStage: "place" },
     });
 
-    render(<BottomDock />);
-    fireEvent.click(screen.getByRole("button", { name: /Runs/ }));
+    render(<RunsSection />);
     expect(screen.getByText("synth_0001")).toBeInTheDocument();
     expect(screen.getByText(/place/)).toBeInTheDocument(); // last-known stage
     expect(screen.getByText(/started 5m ago/)).toBeInTheDocument(); // honest staleness
@@ -217,8 +219,7 @@ describe("BottomDock", () => {
       synthJob: null,
     });
 
-    render(<BottomDock />);
-    fireEvent.click(screen.getByRole("button", { name: /Runs/ }));
+    render(<RunsSection />);
     expect(screen.getByText('no pass marker — expected "TEST PASSED"')).toBeInTheDocument();
   });
 
@@ -239,9 +240,65 @@ describe("BottomDock", () => {
       synthJob: null,
     });
 
-    render(<BottomDock />);
-    fireEvent.click(screen.getByRole("button", { name: /Runs/ }));
-    expect(screen.getByText(/@ cts/)).toBeInTheDocument();
+    render(<RunsSection />);
+    expect(screen.getByText(/failed @ cts/)).toBeInTheDocument();
     expect(screen.getByText("clock tree synthesis crashed (SIGILL)")).toBeInTheDocument();
+  });
+});
+
+describe("RunsSection: collapsible, compact, revealable (bench-ui A8)", () => {
+  const synthPassed = {
+    id: "synth_0003",
+    kind: "synth",
+    status: "passed",
+    createdAt: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+    top: "uart_core",
+    pinned: false,
+    ppa: { worstSlackNs: 7.54, cells: 303 },
+  };
+
+  beforeEach(async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useWorkbenchUiStore.setState({ perSession: {} });
+  });
+
+  it("a passed synth row reads slack · cells with a short age; Compare + Refresh live in the header", () => {
+    useStore.setState({ runs: [synthPassed] as any, synthJob: null });
+    render(<RunsSection />);
+    const row = screen.getByRole("button", { name: "Open run synth_0003" });
+    expect(row).toHaveTextContent("+7.540 ns"); // SlackPill: the report's own formatting
+    expect(row).toHaveTextContent("303 cells");
+    expect(row).toHaveTextContent("7d");
+    expect(screen.getByRole("button", { name: "Compare runs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh runs" })).toBeInTheDocument();
+  });
+
+  it("collapses to its 'Runs N' header; revealRuns() expands it again", async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useStore.setState({ runs: [synthPassed] as any, synthJob: null });
+    render(<RunsSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse runs" }));
+    expect(screen.queryByText("synth_0003")).toBeNull();
+    expect(screen.getByTestId("runs-count")).toHaveTextContent("1");
+    expect(useWorkbenchUiStore.getState().perSession.s1.runsCollapsed).toBe(true);
+
+    const { act } = await import("@testing-library/react");
+    act(() => useWorkbenchUiStore.getState().revealRuns("s1"));
+    expect(screen.getByText("synth_0003")).toBeInTheDocument();
+  });
+
+  it("the kind filter cycles all → sim → synth", () => {
+    useStore.setState({
+      runs: [synthPassed, { id: "sim_0007", kind: "sim", status: "passed", mode: "post_synth", createdAt: null, top: "tb", pinned: false }] as any,
+      synthJob: null,
+    });
+    render(<RunsSection />);
+    expect(screen.getByText("gate · passed")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("runs-kind-filter")); // → sim
+    expect(screen.queryByText("synth_0003")).toBeNull();
+    expect(screen.getByText("sim_0007")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("runs-kind-filter")); // → synth
+    expect(screen.queryByText("sim_0007")).toBeNull();
+    expect(screen.getByText("synth_0003")).toBeInTheDocument();
   });
 });

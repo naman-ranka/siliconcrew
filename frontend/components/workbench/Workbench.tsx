@@ -21,6 +21,7 @@ import { FileContextMenu } from "./FileContextMenu";
 import { ArtifactCenter } from "./ArtifactCenter";
 import { DesignReportArtifact } from "./viewers/ReportArtifact";
 import { BottomDock } from "./BottomDock";
+import { RunsSection } from "./RunsPane";
 import { CommandPalette } from "./CommandPalette";
 import { CommandModal } from "./CommandModal";
 import { CommandSurface } from "./CommandSurface";
@@ -59,7 +60,7 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
   const { status: authStatus, enabled: authEnabled, signIn } = useAuth();
   // The agent panel (right): closed by default, ⌘I / the top-bar "Agent"
   // button toggle it, a `?chat=` link opens it. Per-session, persisted.
-  const { chatOpen, setChatOpen } = useSessionUi(currentSession?.id);
+  const { chatOpen, setChatOpen, runsCollapsed } = useSessionUi(currentSession?.id);
   // Honest failure for a dead deep link — never an empty-looking workbench,
   // and never "not found" for a backend that simply did not answer (#93).
   // Carries the id it is about: the QuickSwitch mounted on the failure screen
@@ -270,16 +271,30 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
       {/* Content row */}
       <div className="flex flex-1 min-h-0">
         <PanelGroup direction="horizontal" className="flex-1 min-w-0">
-          {/* Left — file explorer */}
+          {/* Left — file explorer over the Runs list (collapsible; collapsed it
+              is just its "Runs N" header under the explorer). */}
           <Panel defaultSize={19} minSize={14} maxSize={26}>
             <div className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0">
-              <FileExplorer />
+              <PanelGroup direction="vertical" className="min-h-0 flex-1">
+                <Panel id="explorer" order={1} defaultSize={62} minSize={20}>
+                  <FileExplorer />
+                </Panel>
+                {!runsCollapsed && (
+                  <>
+                    <PanelResizeHandle className="h-1 bg-border hover:bg-primary transition-colors" />
+                    <Panel id="runs" order={2} defaultSize={38} minSize={12}>
+                      <RunsSection />
+                    </Panel>
+                  </>
+                )}
+              </PanelGroup>
+              {runsCollapsed && <RunsSection />}
             </div>
           </Panel>
 
           <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
 
-          {/* Center — artifact center over the Activity/Runs dock */}
+          {/* Center — artifact center (Results home) over the Activity dock */}
           <Panel defaultSize={55} minSize={30}>
             <div className="flex h-full min-h-0 flex-col">
               <div className="flex-1 min-h-0">

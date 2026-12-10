@@ -4,12 +4,13 @@ import { useMemo, useState } from "react";
 import {
   Activity,
   BarChart3,
+  ChevronDown,
+  ChevronRight,
   CornerDownRight,
-  Cpu,
+  GitCompare,
   Layers,
   Pin,
   RefreshCw,
-  Waves,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
@@ -23,15 +24,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { PpaMetrics, RunSummary } from "@/types";
 import { staleReasonsByRun, formatQuantity } from "./report/format";
 import { RunStaleChip } from "./report/DesignReportView";
+import { CompareDialog } from "./CompareDialog";
 
-const KIND_FILTERS: { id: "all" | "sim" | "synth"; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "sim", label: "Sim" },
-  { id: "synth", label: "Synth" },
-];
+type KindFilter = "all" | "sim" | "synth";
+const NEXT_KIND: Record<KindFilter, KindFilter> = { all: "sim", sim: "synth", synth: "all" };
 
-// Shared column template: Run | Top | Result | Age | Artifacts | Pin
-const GRID = "grid grid-cols-[minmax(0,1.4fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_60px_72px_28px] items-center gap-2 px-2";
+// Compact left-column row: run (dot · id) | the one fact | age / actions.
+const GRID = "grid grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] items-center gap-2 pl-2 pr-1";
+
+/** "5m ago" → "5m": the age column is narrow and "ago" is implied. */
+const shortAge = (iso: string | null | undefined) => relativeTime(iso).replace(/ ago$/, "");
 
 /** The timing pill: the honest worst slack when the run has one (the same
  *  number the report leads with); the ORFS WNS only as a fallback, and then
@@ -127,12 +129,32 @@ function failureReason(r: RunSummary): { text: string; title?: string } | null {
   return null;
 }
 
+/** The row's one fact, in a designer's words: sim → "rtl · passed" /
+ *  "gate · failed @ 240ns"; synth → "+7.54 ns · 303 cells" when it passed,
+ *  else its status and stage. Honest: only fields the run carries. */
+function runFact(r: RunSummary, liveStage: string | null): string {
+  if (r.kind === "sim") {
+    const mode = r.mode === "post_synth" ? "gate" : r.mode === "rtl" ? "rtl" : null;
+    const at = r.status === "failed" && r.failure?.timeNs != null ? ` @ ${r.failure.timeNs}ns` : "";
+    return [mode, `${r.status}${at}`].filter(Boolean).join(" · ");
+  }
+  if (r.status === "passed") {
+    const parts: string[] = [];
+    const cells = r.ppa?.cells;
+    if (cells != null) parts.push(`${cells} cells`);
+    return parts.join(" · ") || "passed";
+  }
+  if (r.status === "failed") return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
+  return liveStage ? `${r.status} · ${liveStage}` : r.status;
+}
+
 /**
- * The Runs table (BottomDock "Runs" tab): sim + synth in one lineage-grouped
- * table — retries indent under their root — with unread markers, artifact
- * glyphs and pinning.
+ * The Runs list — the left column, under the Explorer: sim + synth in one
+ * lineage-grouped list (retries indent under their root), compact three
+ * columns (dot · id · fact, age on the right), with unread markers, artifact
+ * glyphs and pinning on hover. Opening a row opens its primary artifact.
  */
-export function RunsPane() {
+export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
   const currentSession = useStore((s) => s.currentSession);
   const runs = useStore((s) => s.runs);
   const runsLoading = useStore((s) => s.runsLoading);
@@ -148,7 +170,6 @@ export function RunsPane() {
   const sid = currentSession?.id ?? null;
   const { unreadRunIds, clearUnread } = useSessionUi(sid);
 
-  const [kind, setKind] = useState<"all" | "sim" | "synth">("all");
   // Run id whose user-gesture Refresh is in flight (one at a time).
   const [refreshing, setRefreshing] = useState<string | null>(null);
 
@@ -169,284 +190,280 @@ export function RunsPane() {
     return groupRuns(filtered);
   }, [runs, kind]);
 
-  const open = (r: RunSummary) => {
+  const openKey = (r: RunSummary, key: string) => {
     if (!sid) return;
-    openArtifact(sid, primaryArtifactKey(r));
+    openArtifact(sid, key);
     clearUnread(r.id);
   };
+
+  const glyphClass =
+    "rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60";
 
   const renderRow = (r: RunSummary, isChild: boolean) => {
     const unread = unreadRunIds.includes(r.id);
     const reason = failureReason(r);
+    const liveStage =
+      r.kind === "synth" && r.status === "running" && r.id === synthJob?.runId
+        ? synthJob.currentStage ?? null
+        : null;
+    const live = !isTerminal(r.status);
+    const fact = runFact(r, liveStage);
     return (
       <div
         key={r.id}
         role="button"
         tabIndex={0}
-        onClick={() => open(r)}
+        onClick={() => openKey(r, primaryArtifactKey(r))}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            open(r);
+            openKey(r, primaryArtifactKey(r));
           }
         }}
         aria-label={`Open run ${r.id}`}
+        title={[r.id, r.top, fact, reason?.title ?? reason?.text, r.createdAt && `created ${relativeTime(r.createdAt)}`]
+          .filter(Boolean)
+          .join("\n")}
         className={cn(
           GRID,
-          "h-8 cursor-pointer border-b border-border/50 outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
+          "group h-6 cursor-pointer outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/60"
         )}
         data-run-id={r.id}
         data-run-kind={r.kind}
       >
-        {/* Run */}
-        <span className={cn("flex min-w-0 items-center gap-1.5", isChild && "pl-4")}>
-          {isChild ? (
-            <CornerDownRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-          ) : null}
-          <span className={cn("h-2 w-2 shrink-0 rounded-full", statusDotClass(r.status))} />
-          <span className="shrink-0 text-muted-foreground">
-            {r.kind === "sim" ? <Waves className="h-3 w-3" /> : <Cpu className="h-3 w-3" />}
-          </span>
-          <span className="truncate font-mono text-xs">{r.id}</span>
-          {staleByRun.has(r.id) ? <RunStaleChip reason={staleByRun.get(r.id) ?? ""} /> : null}
+        {/* Run: dot · id */}
+        <span className={cn("flex min-w-0 items-center gap-1.5", isChild && "pl-3")}>
+          {isChild ? <CornerDownRight className="h-3 w-3 shrink-0 text-muted-foreground" /> : null}
+          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(r.status))} />
+          <span className="truncate font-mono text-[11px]">{r.id}</span>
           {unread ? (
-            <span
-              title="new"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary animate-pulse-subtle"
-            />
+            <span title="new" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary animate-pulse-subtle" />
           ) : null}
         </span>
 
-        {/* Top */}
-        <span className="truncate font-mono text-[11px] text-muted-foreground">
-          {r.top ?? "—"}
-        </span>
-
-        {/* Result */}
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
-          <span className={cn("shrink-0", statusTextClass(r.status))}>
-            {r.status}
-            {r.kind === "sim" && r.status === "failed" && r.failure?.timeNs != null
-              ? ` @ ${r.failure.timeNs}ns`
-              : ""}
-            {r.kind === "synth" && r.status === "failed" && r.currentStage
-              ? ` @ ${r.currentStage}`
-              : ""}
-          </span>
+        {/* The one fact */}
+        <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+          {r.kind === "synth" && r.status === "passed" ? <SlackPill ppa={r.ppa} /> : null}
+          <span className={cn("truncate", r.status === "failed" && "text-status-fail")}>{fact}</span>
           {reason ? (
-            <span
-              className="min-w-0 truncate text-[10px] text-muted-foreground"
-              title={reason.title}
-              data-testid={`run-reason-${r.id}`}
-            >
+            <span className="min-w-0 truncate text-[10px]" title={reason.title} data-testid={`run-reason-${r.id}`}>
               {reason.text}
             </span>
           ) : null}
-          {r.kind === "synth" &&
-          r.status === "running" &&
-          r.id === synthJob?.runId &&
-          synthJob.currentStage ? (
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-              · {synthJob.currentStage}
-            </span>
+          {staleByRun.has(r.id) ? <RunStaleChip reason={staleByRun.get(r.id) ?? ""} /> : null}
+          {live && r.createdAt ? (
+            <span className="shrink-0 text-[10px]">· started {relativeTime(r.createdAt)}</span>
           ) : null}
-          {!isTerminal(r.status) ? (
-            <>
-              {r.createdAt ? (
-                <span className="shrink-0 text-[10px] text-muted-foreground">
-                  · started {relativeTime(r.createdAt)}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                title="Refresh run status (logged as a UI event)"
-                aria-label={`Refresh status of ${r.id}`}
-                data-testid={`run-refresh-${r.id}`}
-                disabled={refreshing === r.id}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void refreshRun(r.id);
-                }}
-                className="shrink-0 rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60 disabled:opacity-50"
-              >
-                <RefreshCw className={cn("h-3 w-3", refreshing === r.id && "animate-spin")} />
-              </button>
-            </>
+          {live ? (
+            <button
+              type="button"
+              title="Refresh run status (logged as a UI event)"
+              aria-label={`Refresh status of ${r.id}`}
+              data-testid={`run-refresh-${r.id}`}
+              disabled={refreshing === r.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                void refreshRun(r.id);
+              }}
+              className={cn(glyphClass, "shrink-0 disabled:opacity-50")}
+            >
+              <RefreshCw className={cn("h-3 w-3", refreshing === r.id && "animate-spin")} />
+            </button>
           ) : null}
-          {r.kind === "synth" && r.status === "passed" ? <SlackPill ppa={r.ppa} /> : null}
         </span>
 
-        {/* Age */}
-        <span className="text-[10px] text-muted-foreground">{relativeTime(r.createdAt)}</span>
-
-        {/* Artifacts */}
-        <span className="flex items-center justify-end gap-1">
-          {r.kind === "sim" ? (
-            <>
-              <button
-                type="button"
-                title="Open report"
-                aria-label={`Open report of ${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!sid) return;
-                  openArtifact(sid, `report:${r.id}`);
-                  clearUnread(r.id);
-                }}
-                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
-              >
-                <BarChart3 className="h-3 w-3" />
-              </button>
+        {/* Age — swapped for the artifact glyphs + pin on hover/focus. */}
+        <span className="relative flex items-center justify-end">
+          <span
+            className={cn(
+              "text-[10px] text-muted-foreground group-hover:invisible group-focus-within:invisible",
+              r.pinned && "hidden"
+            )}
+          >
+            {shortAge(r.createdAt)}
+          </span>
+          <span
+            className={cn(
+              "flex items-center gap-0.5",
+              r.pinned ? "" : "absolute right-0 hidden group-hover:flex group-focus-within:flex"
+            )}
+          >
+            <button
+              type="button"
+              title="Open report"
+              aria-label={`Open report of ${r.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                openKey(r, `report:${r.id}`);
+              }}
+              className={glyphClass}
+            >
+              <BarChart3 className="h-3 w-3" />
+            </button>
+            {r.kind === "sim" ? (
               <ArtifactGlyph
                 label="waveform"
                 runId={r.id}
                 unavailable={waveformUnavailable(r)}
-                onOpen={() => {
-                  if (!sid) return;
-                  openArtifact(sid, `wave:${r.id}`);
-                  clearUnread(r.id);
-                }}
+                onOpen={() => openKey(r, `wave:${r.id}`)}
               >
                 <Activity className="h-3 w-3" />
               </ArtifactGlyph>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                title="Open report"
-                aria-label={`Open report of ${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!sid) return;
-                  openArtifact(sid, `report:${r.id}`);
-                  clearUnread(r.id);
-                }}
-                className="rounded p-0.5 text-muted-foreground outline-none hover:bg-surface-3 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
-              >
-                <BarChart3 className="h-3 w-3" />
-              </button>
+            ) : (
               <ArtifactGlyph
                 label="layout"
                 runId={r.id}
                 unavailable={layoutUnavailable(r)}
-                onOpen={() => {
-                  if (!sid) return;
-                  openArtifact(sid, `layout:${r.id}`);
-                  clearUnread(r.id);
-                }}
+                onOpen={() => openKey(r, `layout:${r.id}`)}
               >
                 <Layers className="h-3 w-3" />
               </ArtifactGlyph>
-            </>
-          )}
-        </span>
-
-        {/* Pin */}
-        <span className="flex items-center justify-end">
-          <button
-            type="button"
-            title={r.pinned ? "Unpin" : "Pin (protect from prune)"}
-            aria-label={r.pinned ? `Unpin ${r.id}` : `Pin ${r.id}`}
-            aria-pressed={r.pinned}
-            onClick={(e) => {
-              e.stopPropagation();
-              void pinRun(r.id, !r.pinned);
-            }}
-            className={cn(
-              "rounded p-0.5 outline-none focus-visible:ring-1 focus-visible:ring-primary/60",
-              r.pinned
-                ? "text-primary"
-                : "text-muted-foreground hover:bg-surface-3 hover:text-foreground"
             )}
-          >
-            <Pin className={cn("h-3 w-3", r.pinned && "fill-current")} />
-          </button>
+            <button
+              type="button"
+              title={r.pinned ? "Unpin" : "Pin (protect from prune)"}
+              aria-label={r.pinned ? `Unpin ${r.id}` : `Pin ${r.id}`}
+              aria-pressed={r.pinned}
+              onClick={(e) => {
+                e.stopPropagation();
+                void pinRun(r.id, !r.pinned);
+              }}
+              className={cn(glyphClass, r.pinned && "text-primary")}
+            >
+              <Pin className={cn("h-3 w-3", r.pinned && "fill-current")} />
+            </button>
+          </span>
         </span>
       </div>
     );
   };
 
-  return (
-    <div className="flex flex-col">
-      {/* Kind filter */}
-      <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2">
-        {KIND_FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => setKind(f.id)}
-            aria-pressed={kind === f.id}
-            className={cn(
-              "rounded-full border px-1.5 py-px text-[10px] outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
-              kind === f.id
-                ? "border-primary/50 bg-primary/10 text-primary"
-                : "border-border text-muted-foreground hover:bg-surface-2"
-            )}
-          >
-            {f.label}
-          </button>
+  if (runsLoading && runs.length === 0) {
+    return (
+      <div aria-hidden="true" className="py-1">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className={cn(GRID, "h-6")}>
+            <span className="flex items-center gap-1.5">
+              <Skeleton className="h-1.5 w-1.5 rounded-full" />
+              <Skeleton className="h-3 w-16" />
+            </span>
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="h-3 w-6" />
+          </div>
         ))}
+      </div>
+    );
+  }
+  if (runs.length === 0) {
+    return (
+      <div className="px-3 py-4 text-[11px] text-muted-foreground">
+        No runs yet — Lint ⌥L, Simulate ⌥S or Synthesize ⌥Y.
+      </div>
+    );
+  }
+  if (groups.length === 0) {
+    return <div className="px-3 py-4 text-[11px] text-muted-foreground">No {kind} runs.</div>;
+  }
+  return (
+    <div className="py-0.5">
+      {groups.map((g) => (
+        <div key={g.root.id}>
+          {renderRow(g.root, false)}
+          {g.children.map((c) => renderRow(c, true))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The left column's Runs section: a collapsible "Runs N" header carrying the
+ * running pill, the kind filter, Compare and Refresh, over the RunsPane list
+ * (omitted when collapsed). Collapsed state is per session
+ * (workbenchUiStore.runsCollapsed); every "go to runs" gesture calls
+ * revealRuns().
+ */
+export function RunsSection() {
+  const sid = useStore((s) => s.currentSession?.id ?? null);
+  const runs = useStore((s) => s.runs);
+  const loadRuns = useStore((s) => s.loadRuns);
+  const { runsCollapsed, setRunsCollapsed } = useSessionUi(sid);
+  const [kind, setKind] = useState<KindFilter>("all");
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  const anyRunning = runs.some((r) => !isTerminal(r.status));
+  const comparableCount = runs.filter((r) => r.kind === "synth" && r.ppa).length;
+  const iconBtn =
+    "rounded p-1 text-muted-foreground outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-40";
+
+  return (
+    <div
+      className={cn("flex min-h-0 flex-col border-t border-border", runsCollapsed ? "shrink-0" : "h-full")}
+      data-testid="runs-section"
+    >
+      <div className="flex h-8 shrink-0 items-center gap-1 px-1">
         <button
           type="button"
-          title="Open the design report: every check with the run behind it"
-          data-testid="runs-open-design-report"
-          onClick={() => {
-            if (sid) openArtifact(sid, "report");
-          }}
-          className="ml-auto flex items-center gap-1 rounded px-1 py-px text-[10px] text-muted-foreground outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
+          onClick={() => setRunsCollapsed(!runsCollapsed)}
+          aria-expanded={!runsCollapsed}
+          aria-label={runsCollapsed ? "Expand runs" : "Collapse runs"}
+          className="flex h-6 items-center gap-1 rounded px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary/60"
         >
-          <BarChart3 className="h-3 w-3" aria-hidden />
-          Design report
+          {runsCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          Runs
+          <span className="font-normal normal-case tracking-normal" data-testid="runs-count">
+            {runs.length}
+          </span>
         </button>
+        {anyRunning ? (
+          <span className="flex items-center gap-1 rounded-full bg-status-running/10 px-1.5 py-px text-[10px] text-status-running animate-pulse-subtle">
+            <span className="h-1.5 w-1.5 rounded-full bg-status-running" />
+            running
+          </span>
+        ) : null}
+        <div className="ml-auto flex items-center gap-0.5">
+          {!runsCollapsed ? (
+            <button
+              type="button"
+              title="Show: all runs → sim only → synth only"
+              aria-label={`Run filter: ${kind}`}
+              data-testid="runs-kind-filter"
+              onClick={() => setKind(NEXT_KIND[kind])}
+              className={cn(
+                "h-6 rounded px-1 text-[10px] outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60",
+                kind === "all" ? "text-muted-foreground" : "text-primary"
+              )}
+            >
+              {kind}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            title={comparableCount >= 2 ? "Compare two synth runs" : "Compare needs two synth runs with PPA"}
+            aria-label="Compare runs"
+            disabled={comparableCount < 2}
+            onClick={() => setCompareOpen(true)}
+            className={iconBtn}
+          >
+            <GitCompare className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Refresh runs"
+            aria-label="Refresh runs"
+            onClick={() => void loadRuns()}
+            className={iconBtn}
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+        </div>
       </div>
-
-      {/* Table header */}
-      <div
-        className={cn(
-          GRID,
-          "h-6 shrink-0 border-b border-border text-[10px] uppercase tracking-wide text-muted-foreground"
-        )}
-      >
-        <span>Run</span>
-        <span>Top</span>
-        <span>Result</span>
-        <span>Age</span>
-        <span className="text-right">Artifacts</span>
-        <span />
-      </div>
-
-      {runsLoading && runs.length === 0 ? (
-        <div aria-hidden="true">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className={cn(GRID, "h-8 border-b border-border/50")}>
-              <span className="flex items-center gap-1.5">
-                <Skeleton className="h-2 w-2 rounded-full" />
-                <Skeleton className="h-3 w-3 rounded" />
-                <Skeleton className="h-3 w-20" />
-              </span>
-              <Skeleton className="h-3 w-14" />
-              <Skeleton className="h-3 w-16" />
-              <Skeleton className="h-3 w-10" />
-              <Skeleton className="ml-auto h-3 w-8" />
-              <span />
-            </div>
-          ))}
+      {!runsCollapsed ? (
+        <div className="min-h-0 flex-1 overflow-y-auto thin-scrollbar">
+          <RunsPane kind={kind} />
         </div>
-      ) : runs.length === 0 ? (
-        <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-          No runs yet — lint, simulate or synthesize from ⌘K.
-        </div>
-      ) : (
-        <div>
-          {groups.map((g) => (
-            <div key={g.root.id}>
-              {renderRow(g.root, false)}
-              {g.children.map((c) => renderRow(c, true))}
-            </div>
-          ))}
-        </div>
-      )}
+      ) : null}
+      <CompareDialog open={compareOpen} onOpenChange={setCompareOpen} />
     </div>
   );
 }

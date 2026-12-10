@@ -89,8 +89,7 @@ export function CommandPalette() {
 
   const openRunsPanel = () => {
     close();
-    sessionUi.setDockCollapsed(false);
-    sessionUi.setDockTab("runs");
+    sessionUi.revealRuns();
   };
 
   return (
@@ -172,14 +171,13 @@ export function CommandPalette() {
 
         <Command.Group heading="Runs" className={groupClass}>
           <Command.Item
-            value="Open runs panel"
+            value="Show runs"
             keywords={["dock", "timeline", "history"]}
             onSelect={openRunsPanel}
             className={itemClass}
           >
             <ListChecks className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex-1 truncate">Open runs panel</span>
-            <Kbd>⌘J</Kbd>
+            <span className="flex-1 truncate">Show runs</span>
           </Command.Item>
           <Command.Item
             value="Compare runs"

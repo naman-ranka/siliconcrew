@@ -126,3 +126,16 @@ describe("workbenchUiStore: persistence (partialize)", () => {
     expect(persisted.state).not.toHaveProperty("contextMenu");
   });
 });
+
+describe("workbenchUiStore: reveal gestures (bench-ui A8)", () => {
+  it("revealRuns expands the Runs list; revealActivity expands the Activity dock", () => {
+    const s = useWorkbenchUiStore.getState();
+    s.setRunsCollapsed("s1", true);
+    s.setDockCollapsed("s1", true);
+    useWorkbenchUiStore.getState().revealRuns("s1");
+    expect(useWorkbenchUiStore.getState().perSession.s1.runsCollapsed).toBe(false);
+    expect(useWorkbenchUiStore.getState().perSession.s1.dockCollapsed).toBe(true);
+    useWorkbenchUiStore.getState().revealActivity("s1");
+    expect(useWorkbenchUiStore.getState().perSession.s1.dockCollapsed).toBe(false);
+  });
+});

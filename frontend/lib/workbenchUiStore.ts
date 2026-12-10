@@ -14,7 +14,6 @@ export interface SessionUiState {
   activeTab: string | null;
   unreadRunIds: string[];
   expandedDirs: string[];
-  dockTab?: "activity" | "runs";
   /** The bottom dock (Activity) is collapsed to its header bar. */
   dockCollapsed: boolean;
   /** The Runs list (left column, under the Explorer) is collapsed to its
@@ -143,7 +142,6 @@ interface WorkbenchUiState {
   markUnread: (sessionId: string, runId: string) => void;
   clearUnread: (sessionId: string, runId: string) => void;
   toggleDir: (sessionId: string, path: string) => void;
-  setDockTab: (sessionId: string, tab: "activity" | "runs") => void;
   setDockCollapsed: (sessionId: string, collapsed: boolean) => void;
   setRunsCollapsed: (sessionId: string, collapsed: boolean) => void;
   /** Expand the Runs list (left column) — the one way any surface "goes to
@@ -258,10 +256,6 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
           }));
         },
 
-        setDockTab: (sessionId, tab) => {
-          updateSession(sessionId, (ui) => ({ ...ui, dockTab: tab }));
-        },
-
         setDockCollapsed: (sessionId, collapsed) => {
           updateSession(sessionId, (ui) => ({ ...ui, dockCollapsed: collapsed }));
         },
@@ -331,14 +325,12 @@ export function useSessionUi(sessionId: string | null | undefined) {
     return {
       ...ui,
       runsCollapsed: ui.runsCollapsed ?? false,
-      dockTab: ui.dockTab ?? "activity",
       openTab: (key: string) => (sid ? a.openTab(sid, key) : undefined),
       closeTab: (key: string) => (sid ? a.closeTab(sid, key) : undefined),
       setActiveTab: (key: string | null) => (sid ? a.setActiveTab(sid, key) : undefined),
       markUnread: (runId: string) => (sid ? a.markUnread(sid, runId) : undefined),
       clearUnread: (runId: string) => (sid ? a.clearUnread(sid, runId) : undefined),
       toggleDir: (path: string) => (sid ? a.toggleDir(sid, path) : undefined),
-      setDockTab: (tab: "activity" | "runs") => (sid ? a.setDockTab(sid, tab) : undefined),
       setDockCollapsed: (collapsed: boolean) =>
         sid ? a.setDockCollapsed(sid, collapsed) : undefined,
       setRunsCollapsed: (collapsed: boolean) =>
