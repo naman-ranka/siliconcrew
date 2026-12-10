@@ -12,12 +12,11 @@
 // throws, so a failed replay can never loop. peek() reads in place for a host
 // that only routes to the real replay host — it never re-stamps the clock.
 
-import type { ViewMode } from "@/lib/nav";
-
 export type AuthIntent =
-  /** `posture` is legacy (two-posture era): still parsed from intents
-   *  stashed before the one-layout change, and ignored. */
-  | { kind: "create"; name: string; posture?: ViewMode; group: string }
+  /** An intent stashed by an older build may still carry `posture`
+   *  ("agent" | "ide"); it parses fine and the field is ignored (one
+   *  workbench layout, plans/bench-ui.md). */
+  | { kind: "create"; name: string; group: string }
   /** Launcher pre-modal gate (ported from PR #38): sign in BEFORE the form,
    *  then reopen the create modal (optionally group-preset) on return. The
    *  workbench-mounted modal still uses the full-fidelity "create" intent. */

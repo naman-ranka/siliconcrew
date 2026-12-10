@@ -10,7 +10,6 @@ import {
   X,
 } from "lucide-react";
 import { threadsApi, workbenchApi } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { relativeTime } from "@/components/workbench/runStatus";
@@ -23,7 +22,7 @@ export interface ThreadDrawerProps {
   groupName?: string | null;
   groupColor?: string | null;
   onClose: () => void;
-  /** Navigate into the workspace; `chat` opens the agent panel on it. */
+  /** Navigate into the workspace, optionally straight into one chat. */
   onOpen: (opts?: { chat?: string | null }) => void;
   /** Create a thread then navigate to it (?chat=). */
   onNewChat: () => void;
@@ -40,7 +39,8 @@ type ThreadsState =
   | { status: "ready"; threads: ChatThread[] };
 
 /**
- * Right-hand drawer on card select — the launcher's ONE per-session hydration:
+ * Right-hand chats drawer, opened from a row's "…" menu ("Chats…") — the
+ * launcher's ONE per-session hydration:
  * a lazy manifest fetch (file count + chips) and the thread list. Rows carry
  * no previews yet (plan: ship without; preview endpoint is a fast-follow).
  */
@@ -199,10 +199,10 @@ export function ThreadDrawer({
         )}
       </div>
 
-      {/* Footer — one layout: just open. */}
-      <div className="flex p-3 border-t border-border">
-        <Button className="flex-1 h-10" onClick={() => onOpen()}>
-          Open
+      {/* Footer — one workbench layout, so one Open. */}
+      <div className="p-3 border-t border-border">
+        <Button className="w-full h-10" onClick={() => onOpen()}>
+          Open workspace
         </Button>
       </div>
     </div>
@@ -227,4 +227,3 @@ function ThreadRow({ thread, onClick }: { thread: ChatThread; onClick: () => voi
     </button>
   );
 }
-

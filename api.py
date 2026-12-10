@@ -775,6 +775,36 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
     return result
 
 
+@app.get("/api/run-facts")
+async def get_run_facts(identity: Identity = Depends(get_identity)):
+    """Home-page facts for each of the caller's workspaces: design top + clock,
+    newest sim run and newest synth run (``src/api/run_facts.py``).
+
+    Owner-scoped (same row query as ``GET /api/sessions``) and STRICTLY
+    read-only: raw file reads only — no reconcile, no manifest write-back, no
+    row materialization. Single path segment, outside ``/api/sessions/``, so it
+    can neither be shadowed by nor shadow a session literally named
+    "run-facts". Cloud workspaces return ``{}`` (reading would mean hydrating
+    every workspace from object storage; the UI shows "—").
+    """
+    if get_settings().is_cloud_workspace:
+        return {}
+    uid = _uid(identity)
+    rows = session_manager.list_session_rows(user_id=uid)
+    from src.api.run_facts import run_facts_for_workspace
+
+    def _collect() -> Dict[str, Any]:
+        now = time.time()
+        out: Dict[str, Any] = {}
+        for row in rows:
+            sid = row["session_id"]
+            ws = session_manager.workspace_path_for_row(sid, row)
+            out[sid] = run_facts_for_workspace(ws, now=now)
+        return out
+
+    return await asyncio.to_thread(_collect)
+
+
 @app.post("/api/sessions", response_model=SessionResponse)
 async def create_session(data: SessionCreate, identity: Identity = Depends(require_signed_in)):
     """Create (save) a new session. Requires sign-in (anonymous → use /trial-session)."""

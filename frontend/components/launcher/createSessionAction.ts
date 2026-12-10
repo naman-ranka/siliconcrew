@@ -5,23 +5,20 @@
 // modal and the Launcher's replay effect can call it.
 
 import { useStore } from "@/lib/store";
-import type { ViewMode } from "@/lib/nav";
 import { slugify } from "./util";
 
 export interface CreateSessionInput {
   /** Raw user-typed name (slugified here, same as the modal preview). */
   name: string;
-  /** Legacy (two-posture era); ignored — there is one layout. */
-  posture?: ViewMode;
   /** Raw group name; empty string = no group. */
   group: string;
 }
 
 /**
  * Resolve the group (existing by display name OR immutable slug-id; create on
- * the fly; on a 409 reload-and-re-match), create the session on the catalog
- * default model. Throws on failure — callers
- * own the error surface. Returns the new session id for navigation.
+ * the fly; on a 409 reload-and-re-match) and create the session on the
+ * catalog default model. One workbench layout: no posture is chosen or
+ * stored. Throws on failure — callers own the error surface. Returns the new session id for navigation.
  */
 export async function performCreate({ name, group }: CreateSessionInput): Promise<string> {
   const slug = slugify(name) || "untitled";

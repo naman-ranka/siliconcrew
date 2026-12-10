@@ -6,6 +6,32 @@ export interface Project {
 }
 
 // Session types
+/** `GET /api/run-facts` — per-RUN facts for one workspace on the home page.
+ * Read-only raw file reads server-side; null = missing/unreadable. There is
+ * deliberately no workspace-level verdict (invariant 4). */
+export interface WorkspaceRunFacts {
+  /** Design top: newest synth run's top_module, else manifest synthTop. */
+  top: string | null;
+  clockNs: number | null;
+  lastSim: {
+    runId: string;
+    /** Stored status ("passed" | "failed" | "running" | …). */
+    status: string;
+    mode: string | null;
+    createdAt: string | null;
+  } | null;
+  lastSynth: {
+    runId: string;
+    /** Stored status; "unknown" when unreadable or past its ceiling. */
+    status: string;
+    createdAt: string | null;
+    worstSlackNs: number | null;
+    cells: number | null;
+    areaUm2: number | null;
+    powerMw: number | null;
+  } | null;
+}
+
 export interface Session {
   id: string;
   name: string | null;

@@ -3758,6 +3758,47 @@ def _emit_completion_event(
         pass
 
 
+def past_ceiling(meta: Dict[str, Any], now: float) -> bool:
+    """Pure ceiling arithmetic: is this run past its dispatch ceiling at
+    ``now`` (epoch seconds)? No I/O, no file-activity check, no writes.
+
+    Shared by :func:`_reconcile_stale_status` (which then also checks file
+    activity before declaring the run dead) and the read-only home-page run
+    facts (``src/api/run_facts.py``), which report a non-terminal run past
+    its ceiling as "unknown" instead of pretending it is still running.
+
+    Persisted ``timeout_sec`` is authoritative (the ceiling the run was
+    DISPATCHED with — invariant #5). A legacy meta without one is judged by its
+    own stage bound, not a flat default, so an old full-flow run isn't failed
+    early. A meta without usable timestamps is never past its ceiling (never
+    guess).
+    """
+    timeout_sec = meta.get("timeout_sec") or _stage_ceiling_sec(_run_stage_bound(meta))
+    if meta.get("status") == "queued":
+        # Worker never started: queue backlog is legitimate wait, so the
+        # ceiling gets a full extra timeout past dispatch before a silent
+        # queued run is declared dead.
+        started = meta.get("dispatched_at") or meta.get("created_at")
+        extra_sec = float(timeout_sec)
+    else:
+        # Deadline base is the WORKER start (created_at, written when the
+        # worker takes over) when present — time spent queued must not eat
+        # into the execution ceiling. dispatched_at is the fallback.
+        started = meta.get("created_at") or meta.get("dispatched_at")
+        extra_sec = 0.0
+    if not started:
+        return False  # legacy meta without timestamps: never guess
+    try:
+        started_dt = datetime.fromisoformat(str(started))
+        if started_dt.tzinfo is None:
+            started_dt = started_dt.replace(tzinfo=timezone.utc)
+        started_ts = started_dt.timestamp()
+        deadline = started_ts + float(timeout_sec) + extra_sec + STALE_RUN_GRACE_SEC
+    except Exception:
+        return False
+    return now >= deadline
+
+
 def _reconcile_stale_status(
     run_dir: str,
     meta: Dict[str, Any],
@@ -3889,35 +3930,9 @@ def _reconcile_stale_status(
         return _finalize_completed(meta)
 
     # ---- death verdict ----
-    # Persisted timeout_sec is authoritative (the ceiling the run was DISPATCHED
-    # with — invariant #5). A legacy meta without one is judged by its own stage
-    # bound, not a flat default, so an old full-flow run isn't failed early.
-    timeout_sec = meta.get("timeout_sec") or _stage_ceiling_sec(_run_stage_bound(meta))
-    if meta.get("status") == "queued":
-        # Worker never started: queue backlog is legitimate wait, so the
-        # ceiling gets a full extra timeout past dispatch before a silent
-        # queued run is declared dead.
-        started = meta.get("dispatched_at") or meta.get("created_at")
-        extra_sec = float(timeout_sec)
-    else:
-        # Deadline base is the WORKER start (created_at, written when the
-        # worker takes over) when present — time spent queued must not eat
-        # into the execution ceiling. dispatched_at is the fallback.
-        started = meta.get("created_at") or meta.get("dispatched_at")
-        extra_sec = 0.0
-    if not started:
-        return meta  # legacy meta without timestamps: never guess
-    try:
-        started_dt = datetime.fromisoformat(started)
-        if started_dt.tzinfo is None:
-            started_dt = started_dt.replace(tzinfo=timezone.utc)
-        started_ts = started_dt.timestamp()
-    except Exception:
-        return meta
-    deadline = started_ts + float(timeout_sec) + extra_sec + STALE_RUN_GRACE_SEC
     now_ts = time.time()
-    if now_ts < deadline:
-        return meta  # ceiling not reached — honestly still "running"
+    if not past_ceiling(meta, now_ts):
+        return meta  # ceiling not reached (or no timestamps) — honestly still "running"
     # Growing files are the local-docker heartbeat: a run this process lost
     # but docker still executes keeps living while its logs move. (Hosted
     # backends produce no local files mid-run, so the ceiling governs.)
@@ -3925,6 +3940,7 @@ def _reconcile_stale_status(
     if last_activity is not None and (now_ts - last_activity) < STALE_RUN_GRACE_SEC:
         return meta
 
+    timeout_sec = meta.get("timeout_sec") or _stage_ceiling_sec(_run_stage_bound(meta))
     meta["status"] = "failed"
     note = (
         "orchestrator lost (backend restarted or instance recycled); "
