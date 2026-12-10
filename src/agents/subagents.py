@@ -404,9 +404,16 @@ def _charge(ctx: SessionContext, model_name: str, tokens_in: int, tokens_out: in
         from src.model_catalog import DEFAULT_MODEL, PRICING, normalize_model_name
         from src.utils.session_manager import SessionManager
 
-        base_dir = os.environ.get("RTL_WORKSPACE") or os.path.dirname(ctx.workspace)
-        data_dir = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
-        manager = SessionManager(base_dir=base_dir, db_path=os.path.join(data_dir, "state.db"))
+        from src.platform_engines.workspace_provider import get_workspace_provider
+        from src.utils.attached import data_dir
+
+        # The provider's true base, never dirname(ctx.workspace): for an
+        # attached session that is the parent of the user's folder, and
+        # SessionManager would makedirs/index it (a write outside the folder).
+        # Providers without a base_dir (hosted scratch) keep the old answer.
+        base_dir = (getattr(get_workspace_provider(), "base_dir", None)
+                    or os.environ.get("RTL_WORKSPACE") or os.path.dirname(ctx.workspace))
+        manager = SessionManager(base_dir=base_dir, db_path=os.path.join(data_dir(), "state.db"))
         meta = manager.get_session_metadata(ctx.session_id, user_id=ctx.user_id)
         if not meta:
             return

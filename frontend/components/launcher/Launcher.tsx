@@ -817,10 +817,20 @@ export function Launcher() {
       <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
         <DialogContent className="bg-surface-1 border-border">
           <DialogHeader>
-            <DialogTitle>Delete session</DialogTitle>
+            <DialogTitle>{toDelete?.attached_root ? "Detach session" : "Delete session"}</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              Are you sure you want to delete &quot;{toDelete?.name ?? toDelete?.id}&quot;? The
-              workspace and its chats are removed. This cannot be undone.
+              {toDelete?.attached_root ? (
+                <>
+                  Remove &quot;{toDelete?.name ?? toDelete?.id}&quot; and its chats? Its files in{" "}
+                  <span className="font-mono">{toDelete.attached_root}</span> are not touched,
+                  including run directories and manifest.json.
+                </>
+              ) : (
+                <>
+                  Are you sure you want to delete &quot;{toDelete?.name ?? toDelete?.id}&quot;? The
+                  workspace and its chats are removed. This cannot be undone.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -828,7 +838,7 @@ export function Launcher() {
               Cancel
             </Button>
             <Button variant="destructive" onClick={() => void confirmDelete()}>
-              Delete
+              {toDelete?.attached_root ? "Detach" : "Delete"}
             </Button>
           </DialogFooter>
         </DialogContent>

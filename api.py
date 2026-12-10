@@ -44,6 +44,7 @@ from src.model_catalog import (
 from src.utils.session_manager import SessionManager
 from src.utils.session_context import SessionContext, set_current_session, session_scope
 from src.utils.paths import is_within
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.platform_engines.workspace_provider import get_workspace_provider
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines.identity import Action, AuthError, Identity
@@ -79,7 +80,7 @@ load_dotenv()
 
 BASE_DIR = os.path.dirname(__file__)
 WORKSPACE_DIR = os.environ.get("RTL_WORKSPACE") or os.path.join(BASE_DIR, "workspace")
-_DATA_DIR = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+_DATA_DIR = data_dir()
 os.makedirs(_DATA_DIR, exist_ok=True)
 DB_PATH = os.path.join(_DATA_DIR, "state.db")
 
@@ -217,6 +218,10 @@ class SessionResponse(BaseModel):
     # the only source reachable on hosted list endpoints) then the workspace
     # ``.source_template.json`` file. None for a normal session.
     source_template: Optional[Dict[str, Any]] = None
+    # Self-host attach: the existing folder this session's workspace IS
+    # (absolute). None for a normal session, and always on hosted. Deleting a
+    # session with one only detaches it; the folder is never touched.
+    attached_root: Optional[str] = None
 
 
 def _source_template(
@@ -506,6 +511,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.exception_handler(AttachedFolderMissing)
+async def _attached_folder_missing(request, exc: AttachedFolderMissing):
+    """An attached session whose folder is gone: a plain 409, never a 500 and
+    never a silent fallback to the empty placeholder (self-host attach, L6)."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 # CORS for the Next.js frontend. The browser now talks to the backend directly
 # (cross-origin), so the deployed frontend origin must be allowed. Local dev is
 # always permitted; extra origins come from CORS_ALLOW_ORIGINS (comma-separated)
@@ -752,8 +764,9 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
             # stat is resolved LAZILY: paid only for a legacy row whose stored
             # source_template is empty, never once per session.
             source_template=_source_template(
-                meta, lambda sid=session_id: session_manager.get_workspace_path(sid)
+                meta, lambda sid=session_id, row=meta: session_manager.workspace_path_for_row(sid, row)
             ),
+            attached_root=meta.get("attached_root") or None,
         ))
 
     return result
@@ -1577,8 +1590,9 @@ async def get_session(session_id: str, identity: Identity = Depends(get_identity
         # Store-first (durable row copy; workspace-file fallback) for the
         # forked-from chip. None for a normal session; never hydrates the workspace.
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
@@ -1707,8 +1721,9 @@ async def patch_session(session_id: str, data: SessionPatch, identity: Identity 
         # list + currentSession with this response, so it carries provenance
         # exactly like the single GET / list do (store-first, file fallback).
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
@@ -1920,7 +1935,12 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
     # artifact read isn't a cold full download — and F6: off the event loop so a
     # cold hydration doesn't block the accept / other connections.
     _ws_provider = get_workspace_provider()
-    workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    try:
+        workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    except AttachedFolderMissing as exc:
+        await websocket.send_json({"type": "error", "error": str(exc), "code": "attached_folder_missing"})
+        await websocket.close()
+        return
 
     # Bind this connection's task to its session/workspace/identity. Each
     # WebSocket runs in its own asyncio task, so this contextvar is task-local
@@ -3003,6 +3023,10 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
 
         gds_files = []
         for root, dirs, files in os.walk(workspace):
+            # Run dirs stay (GDS lives in synth_runs); a git checkout's .git,
+            # venvs and node_modules are never walked (self-host attach).
+            dirs[:] = [d for d in dirs
+                       if d not in ("__pycache__", "node_modules") and not d.startswith(".")]
             for f in files:
                 if f.endswith(".gds"):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)

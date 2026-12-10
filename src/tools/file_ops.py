@@ -12,7 +12,7 @@ import os
 import re
 from typing import Any, Dict, Optional
 
-from src.utils.paths import is_within
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir, is_within
 
 
 def _safe_join(workspace: str, path: str) -> str:
@@ -23,6 +23,12 @@ def _safe_join(workspace: str, path: str) -> str:
     if not is_within(workspace, abspath):
         raise ValueError(f"Refusing to write outside the workspace: {path}")
     return abspath
+
+
+def refuse_git_path(workspace: str, abspath: str) -> None:
+    """The shared .git fence for write, edit, patch and upload (L8/A6)."""
+    if in_git_dir(workspace, abspath):
+        raise ValueError(GIT_DIR_REFUSAL)
 
 
 _DESIGN_SUFFIXES = (".v", ".sv", ".vh", ".svh", ".sdc")
@@ -137,6 +143,7 @@ def write_file(workspace: str, path: str, content: str) -> Dict[str, Any]:
     """
     refuse_unsafe_name(path)
     abspath = _safe_join(workspace, path)
+    refuse_git_path(workspace, abspath)
     refuse_platform_file(workspace, path)
     os.makedirs(os.path.dirname(abspath) or workspace, exist_ok=True)
     with open(abspath, "w", encoding="utf-8", newline="\n") as f:
@@ -206,6 +213,9 @@ def delete_file(workspace: str, path: str) -> Dict[str, Any]:
     rel = os.path.relpath(abspath, ws_abs).replace(os.sep, "/")
     refuse_platform_file(workspace, path)
     _refuse_protected(rel)
+    # A `.git` FILE (worktree / submodule gitfile) or symlink is the repo's
+    # link to its history: the dot-directory refusal above only sees parents.
+    refuse_git_path(workspace, abspath)
     # The same refusals on the RESOLVED location: a symlinked directory inside
     # the workspace ("runs -> sim_runs", "root -> .") must not turn a
     # protected file into an unprotected-looking path.

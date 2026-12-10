@@ -22,6 +22,10 @@ export interface Session {
   // only on the single-session GET (a read-only workspace-file peek); null for a
   // normal session. Drives the "forked from <name>" chip in the workbench.
   source_template?: TemplateProvenance | null;
+  // Self-host attach: the existing folder this session's workspace IS
+  // (absolute, on the server's machine). Null for a normal session. Deleting
+  // such a session only detaches it; the folder's files are never removed.
+  attached_root?: string | null;
 }
 
 // Wave 11 — templates are repo-owned BUNDLES you can fork into a session.

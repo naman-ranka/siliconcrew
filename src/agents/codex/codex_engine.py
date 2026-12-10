@@ -186,6 +186,27 @@ def _workspace_base(workspace: str, session_id: str) -> str:
     return str(path.parent)
 
 
+def _session_base(workspace: str, session_id: str) -> str:
+    """The TRUE base dir whose children are session workspaces, for the bound
+    MCP subprocess's ``RTL_WORKSPACE``.
+
+    Self-host: the local provider's own ``base_dir``. Never a ``dirname`` of
+    the workspace: for an attached session (self-host attach) the workspace is
+    the user's folder, and ``base_dir/<session_id>`` computed from its parent
+    could BE that folder, which a session delete would rmtree. Providers
+    without a ``base_dir`` (hosted scratch) keep the path-derived answer.
+    """
+    try:
+        from src.platform_engines.workspace_provider import get_workspace_provider
+
+        base = getattr(get_workspace_provider(), "base_dir", None)
+        if base:
+            return os.path.abspath(base)
+    except Exception:  # noqa: BLE001 - fall back to the historical derivation
+        pass
+    return _workspace_base(workspace, session_id)
+
+
 def _mkdir_private(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     with suppress(OSError, NotImplementedError):
@@ -648,7 +669,7 @@ class CodexEngine:
         _mkdir_private(self._codex_home)
         self._codex_sqlite_home = Path(self.local_sqlite_dir) / "users" / user / "sessions" / session / "threads" / thread
         _mkdir_private(self._codex_sqlite_home)
-        self._workspace_base = _workspace_base(turn.workspace, turn.session_id)
+        self._workspace_base = _session_base(turn.workspace, turn.session_id)
         # Config is passed to the SDK via CodexConfig(config_overrides=…), not a
         # hand-written config.toml (see _config_overrides).
         if turn.codex_account_home:

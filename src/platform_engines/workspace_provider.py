@@ -975,10 +975,15 @@ def get_workspace_provider():
         store = GcsObjectStore(bucket=settings.workspace_bucket, prefix="workspaces")
         _PROVIDER = CloudWorkspaceProvider(store, settings.workspace_scratch_dir)
     else:
-        base = os.environ.get("RTL_WORKSPACE") or os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "workspace"
+        from src.utils.attached import default_workspace_base, make_store_lookup
+
+        # Self-host attach: the session row's attached_root (if any) is where
+        # that session's workspace is. Hosted never attaches (the tool refuses),
+        # so the lookup is not wired there at all.
+        _PROVIDER = LocalWorkspaceProvider(
+            default_workspace_base(),
+            attached_root_for=None if settings.hosted else make_store_lookup(),
         )
-        _PROVIDER = LocalWorkspaceProvider(base)
     return _PROVIDER
 
 

@@ -39,7 +39,7 @@ import contextvars
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Optional, Protocol
+from typing import Callable, Iterator, Optional, Protocol
 
 
 @dataclass(frozen=True)
@@ -126,16 +126,42 @@ class WorkspaceProvider(Protocol):
 
 @dataclass
 class LocalWorkspaceProvider:
-    """Workspaces are directories under ``base_dir`` (Phase 1 / local / self-host)."""
+    """Workspaces are directories under ``base_dir`` (Phase 1 / local / self-host).
+
+    ``attached_root_for`` (optional): ``session_id -> folder | None``. When it
+    names a folder, that folder IS the session's workspace (self-host attach,
+    see ``src/utils/attached.py``). The answer comes only from the metadata
+    store row, never from a file an agent could write. An attached folder is
+    re-checked on every resolution and is never created: if it is gone, the
+    resolver raises ``AttachedFolderMissing`` instead of falling back to the
+    empty ``base_dir/<session_id>`` placeholder.
+    """
 
     base_dir: str
+    attached_root_for: Optional[Callable[[str], Optional[str]]] = None
+
+    def _attached(self, session_id: str) -> Optional[str]:
+        if not session_id or self.attached_root_for is None:
+            return None
+        root = self.attached_root_for(session_id)
+        if not root:
+            return None
+        from src.utils.attached import check_resolved_root
+
+        return check_resolved_root(root, self.base_dir)
 
     def workspace_path_for(self, session_id: str) -> str:
+        attached = self._attached(session_id)
+        if attached:
+            return attached
         # abspath: a relative RTL_WORKSPACE would otherwise make reported
         # paths CWD-dependent (SessionManager abspaths its base; match it).
         return os.path.abspath(os.path.join(self.base_dir, session_id))
 
     def workspace_for(self, session_id: str) -> str:
-        path = self.workspace_path_for(session_id)
+        attached = self._attached(session_id)
+        if attached:
+            return attached  # never makedirs a user's folder (L6)
+        path = os.path.abspath(os.path.join(self.base_dir, session_id))
         os.makedirs(path, exist_ok=True)
         return path

@@ -39,7 +39,7 @@ from src.api import tool_catalog
 from src.utils.actor_context import actor_scope, set_tool_call_id
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.session_context import SessionContext, current_session_id, session_scope
-from src.utils.paths import is_within
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir, is_within
 from src.platform_engines import auth as _auth_engine
 from src.tools import manifest as manifest_mod
 from src.tools import file_ops
@@ -584,6 +584,8 @@ def build_actions_router(
         # validation would see.
         if not is_within(workspace, dest_dir):
             _err("invalid_path", f"Refusing to write outside the workspace: {target_dir}", status=400)
+        if in_git_dir(workspace, dest_dir):
+            _err("invalid_path", GIT_DIR_REFUSAL, status=400)
         os.makedirs(dest_dir, exist_ok=True)
 
         # Check every destination before writing any: a refusal part-way
@@ -597,6 +599,8 @@ def build_actions_router(
             dest = os.path.join(dest_dir, name)
             if not is_within(workspace, dest):
                 _err("invalid_path", f"Refusing to write outside the workspace: {name}", status=400)
+            if in_git_dir(workspace, dest):
+                _err("invalid_path", GIT_DIR_REFUSAL, status=400)
             try:
                 file_ops.refuse_unsafe_name(name)
                 file_ops.refuse_platform_file(workspace, os.path.relpath(dest, workspace))
