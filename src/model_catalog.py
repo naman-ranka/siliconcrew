@@ -1,3 +1,4 @@
+import logging
 import os
 
 
@@ -134,3 +135,24 @@ def normalize_model_name(model_name: str | None) -> str:
 
 def get_default_model_name() -> str:
     return normalize_model_name(os.environ.get("DEFAULT_MODEL", DEFAULT_MODEL))
+
+
+_WARNED_UNKNOWN_DEFAULTS: set[str] = set()
+
+
+def configured_default_model() -> str:
+    """The operator's configured default for NEW chats: ``DEFAULT_MODEL`` from
+    the environment (what .env.example / the README tell users to set), when it
+    names a model in the picker catalog. An id the catalog doesn't know can't
+    be shown in the picker or checked for availability, so it falls back to the
+    catalog default — with a warning, never silently."""
+    name = get_default_model_name()
+    if any(e["id"] == name for e in CATALOG):
+        return name
+    if name not in _WARNED_UNKNOWN_DEFAULTS:
+        _WARNED_UNKNOWN_DEFAULTS.add(name)
+        logging.getLogger(__name__).warning(
+            "DEFAULT_MODEL=%r is not in the model catalog; new chats default to %r instead.",
+            name, DEFAULT_MODEL,
+        )
+    return DEFAULT_MODEL

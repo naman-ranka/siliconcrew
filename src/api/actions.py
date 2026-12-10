@@ -229,6 +229,78 @@ _SYNTH_STATUS_MAP = {
 }
 
 
+def _split_binary_paths(workspace: str) -> List[str]:
+    """Workspace-relative paths an example bundle's ``.sc_binaries.json`` lists
+    (the heavy PnR outputs split out of git; see scripts/fetch_examples.py)."""
+    from src.utils.templates import _split_binaries_paths
+
+    return _split_binaries_paths(workspace)
+
+
+def _is_example_fork(workspace: str) -> bool:
+    """True when this workspace was forked from a template bundle."""
+    from src.utils.templates import PROVENANCE_FILE
+
+    return os.path.isfile(os.path.join(workspace, PROVENANCE_FILE))
+
+
+def _waveform_availability(workspace: str, run: Dict[str, Any], example_fork: bool) -> Dict[str, Any]:
+    """Does this sim run's waveform exist on disk RIGHT NOW? Computed on read
+    (the run directory is the database), never persisted.
+
+    reason: ``not_recorded`` (the run wrote no VCD — no $dumpvars, or it
+    stopped before simulating), ``not_included`` (the record names a VCD but
+    this is a fork of an example bundle, which never ships waveforms), or
+    ``missing`` (the record names a VCD that is no longer on disk)."""
+    rel = run.get("vcdPath") or ""
+    if not rel:
+        return {"available": False, "reason": "not_recorded"}
+    path = os.path.join(workspace, rel.replace("/", os.sep))
+    if is_within(workspace, path) and os.path.isfile(path):
+        return {"available": True, "reason": None}
+    return {"available": False, "reason": "not_included" if example_fork else "missing"}
+
+
+def is_gds_path(path: str) -> bool:
+    """THE rule for "is this file a GDS layout" — case-insensitive, shared by
+    run layout availability and GET /layouts so they can never disagree."""
+    return path.lower().endswith(".gds")
+
+
+def _layout_availability(workspace: str, run_id: Optional[str], split_paths: List[str]) -> Dict[str, Any]:
+    """Does this synth run have a GDS on disk RIGHT NOW? Same rule the layout
+    viewer resolves with (a ``.gds`` under ``synth_runs/<run_id>/``).
+
+    reason: ``not_fetched`` (an example bundle's GDS that lives in the public
+    templates bucket and was never downloaded) or ``not_produced`` (the run
+    has not written a GDS: still running, failed, or stopped early)."""
+    if not run_id:
+        return {"available": False, "reason": "not_produced"}
+    run_dir = os.path.join(workspace, "synth_runs", run_id)
+    for _root, _dirs, files in os.walk(run_dir):
+        if any(is_gds_path(f) for f in files):
+            return {"available": True, "reason": None}
+    prefix = f"synth_runs/{run_id}/"
+    if any(p.startswith(prefix) and is_gds_path(p) for p in split_paths):
+        return {"available": False, "reason": "not_fetched"}
+    return {"available": False, "reason": "not_produced"}
+
+
+def _annotate_run_artifacts(workspace: str, runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Attach ``waveform`` (sim) / ``layout`` (synth) availability to run
+    summaries so no surface offers an "Open" that leads to a missing file."""
+    example_fork = _is_example_fork(workspace)
+    split_paths: Optional[List[str]] = None
+    for run in runs:
+        if run.get("kind") == "sim":
+            run["waveform"] = _waveform_availability(workspace, run, example_fork)
+        elif run.get("kind") == "synth":
+            if split_paths is None:
+                split_paths = _split_binary_paths(workspace)
+            run["layout"] = _layout_availability(workspace, run.get("id"), split_paths)
+    return runs
+
+
 def _synth_to_run(workspace: str, item: Dict[str, Any]) -> Dict[str, Any]:
     """Map a synthesis-runs index item to the unified RunBase/SynthRun shape."""
     run_id = item.get("run_id")
@@ -1085,6 +1157,7 @@ def build_actions_router(
             runs: List[Dict[str, Any]] = list(list_sim_runs(workspace))
             runs.extend(_synth_to_run(workspace, item) for item in list_synthesis_runs(workspace))
             runs.sort(key=lambda r: r.get("createdAt") or "", reverse=True)
+            _annotate_run_artifacts(workspace, runs)
             return {
                 "manifest": manifest.model_dump(),
                 "runs": runs,
@@ -1116,7 +1189,7 @@ def build_actions_router(
             if kind in ("all", "synth"):
                 runs.extend(_synth_to_run(workspace, item) for item in list_synthesis_runs(workspace))
             runs.sort(key=lambda r: r.get("createdAt") or "", reverse=True)
-            return runs
+            return _annotate_run_artifacts(workspace, runs)
 
         runs = await run_scoped(session_id, workspace, work, _uid=uid, _id=identity)
         return _ok({"runs": runs})
@@ -1165,7 +1238,10 @@ def build_actions_router(
 
         def work():
             if run_id.startswith("sim_"):
-                return {"kind": "sim", "run": get_sim_run(workspace, run_id)}
+                run = get_sim_run(workspace, run_id)
+                if run:
+                    _annotate_run_artifacts(workspace, [run])
+                return {"kind": "sim", "run": run}
             return {
                 "kind": "synth",
                 # Unified self-healing status payload (Wave 9) — the same

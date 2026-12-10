@@ -54,6 +54,26 @@ describe("WaveArtifact fallback for a cleaned-up run (#7)", () => {
     expect(screen.queryByText(/isn't in the run list/)).toBeNull();
   });
 
+  it("a listed run whose VCD is gone says the FILE is gone, not that the run is unlisted", () => {
+    useStore.setState({
+      runs: [
+        {
+          id: "sim_0009", kind: "sim", status: "passed", createdAt: null, top: "tb", pinned: false,
+          vcdPath: "sim_runs/sim_0009/counter.vcd", waveform: { available: false, reason: "missing" },
+        },
+      ] as any,
+      artifactCache: {
+        "wave:sim_0009": { status: "ready", data: WAVE_DATA, terminal: true, error: null, lastAccess: 1 },
+      },
+    } as any);
+
+    render(<WaveArtifact runId="sim_0009" />);
+
+    expect(screen.getByText("counter_tb")).toBeInTheDocument();
+    expect(screen.getByText(/waveform file is gone — cached copy/)).toBeInTheDocument();
+    expect(screen.queryByText(/no longer listed/)).toBeNull();
+  });
+
   it("still shows the honest empty state when the run is gone AND nothing is cached", () => {
     render(<WaveArtifact runId="sim_9999" />);
     expect(screen.getByText(/isn't in the run list/)).toBeInTheDocument();
