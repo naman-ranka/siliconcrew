@@ -418,7 +418,7 @@ def _with_manifest_warnings(
         surfaces=ALL_SURFACES, requires_session=True,
         # Every simulation leaves the same attempt record. Declaring none made a
         # passing run record as "not_run" — the honest-state invariant inverted.
-        attempt_role="checkpoint", attempt_parser=attempt_simulation)
+        attempt_role="checkpoint", attempt_parser=attempt_simulation, opens_view=True)
 def run_simulation(
     sim_top: str = "",
     verilog_files: list[str] | str = None,
@@ -549,7 +549,7 @@ def run_simulation(
 @tool(parse_docstring=True)
 @policy(category="synthesis", protected=True, mutates=True, async_job=True,
         surfaces=ALL_SURFACES, requires_session=True,
-        attempt_role="synth_change", attempt_parser=attempt_synthesis_dispatch)
+        attempt_role="synth_change", attempt_parser=attempt_synthesis_dispatch, opens_view=True)
 def start_synthesis(
     verilog_files: list[str],
     top_module: str,
@@ -674,7 +674,7 @@ def start_synthesis(
 
 @tool(parse_docstring=True)
 @policy(category="synthesis", protected=True, mutates=True, async_job=True,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def retry_pd(
     run_id: str,
     start_stage: Literal["floorplan", "place", "cts", "grt", "route", "finish"],
@@ -766,7 +766,7 @@ def _wait_for_synthesis_job(
 
 @tool(parse_docstring=True)
 @policy(category="synthesis", protected=True, mutates=False, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def get_synthesis_status(run_id: str, wait_sec: int = 0, poll_interval_sec: int = 2) -> str:
     """
     Full status for a synthesis run by its run_id: status, current stage,
@@ -800,7 +800,7 @@ def get_synthesis_status(run_id: str, wait_sec: int = 0, poll_interval_sec: int 
 
 @tool(parse_docstring=True)
 @policy(category="verification", protected=False, mutates=False, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def waveform_tool(vcd_file: str, signals: list[str], start_time: int = 0,
                   end_time: Optional[int] = None) -> str:
     """
@@ -857,7 +857,7 @@ def search_logs_tool(query: str, run_id: str = None) -> str:
 @tool(parse_docstring=True)
 @policy(category="synthesis", protected=True, mutates=False, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True,
-        attempt_role="checkpoint", attempt_parser=attempt_synthesis_metrics)
+        attempt_role="checkpoint", attempt_parser=attempt_synthesis_metrics, opens_view=True)
 def get_synthesis_metrics(run_id: str = None) -> str:
     """
     Returns structured synthesis metrics for a run.
@@ -941,7 +941,7 @@ def read_stage_report(
 
 @tool(parse_docstring=True)
 @policy(category="synthesis", protected=True, mutates=False, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def compare_pd_runs(child_run_id: str, parent_run_id: str = None) -> str:
     """
     Metric delta between a retry_pd child run and its parent — the honest answer
@@ -1729,7 +1729,7 @@ def run_python_analysis(script_file: str, args: list[str] = None) -> str:
 
 @tool(parse_docstring=True)
 @policy(category="verification", protected=True, mutates=True, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
                 coverage: bool = False) -> str:
     """
@@ -1842,7 +1842,7 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
 
 @tool(parse_docstring=True)
 @policy(category="essential", protected=False, mutates=False, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def list_files_tool() -> str:
     """
     Lists every file in the workspace, recursively. Includes generated run

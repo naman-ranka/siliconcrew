@@ -45,7 +45,7 @@ def _sby_resolved_files(result: dict, workspace: str) -> list:
 
 @tool(parse_docstring=True)
 @policy(category="verification", protected=True, mutates=True, async_job=False,
-        surfaces=ALL_SURFACES, requires_session=True)
+        surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def sby_tool(sby_file: str) -> str:
     """
     Run formal verification with SymbiYosys (SBY).

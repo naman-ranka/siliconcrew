@@ -19,7 +19,7 @@ Policy (what is NOT derivable from schemas) is declared ON each tool, once, at
 its definition site (``@policy(...)`` in ``src/tools/wrappers.py``). This module
 DERIVES the views everything else reads — ``TOOL_CATEGORIES``,
 ``PROTECTED_TOOLS``, ``ASYNC_TOOLS``, ``MUTATING_TOOLS``, ``EXCLUDED_FROM_UI``,
-``DISABLED_WHEN_BOUND`` — from those declarations. ``mcp_server`` imports the category/protected policy
+``DISABLED_WHEN_BOUND``, ``OPENS_VIEW`` — from those declarations. ``mcp_server`` imports the category/protected policy
 FROM here, so there is one policy, not two, and adding a tool means editing one
 file.
 
@@ -66,7 +66,7 @@ CATEGORY_ORDER = (
 
 _DERIVED_NAMES = frozenset({
     "TOOL_CATEGORIES", "PROTECTED_TOOLS", "ASYNC_TOOLS", "MUTATING_TOOLS",
-    "EXCLUDED_FROM_UI", "DISABLED_WHEN_BOUND",
+    "EXCLUDED_FROM_UI", "DISABLED_WHEN_BOUND", "OPENS_VIEW",
 })
 
 
@@ -127,6 +127,8 @@ def _derive() -> Dict[str, Any]:
             "DISABLED_WHEN_BOUND": frozenset(
                 n for n, p in policies.items() if p.disabled_when_bound
             ),
+            # MCP Apps: tools whose call opens the workspace view (src/mcp_app).
+            "OPENS_VIEW": frozenset(n for n, p in policies.items() if p.opens_view),
         }
     return _derived
 
