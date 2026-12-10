@@ -44,6 +44,7 @@ _PROVIDER_DISPLAY = {
     "gemini": "Gemini",
     "openai": "OpenAI",
     "anthropic": "Anthropic",
+    "xai": "xAI",
 }
 
 
@@ -384,7 +385,12 @@ class LlmKeyProvider(Protocol):
 class EnvLlmKeyProvider:
     """Self-host: read the provider key from the environment (today's behavior)."""
 
-    _ENV = {"gemini": "GOOGLE_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+    _ENV = {
+        "gemini": "GOOGLE_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "xai": "XAI_API_KEY",
+    }
 
     def resolve(self, user_id: Optional[str], model_name: str) -> LlmKey:
         provider = infer_provider_from_model(model_name)
@@ -470,7 +476,7 @@ class ByokHostedLlmKeyProvider:
 # Factories — built once from settings (the single wiring point).
 # ---------------------------------------------------------------------------
 
-VALID_PROVIDERS = ("gemini", "openai", "anthropic")
+VALID_PROVIDERS = ("gemini", "openai", "anthropic", "xai")
 
 
 def _derive_master_key(secret: str) -> bytes:

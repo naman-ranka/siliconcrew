@@ -87,6 +87,7 @@ async def discover_codex_models(*, api_key: Optional[str] = None,
         "OPENAI_API_KEY": "",
         "ANTHROPIC_API_KEY": "",
         "GOOGLE_API_KEY": "",
+        "XAI_API_KEY": "",
     })
     async with openai_codex.AsyncCodex(config=config) as codex:
         if api_key:
@@ -767,7 +768,7 @@ class CodexEngine:
         env = {
             "CODEX_HOME": str(self._codex_home), "CODEX_SQLITE_HOME": str(self._codex_sqlite_home),
             "RTL_WORKSPACE": self._workspace_base, "RTL_DATA_DIR": self.mcp_data_dir,
-            "ANTHROPIC_API_KEY": "", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "",
+            "ANTHROPIC_API_KEY": "", "GOOGLE_API_KEY": "", "XAI_API_KEY": "", "OPENAI_API_KEY": "",
         }
         if turn.api_key:
             env["OPENAI_API_KEY"] = turn.api_key

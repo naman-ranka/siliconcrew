@@ -6,11 +6,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ModelInfo } from "@/types";
 
-const PROVIDER_ORDER: ModelInfo["provider"][] = ["anthropic", "openai", "gemini"];
+const PROVIDER_ORDER: ModelInfo["provider"][] = ["anthropic", "openai", "gemini", "xai"];
 const PROVIDER_LABEL: Record<ModelInfo["provider"], string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Google",
+  xai: "xAI",
 };
 // Provider dots are kept clearly distinct from the orange brand (--primary ≈
 // hsl(14 …), i.e. ~14° hue) and the green/red status colors. Anthropic must NOT
@@ -20,6 +21,7 @@ const PROVIDER_DOT: Record<ModelInfo["provider"], string> = {
   anthropic: "bg-violet-500",
   openai: "bg-teal-500",
   gemini: "bg-blue-500",
+  xai: "bg-slate-500",
 };
 
 /**
