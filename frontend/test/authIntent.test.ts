@@ -20,6 +20,12 @@ describe("authIntent", () => {
     expect(takeAuthIntent()).toEqual({ kind: "createGroup", name: "uni" });
   });
 
+  it("round-trips the launcher's startPrompt intent; create-only hosts leave it alone", () => {
+    stashAuthIntent({ kind: "startPrompt", prompt: "a 4-bit counter" });
+    expect(takeAuthIntent("create")).toBeNull(); // the create modal's host
+    expect(takeAuthIntent()).toEqual({ kind: "startPrompt", prompt: "a 4-bit counter" });
+  });
+
   it("returns null with nothing stashed", () => {
     expect(takeAuthIntent()).toBeNull();
   });

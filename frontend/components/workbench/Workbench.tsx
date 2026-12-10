@@ -5,13 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { sessionLoadInFlight, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { replaceThreadUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
+import { arriveAtWorkspace } from "@/lib/workspaceArrival";
 import { Button } from "@/components/ui/button";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
@@ -76,6 +77,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // One workbench refresh per mount when the session was already selected
   // (client-side remount); thread-only URL changes must not re-hydrate.
   const booted = useRef(false);
+  // The session the arrival rules (first prompt, report-on-open) last ran
+  // for — keyed by id, see arriveAtWorkspace.
+  const arrivedFor = useRef<string | null>(null);
 
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
@@ -100,7 +104,9 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     void (async () => {
       if (useStore.getState().currentSession?.id === sessionId) {
         // Same session (remount or thread-only change) → refresh once per mount.
-        if (!booted.current) await loadWorkbench();
+        // If selectSession is still opening it (an overlapping effect run),
+        // wait for that load instead of starting a second hydration.
+        if (!booted.current) await (sessionLoadInFlight(sessionId) ?? loadWorkbench());
         if (!cancelled) setLoadFailure(null);
       } else {
         const res = await selectSessionById(sessionId);
@@ -150,6 +156,10 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
           replaceThreadUrl(router, sessionId, useStore.getState().activeThreadId);
         }
       }
+      if (cancelled) return;
+      // Once per arrival: the launcher's first prompt, and (IDE) the design
+      // report when nothing is open (lib/workspaceArrival).
+      arriveAtWorkspace(sessionId, view, arrivedFor);
     })();
 
     return () => {

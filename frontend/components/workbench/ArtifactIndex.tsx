@@ -8,7 +8,9 @@ import { isTerminal } from "@/lib/useWorkbenchSync";
 import { openArtifact, artifactKeyForFile } from "@/lib/openArtifact";
 import { cn } from "@/lib/utils";
 import { refreshRunStatus, relativeTime, statusDotClass } from "./runStatus";
-import type { RunSummary } from "@/types";
+// A row opens its waveform only when it exists, else its run report — the
+// one rule in lib/runArtifacts, shared with the Runs table.
+import { primaryArtifactKey } from "@/lib/runArtifacts";
 
 // The agent-shell artifact panel's HOME view (Wave 8): Runs + Files as an
 // index INTO artifacts — every click here ends in "open something in this
@@ -19,11 +21,6 @@ import type { RunSummary } from "@/types";
 const SECTION_LABEL =
   "px-3 pb-1 pt-3 flex items-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70";
 
-/** The artifact a run opens to by default: waveform for sims, the run report
- *  for synth — same convention as the tool cards. */
-export function primaryArtifactKey(r: RunSummary): string {
-  return r.kind === "sim" ? `wave:${r.id}` : `report:${r.id}`;
-}
 
 export function ArtifactIndex() {
   const runs = useStore((s) => s.runs);

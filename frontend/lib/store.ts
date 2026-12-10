@@ -77,6 +77,16 @@ function chatTurnResetFields() {
 // the heavy hydration runs ONCE even when several fire together (e.g. the
 // double-open, or focus + activity-observer overlapping). Cleared on settle.
 const _inflight = new Map<string, Promise<unknown>>();
+// The in-flight load of the session selectSession is opening (threads →
+// history → workbench). selectSessionById's "already selected" fast path
+// awaits it so no caller proceeds on a half-loaded session.
+let _sessionLoad: { sessionId: string; promise: Promise<void> } | null = null;
+
+/** The in-flight open of `sessionId` (selectSession's load), if any. */
+export function sessionLoadInFlight(sessionId: string): Promise<void> | null {
+  return _sessionLoad?.sessionId === sessionId ? _sessionLoad.promise.catch(() => {}) : null;
+}
+
 function singleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const existing = _inflight.get(key) as Promise<T> | undefined;
   if (existing) return existing;
@@ -854,6 +864,11 @@ export const useStore = create<AppState>((set, get) => ({
         currentSession: session,
         messages: [],
         queuedMessages: [],
+        // The previous workspace's turn (streaming flag, partial reply, turn
+        // id) must not follow into the new one: its socket is closed above
+        // with ws already nulled, so no drop handler clears them, and a
+        // stuck isStreaming would queue the launcher's first prompt forever.
+        ...chatTurnResetFields(),
         threads: [],
         activeThreadId: null,
         ws: null,
@@ -964,9 +979,17 @@ export const useStore = create<AppState>((set, get) => ({
       // workbench (manifest + runs + workspace) in ONE snapshot hydration. This
       // is the single load on open — callers no longer follow with loadWorkbench
       // (F4: was a double refresh).
-      await get().loadThreads();
-      await get().loadChatHistory();
-      await get().loadWorkbench();
+      const load = (async () => {
+        await get().loadThreads();
+        await get().loadChatHistory();
+        await get().loadWorkbench();
+      })();
+      _sessionLoad = { sessionId: session.id, promise: load };
+      try {
+        await load;
+      } finally {
+        if (_sessionLoad?.promise === load) _sessionLoad = null;
+      }
     }
   },
 
@@ -1002,7 +1025,14 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
     // Back/forward no-op: already on this session — compare before dispatch.
-    if (get().currentSession?.id === sessionId) return { ok: true as const };
+    // currentSession is set synchronously at the START of selectSession, so a
+    // second caller can land here while the first is still loading; it must
+    // wait for that load, or it would act on an empty runs/threads slice
+    // (e.g. two overlapping Workbench load effects across an auth change).
+    if (get().currentSession?.id === sessionId) {
+      if (_sessionLoad?.sessionId === sessionId) await _sessionLoad.promise.catch(() => {});
+      return { ok: true as const };
+    }
     await get().selectSession(target);
     return { ok: true as const };
   },
@@ -2268,9 +2298,16 @@ export const useStore = create<AppState>((set, get) => ({
       jobStatus === "completed" ? "passed" : jobStatus === "failed" ? "failed" : "running";
     const prevRuns = get().runs;
     if (!prevRuns.some((r) => r.id === runId)) return; // row not loaded (yet)
-    const nextRuns = prevRuns.map((r) =>
-      r.id === runId && r.status !== rowStatus ? { ...r, status: rowStatus } : r
-    );
+    // A status change makes the read-time artifact availability stale (a
+    // `layout: not_produced` stamped while the run was running would keep
+    // "Open layout" dead after completion). Drop it: absent = unknown = live,
+    // and the next runs read (focus, activity event) re-stamps it from disk.
+    // No extra fetch here — the UI stays a viewer (invariant 6).
+    const nextRuns = prevRuns.map((r) => {
+      if (r.id !== runId || r.status === rowStatus) return r;
+      const { waveform: _w, layout: _l, ...rest } = r;
+      return { ...rest, status: rowStatus };
+    });
     set({ runs: nextRuns });
     detectRunTransitions(currentSession.id, prevRuns, nextRuns);
   },

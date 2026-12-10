@@ -21,6 +21,10 @@ export type AuthIntent =
    *  workbench-mounted modal still uses the full-fidelity "create" intent. */
   | { kind: "openCreate"; group: string | null }
   | { kind: "fork"; templateId: string }
+  /** Launcher prompt composer: sign in, then create a workspace named from
+   *  the prompt and open it in the Agent view with the prompt as the first
+   *  message (performPromptStart). */
+  | { kind: "startPrompt"; prompt: string }
   | { kind: "createGroup"; name: string }
   /** Command Surface sign-in CTA (W4/A18): the signed-out user's command +
    *  form state survives the sign-in round trip. WorkOS redirects to `/`, so
@@ -84,6 +88,7 @@ function readAuthIntent(kind: AuthIntent["kind"] | undefined, consume: boolean):
       (parsed.kind === "create" ||
         parsed.kind === "openCreate" ||
         parsed.kind === "fork" ||
+        (parsed.kind === "startPrompt" && typeof parsed.prompt === "string") ||
         parsed.kind === "createGroup" ||
         parsed.kind === "surfaceCommand");
     if (!valid) {
