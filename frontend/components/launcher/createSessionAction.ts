@@ -5,14 +5,14 @@
 // modal and the Launcher's replay effect can call it.
 
 import { useStore } from "@/lib/store";
-import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import type { ViewMode } from "@/lib/nav";
 import { slugify } from "./util";
 
 export interface CreateSessionInput {
   /** Raw user-typed name (slugified here, same as the modal preview). */
   name: string;
-  posture: ViewMode;
+  /** Legacy (two-posture era); ignored — there is one layout. */
+  posture?: ViewMode;
   /** Raw group name; empty string = no group. */
   group: string;
 }
@@ -20,10 +20,10 @@ export interface CreateSessionInput {
 /**
  * Resolve the group (existing by display name OR immutable slug-id; create on
  * the fly; on a 409 reload-and-re-match), create the session on the catalog
- * default model, and persist the chosen shell. Throws on failure — callers
+ * default model. Throws on failure — callers
  * own the error surface. Returns the new session id for navigation.
  */
-export async function performCreate({ name, posture, group }: CreateSessionInput): Promise<string> {
+export async function performCreate({ name, group }: CreateSessionInput): Promise<string> {
   const slug = slugify(name) || "untitled";
   const { createSession, createProject } = useStore.getState();
 
@@ -62,6 +62,5 @@ export async function performCreate({ name, posture, group }: CreateSessionInput
   const { defaultModel, models } = useStore.getState();
   const model = defaultModel ?? models[0]?.id ?? "gemini-3.1-flash-lite";
   const session = await createSession(slug, model, projectId);
-  useWorkbenchUiStore.getState().setShell(session.id, posture);
   return session.id;
 }

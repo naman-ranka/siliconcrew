@@ -15,7 +15,9 @@
 import type { ViewMode } from "@/lib/nav";
 
 export type AuthIntent =
-  | { kind: "create"; name: string; posture: ViewMode; group: string }
+  /** `posture` is legacy (two-posture era): still parsed from intents
+   *  stashed before the one-layout change, and ignored. */
+  | { kind: "create"; name: string; posture?: ViewMode; group: string }
   /** Launcher pre-modal gate (ported from PR #38): sign in BEFORE the form,
    *  then reopen the create modal (optionally group-preset) on return. The
    *  workbench-mounted modal still uses the full-fidelity "create" intent. */

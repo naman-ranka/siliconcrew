@@ -106,7 +106,7 @@ export function CreateSessionModal({ presetGroup, defaultStartIn, onClose }: Cre
     setError(null);
     void performCreate(intent)
       .then((sessionId) => {
-        router.push(sessionUrl(sessionId, { view: intent.posture }));
+        router.push(sessionUrl(sessionId));
         onCloseRef.current();
       })
       .catch((e) => {
@@ -136,7 +136,7 @@ export function CreateSessionModal({ presetGroup, defaultStartIn, onClose }: Cre
     setError(null);
     try {
       const sessionId = await performCreate({ name, posture: startIn, group });
-      router.push(sessionUrl(sessionId, { view: startIn }));
+      router.push(sessionUrl(sessionId));
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create the workspace");

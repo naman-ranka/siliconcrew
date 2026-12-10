@@ -1,11 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  ChevronDown,
-  Check,
   Clock,
-  Columns2,
   FileCode2,
   Folder,
   MessageSquare,
@@ -13,8 +10,6 @@ import {
   X,
 } from "lucide-react";
 import { threadsApi, workbenchApi } from "@/lib/api";
-import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
-import type { ViewMode } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,9 +23,8 @@ export interface ThreadDrawerProps {
   groupName?: string | null;
   groupColor?: string | null;
   onClose: () => void;
-  /** Navigate into the workspace. `view` present = explicit shell choice
-   * (persisted by the caller); absent = stored-shell default. */
-  onOpen: (opts?: { chat?: string | null; view?: ViewMode }) => void;
+  /** Navigate into the workspace; `chat` opens the agent panel on it. */
+  onOpen: (opts?: { chat?: string | null }) => void;
   /** Create a thread then navigate to it (?chat=). */
   onNewChat: () => void;
 }
@@ -205,9 +199,11 @@ export function ThreadDrawer({
         )}
       </div>
 
-      {/* Footer — choose the shell at open time. */}
-      <div className="p-3 border-t border-border">
-        <OpenSplit sessionId={session.id} onOpen={onOpen} />
+      {/* Footer — one layout: just open. */}
+      <div className="flex p-3 border-t border-border">
+        <Button className="flex-1 h-10" onClick={() => onOpen()}>
+          Open
+        </Button>
       </div>
     </div>
   );
@@ -232,71 +228,3 @@ function ThreadRow({ thread, onClick }: { thread: ChatThread; onClick: () => voi
   );
 }
 
-/** Split open button: primary opens the stored shell (fallback: IDE);
- * the chevron picks the other and persists the choice. */
-function OpenSplit({
-  sessionId,
-  onOpen,
-}: {
-  sessionId: string;
-  onOpen: (opts?: { view?: ViewMode }) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  // S4 resolved: both shells are real; "ide" stays the unstored-preference
-  // fallback ("Open in Chat" opens the agent shell when chosen/stored).
-  const shell = useWorkbenchUiStore((s) => s.perSession[sessionId]?.shell) ?? "ide";
-
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
-
-  const pick = (view: ViewMode) => {
-    setOpen(false);
-    onOpen({ view });
-  };
-
-  return (
-    <div className="relative flex items-stretch" ref={ref}>
-      <Button className="flex-1 h-10 rounded-r-none" onClick={() => onOpen()}>
-        Open in {shell === "ide" ? "IDE" : "Chat"}
-      </Button>
-      <button
-        type="button"
-        aria-label="Choose shell"
-        onClick={() => setOpen((o) => !o)}
-        className="h-10 w-9 grid place-items-center rounded-md rounded-l-none bg-primary text-primary-foreground hover:bg-primary/90 border-l border-primary-foreground/25"
-      >
-        <ChevronDown className="h-4 w-4" />
-      </button>
-      {open && (
-        <div className="absolute bottom-11 right-0 w-[184px] rounded-md border border-border bg-surface-1 shadow-lg p-1 z-10">
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-            Open in
-          </div>
-          <button
-            type="button"
-            onClick={() => pick("agent")}
-            className="w-full flex items-center gap-2.5 px-2.5 h-8 rounded hover:bg-surface-2 text-[12.5px]"
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" /> Chat
-            {shell === "agent" && <Check className="h-3.5 w-3.5 ml-auto text-primary" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => pick("ide")}
-            className={cn("w-full flex items-center gap-2.5 px-2.5 h-8 rounded hover:bg-surface-2 text-[12.5px]")}
-          >
-            <Columns2 className="h-3.5 w-3.5 text-muted-foreground" /> IDE
-            {shell === "ide" && <Check className="h-3.5 w-3.5 ml-auto text-primary" />}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}

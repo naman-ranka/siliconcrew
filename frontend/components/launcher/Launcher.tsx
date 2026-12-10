@@ -130,7 +130,7 @@ export function Launcher() {
     // take consumes it on arrival; the workbench drops it on "not found".
     const surface = peekAuthIntent("surfaceCommand");
     if (surface?.kind === "surfaceCommand") {
-      openSession(router, surface.sessionId, { chat: null, view: "ide" });
+      openSession(router, surface.sessionId, { chat: null });
       return;
     }
     const intent = takeAuthIntent();
@@ -139,13 +139,13 @@ export function Launcher() {
       try {
         if (intent.kind === "create") {
           const sessionId = await performCreate(intent);
-          openSession(router, sessionId, { chat: null, view: intent.posture });
+          openSession(router, sessionId, { chat: null });
         } else if (intent.kind === "openCreate") {
           setCreateGroup(intent.group);
           setCreating(true);
         } else if (intent.kind === "fork") {
           const sessionId = await useStore.getState().forkTemplate(intent.templateId);
-          openSession(router, sessionId, { chat: null, view: "ide" });
+          openSession(router, sessionId, { chat: null });
         } else if (intent.kind === "createGroup") {
           await useStore.getState().createProject(intent.name);
         }
@@ -191,12 +191,9 @@ export function Launcher() {
   // ---- navigation -----------------------------------------------------------
 
   const open = (sessionId: string, opts?: { chat?: string | null; view?: ViewMode }) => {
-    const ui = useWorkbenchUiStore.getState();
-    if (opts?.view) ui.setShell(sessionId, opts.view);
-    // S4 resolved: "Open in Chat" genuinely opens the agent shell now; "ide"
-    // stays the fallback when no shell preference is stored.
-    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? "ide";
-    openSession(router, sessionId, { chat: opts?.chat ?? null, view });
+    // One layout: "Open in Chat" opens the workspace with the agent panel.
+    if (opts?.view === "agent") useWorkbenchUiStore.getState().setChatOpen(sessionId, true);
+    openSession(router, sessionId, { chat: opts?.chat ?? null });
   };
 
   const newChat = async (sessionId: string) => {

@@ -7,7 +7,7 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { replaceThreadUrl } from "@/lib/nav";
+import { replaceThreadUrl, sessionUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
@@ -15,7 +15,6 @@ import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
 import { Button } from "@/components/ui/button";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
-import { AgentShell } from "./AgentShell";
 import { TopBar } from "./TopBar";
 import { FileExplorer } from "./FileExplorer";
 import { FileContextMenu } from "./FileContextMenu";
@@ -33,9 +32,10 @@ export interface WorkbenchProps {
   sessionId: string;
   /** Thread id from the `?chat=` param, if any. */
   threadId?: string | null;
-  /** `?view=` posture (S4): "agent" mounts the prompt+view AgentShell,
-   * "ide" (default) the full IDE layout. Same stores either way. */
-  view?: "agent" | "ide";
+  /** The legacy `?view=` param, if present (two-posture era bookmarks).
+   * There is one layout: "agent" opens the agent panel once; any value is
+   * then dropped from the URL (router.replace). */
+  legacyView?: string | null;
 }
 
 /**
@@ -50,7 +50,7 @@ export interface WorkbenchProps {
  * Selection is URL-driven (S1): the store follows the sessionId/threadId
  * props, never the other way — refresh, share, and back/forward just work.
  */
-export function Workbench({ sessionId, threadId = null, view = "ide" }: WorkbenchProps) {
+export function Workbench({ sessionId, threadId = null, legacyView = null }: WorkbenchProps) {
   const { currentSession, selectSessionById, selectThread, loadWorkbench, workspaceError } =
     useStore();
   const router = useRouter();
@@ -80,14 +80,12 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
   useWorkbenchSync();
-  // Agent posture claims only ⌘P/⌘O (viewing); the IDE gets the full set —
-  // ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire in the agent shell (revision 3).
   // The failure screen below mounts QuickSwitch and nothing else, so it gets
   // the "recovery" scope: ⌘O works there, and every other key falls through
-  // to the browser (adversarial review — the IDE scope would have let ⌘R run
-  // a simulation on the previously-loaded session from an error page).
+  // to the browser (adversarial review — the full scope would have let a run
+  // shortcut simulate the previously-loaded session from an error page).
   const showingFailure = loadFailure?.sessionId === sessionId;
-  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide");
+  useWorkbenchShortcuts(showingFailure ? "recovery" : "workbench");
 
   // Store follows the URL: session + thread from props, re-run on back/forward
   // (prop changes). Compares before dispatching so URL-sync writes from the
@@ -129,7 +127,15 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       }
       booted.current = true;
       if (!cancelled) setRetrying(false);
-      useWorkbenchUiStore.getState().setLastSessionId(sessionId);
+      const ui = useWorkbenchUiStore.getState();
+      ui.setLastSessionId(sessionId);
+      // A link that names a chat (`?chat=`) or an old `?view=agent` bookmark
+      // asks for the agent panel: open it. The legacy param is then dropped
+      // (replace, not push) so the URL stays the one-layout contract.
+      if (threadId || legacyView === "agent") ui.setChatOpen(sessionId, true);
+      if (legacyView !== null && !cancelled) {
+        router.replace(sessionUrl(sessionId, { chat: threadId }), { scroll: false });
+      }
       // Thread follows the ?chat= param (compare first) — VALIDATED against
       // the loaded list: a stale/crafted id must not be selected (the WS
       // would reject it anyway; F2). Before declaring an id unknown, refresh
@@ -156,7 +162,7 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authStatus, sessionId, threadId, retryNonce]);
+  }, [authStatus, sessionId, threadId, legacyView, retryNonce]);
 
   // Only ever shown for the id it was recorded against (see the state decl).
   if (loadFailure && loadFailure.sessionId === sessionId) {
@@ -231,7 +237,7 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     );
   }
 
-  // Workspace-load failure — surfaced (in BOTH shells) so a transient or
+  // Workspace-load failure — surfaced so a transient or
   // unavailable workspace never silently reads as an empty new session.
   const workspaceErrorBanner = workspaceError ? (
     <div
@@ -249,27 +255,6 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       </Button>
     </div>
   ) : null;
-
-  if (view === "agent") {
-    // Agent-first shell (S4/Wave 8) — prompt + view ONLY (revision 3):
-    // QuickOpen (⌘P, viewing) stays; ⌘O opens the shell's own NavRail (the
-    // rail replaces the QuickSwitch modal in this posture). CommandPalette,
-    // CommandModal, CommandSurface and the file context menu do NOT mount.
-    return (
-      <main
-        data-testid="workbench-agent"
-        className="h-screen w-screen overflow-hidden flex flex-col bg-surface-0"
-      >
-        {workspaceErrorBanner}
-        <AgentShell />
-
-        {/* Shared overlays only — no command invocation surfaces. */}
-        <QuickOpen />
-        <Toaster />
-        <SettingsModal />
-      </main>
-    );
-  }
 
   return (
     <main
