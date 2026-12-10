@@ -603,7 +603,7 @@ test("one layout boots from the snapshot — tree + runs, Results home, Activity
 test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // ⌘K → Lint (manifest defaults, no modal). The toast names the engine the
   // backend resolved (auto → iverilog in the mock).
@@ -678,7 +678,7 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
 test("sim options: TB combobox suggests manifest testbenches; POST carries simTop", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // ⌘K → gear on Simulate opens the param modal instead of running.
   await openPalette(page);
@@ -710,9 +710,9 @@ test("sim options: TB combobox suggests manifest testbenches; POST carries simTo
 test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
-  await page.getByText("alu.v").click();
+  await page.getByText("alu.v", { exact: true }).click();
   // Tab appears; content loads via the smart-file endpoint (Monaco may fall
   // back to the plain renderer if its CDN is unreachable — content either way).
   await expect(page.getByRole("tab", { name: /alu\.v/ })).toBeVisible();
@@ -721,9 +721,9 @@ test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
   await expect(page.getByText("real content")).toBeVisible({ timeout: 15_000 });
 
   // Opening the same file again focuses the existing tab, not a duplicate.
-  await page.getByText("cpu_tb.v").first().click();
+  await page.getByText("cpu_tb.v", { exact: true }).first().click();
   await expect(page.getByRole("tab", { name: /cpu_tb\.v/ })).toBeVisible();
-  await page.getByText("alu.v").first().click();
+  await page.getByText("alu.v", { exact: true }).first().click();
   await expect(page.getByRole("tab", { name: /alu\.v/ })).toHaveCount(1);
 
   await page.screenshot({ path: "e2e-artifacts/wb2-code.png", fullPage: true });
@@ -732,12 +732,15 @@ test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
 test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+p");
   const input = page.getByPlaceholder("Open artifact…");
   await expect(input).toBeVisible();
   await input.fill("cpu_tb");
+  // Wait for the filtered row before Enter: the path index loads async, and
+  // an Enter that lands mid-refilter selects nothing.
+  await expect(page.getByRole("option", { name: /cpu_tb\.v/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("tab", { name: /cpu_tb\.v/ })).toBeVisible();
 });
@@ -747,7 +750,7 @@ test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
 test("quick switch (⌘O): current session, detail pane, empty state, esc closes", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+o");
   const qs = page.getByTestId("quick-switch");
@@ -809,7 +812,7 @@ test("agent panel: ?view=agent opens it and drops view; ⌘I toggles; ⌥L lints
 test("command surface: browse → Metrics → live payload → invoke → inline result", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // The Metrics run_id param needs a synth run — dispatch Synthesize first,
   // exactly like the palette flow test does.
