@@ -44,7 +44,7 @@ def _write(ws, rel, text):
 def _fake_runner(**expectations):
     """A run_simulation stand-in that records the cwd it was given."""
     def runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-               platform, sim_profile, pass_marker, timeout, log_path=None):
+               platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         return {"status": "test_passed", "pass_marker_found": True, "stdout_tail": "",
                 "stderr_tail": "", "log_truncated": False}
     return runner

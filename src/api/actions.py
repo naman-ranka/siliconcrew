@@ -82,6 +82,8 @@ class ManifestUpdate(BaseModel):
 class SimulateRequest(BaseModel):
     simTop: Optional[str] = None
     mode: str = "rtl"
+    # auto | iverilog | verilator — same switch as the run_simulation tool.
+    engine: str = "auto"
     runId: Optional[str] = None
     # Optional compile-set override: workspace-relative paths or basenames,
     # resolved through the shared file resolver. Empty/absent = the manifest's
@@ -823,6 +825,7 @@ def build_actions_router(
                 return {"error": "no_files"}
             call_id = _ui_log_call(workspace, session_id, "run_simulation", {
                 "verilog_files": rel_files, "top_module": top, "mode": body.mode,
+                "engine": body.engine,
             })
             sim_run = run_sim_isolated(
                 workspace=workspace,
@@ -831,6 +834,7 @@ def build_actions_router(
                 mode=body.mode,
                 run_id=body.runId,
                 platform=manifest.platform,
+                engine=body.engine,
             )
             passed = sim_run.get("status") == "passed"
             _ui_log_result(

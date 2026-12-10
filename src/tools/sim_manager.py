@@ -176,14 +176,36 @@ def _iverilog_version() -> Optional[str]:
     return version
 
 
-def _provenance(platform: Optional[str]) -> Dict[str, Any]:
-    return {
+def _verilator_version() -> Optional[str]:
+    if "verilatorVersion" in _PROVENANCE_CACHE:
+        return _PROVENANCE_CACHE["verilatorVersion"]
+    version = None
+    try:
+        from src.tools.run_linter import _verilator_command
+
+        vc = _verilator_command()
+        if vc is not None:
+            out = subprocess.run([vc["exe"], "--version"], capture_output=True, text=True, timeout=5,
+                                 stdin=subprocess.DEVNULL, env={**os.environ, **(vc.get("env") or {})})
+            m = re.search(r"Verilator\s+(\S+)", out.stdout or "")
+            version = m.group(1) if m else None
+    except Exception:
+        version = None
+    _PROVENANCE_CACHE["verilatorVersion"] = version
+    return version
+
+
+def _provenance(platform: Optional[str], engine: Optional[str] = None) -> Dict[str, Any]:
+    prov = {
         "repoCommit": _git_commit(),
         "iverilogVersion": _iverilog_version(),
         "orfsImageDigest": None,
         "pdk": platform,
         "numCores": None,
     }
+    if engine == "verilator":
+        prov["verilatorVersion"] = _verilator_version()
+    return prov
 
 
 # Data a testbench loads at RUNTIME with $readmemh/$readmemb. ASCII digit text
@@ -356,6 +378,8 @@ def run_sim_isolated(
     pass_marker: Optional[str] = None,
     timeout: Optional[int] = None,
     parent_run_id: Optional[str] = None,
+    # auto | iverilog | verilator (see run_simulation.SIM_ENGINES).
+    engine: str = "auto",
     _runner=run_simulation,
 ) -> Dict[str, Any]:
     """Run a simulation in its own ``sim_runs/sim_NNNN/`` directory.
@@ -463,7 +487,10 @@ def run_sim_isolated(
         pass_marker=pass_marker,
         timeout=timeout,
         log_path=log_abs,
+        engine=engine,
     )
+    # What actually ran. Legacy/fake runners that predate the field ran Icarus.
+    ran_engine = sim_result.get("engine") or ("iverilog" if "engine" not in sim_result else None)
 
     vcd_abs = _find_vcd(run_dir)
     vcd_rel = os.path.relpath(vcd_abs, workspace) if vcd_abs else ""
@@ -476,7 +503,11 @@ def run_sim_isolated(
     # a fake false); an oversized VCD is scanned up to the budget and says it
     # was partial, an unreadable one reports "skipped" — never a pretend full scan.
     x_scan: Optional[Dict[str, Any]] = None
-    if vcd_abs:
+    if vcd_abs and ran_engine == "verilator":
+        # Verilator is 2-state: x/z are never simulated, so a scan would always
+        # come back clean. "Clean" would be a lie; say it does not apply.
+        x_scan = {"status": "not applicable (verilator is 2-state; x/z are not simulated)"}
+    elif vcd_abs:
         try:
             x_scan = scan_vcd_for_x(vcd_abs)
         except Exception:
@@ -516,6 +547,10 @@ def run_sim_isolated(
     warnings: List[str] = []
     if status == "passed" and x_detected is True:
         warnings.append("x-blind-pass")
+    # engine='auto' switched simulators. Not a problem, but the agent must know
+    # the run was 2-state (engineFallback carries the iverilog line that forced it).
+    if sim_result.get("engine_fallback"):
+        warnings.append("engine-fallback")
 
     sim_run: Dict[str, Any] = {
         "id": sim_run_id,
@@ -529,8 +564,13 @@ def run_sim_isolated(
         "top": top_module,
         "pinned": False,
         "parentRunId": parent_run_id,
-        "provenance": _provenance(platform),
+        "provenance": _provenance(platform, ran_engine),
         "mode": mode,
+        # The simulator that actually ran (None: the run never reached one).
+        "engine": ran_engine,
+        # Set when engine='auto' switched from iverilog to verilator, with the
+        # iverilog line that forced it. None = no switch.
+        "engineFallback": sim_result.get("engine_fallback"),
         "vcdPath": vcd_rel,
         # Warning surface, not a verdict: x/z seen in the VCD after t=0.
         # None = no VCD (or scan skipped) — honestly unknown, never false.

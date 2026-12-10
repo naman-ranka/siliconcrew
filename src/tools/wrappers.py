@@ -429,9 +429,10 @@ def run_simulation(
     sim_profile: Literal["auto", "pinned", "compat"] = "auto",
     pass_marker: str = "",
     timeout_sec: int = 0,
+    engine: Literal["auto", "iverilog", "verilator"] = "auto",
 ) -> str:
     """
-    Compiles and runs an iverilog simulation in its own sim_runs/sim_NNNN/
+    Compiles and runs a simulation (Icarus by default, Verilator on request) in its own sim_runs/sim_NNNN/
     directory: its own VCD, its $readmem data files staged in beside it, a
     persisted run record and provenance. Nothing overwrites the previous run.
     By default it compiles what the MANIFEST says to simulate (roles rtl + tb +
@@ -478,6 +479,15 @@ def run_simulation(
             at any limit. Capped at the server maximum (900 by default); the run
             record's `timeoutSec` says what was used. A long budget can outlast
             your client's own tool-call limit.
+        engine: Simulator. 'iverilog' (Icarus) is 4-state, compiles in under a
+            second, and is the only engine for post_synth. 'verilator' builds a
+            C++ model (seconds) and accepts SystemVerilog testbench constructs
+            Icarus refuses ("sorry: ... not supported"), such as whole-array
+            assignment and unpacked-array function ports; it is 2-state, so x/z
+            never appear and xDetected does not apply. It always builds with
+            assertions on. 'auto' runs Icarus and, for an rtl run Icarus refuses
+            only for an unsupported construct, retries once on Verilator; the
+            result's `engine` says what ran and `engineFallback` why it switched.
     """
     workspace = get_workspace_path()
     m = manifest_mod.read_manifest(workspace, session_id=current_session_id())
@@ -529,6 +539,7 @@ def run_simulation(
         sim_profile=sim_profile,
         pass_marker=pass_marker,
         timeout=timeout_sec or None,
+        engine=engine,
     )
     return json.dumps(
         _with_manifest_warnings(result, workspace, files, extra_notes=notes), indent=2
