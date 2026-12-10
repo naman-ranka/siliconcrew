@@ -164,7 +164,7 @@ export function CommandPalette() {
                 >
                   <Settings2 className="h-3.5 w-3.5" aria-hidden />
                 </button>
-                <Kbd>⌘{def.shortcut}</Kbd>
+                <Kbd>{def.keys}</Kbd>
               </Command.Item>
             );
           })}

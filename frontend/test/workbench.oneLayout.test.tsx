@@ -26,6 +26,10 @@ vi.mock("@/lib/useWorkbenchSync", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/useWorkbenchSync")>()),
   useWorkbenchSync: () => {},
 }));
+vi.mock("@/lib/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/commands")>()),
+  runCommand: vi.fn(),
+}));
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ enabled: false, status: "anonymous", user: null, signIn: vi.fn(), signOut: vi.fn() }),
 }));
@@ -44,6 +48,7 @@ vi.mock("@/components/settings/SettingsModal", () => ({ SettingsModal: stub("set
 import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { Workbench } from "@/components/workbench/Workbench";
+import { ALT_CODE_COMMANDS, COMMANDS, runCommand } from "@/lib/commands";
 
 class RO {
   observe() {}
@@ -146,5 +151,27 @@ describe("Workbench: one layout, agent panel", () => {
     fireEvent.click(screen.getByTestId("topbar-agent"));
     // Open panel: the conversation itself shows the turn.
     expect(screen.queryByTestId("topbar-agent-live")).toBeNull();
+  });
+});
+
+describe("Top bar: the run commands with their keys", () => {
+  it("one key-string per command drives both the label and the ⌥ binding", () => {
+    expect(COMMANDS.lint.keys).toBe("⌥L");
+    expect(COMMANDS.sim.keys).toBe("⌥S");
+    expect(COMMANDS.synth.keys).toBe("⌥Y");
+    expect(ALT_CODE_COMMANDS).toEqual({ KeyL: "lint", KeyS: "sim", KeyY: "synth" });
+  });
+
+  it("shows Lint ⌥L · Simulate ⌥S · Synthesize ⌥Y · Commands ⌘K · Agent ⌘I, and runs on click", async () => {
+    seed();
+    render(<Workbench sessionId="s1" />);
+    const lint = await screen.findByTestId("topbar-lint");
+    await waitFor(() => expect(lint).not.toBeDisabled());
+    expect(lint).toHaveTextContent("⌥L");
+    expect(screen.getByTestId("topbar-sim")).toHaveTextContent("⌥S");
+    expect(screen.getByTestId("topbar-synth")).toHaveTextContent("⌥Y");
+    expect(screen.getByTestId("topbar-commands")).toHaveTextContent("⌘K");
+    fireEvent.click(screen.getByTestId("topbar-sim"));
+    expect(runCommand).toHaveBeenCalledWith("sim");
   });
 });

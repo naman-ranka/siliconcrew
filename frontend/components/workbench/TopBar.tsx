@@ -8,16 +8,22 @@ import { Separator } from "@/components/ui/separator";
 import { IconTooltip } from "@/components/ui/tooltip";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { cn } from "@/lib/utils";
+import { COMMANDS, runCommand, type CommandId } from "@/lib/commands";
 import { Breadcrumb } from "./Breadcrumb";
 import { ThemeToggle } from "./ThemeToggle";
 import { LivePill } from "./LivePill";
 import { ProfileMenu, REPO_URL } from "./ProfileMenu";
 import { McpModal } from "./McpModal";
 
+/** The three flow commands the top bar offers directly (manifest defaults,
+ *  same path as the palette); labels and keys come from COMMANDS. */
+const TOP_COMMANDS: CommandId[] = ["lint", "sim", "synth"];
+
 /**
  * v2 top chrome — one compact 40px strip: brand · breadcrumb (Home › block ›
- * chat) · the single honest status pill, then (right) command palette, repo,
- * theme, and the profile menu. Prop-less by design: it reads the stores itself
+ * chat) · the single honest status pill, then (right) Lint / Simulate /
+ * Synthesize, the command palette, the agent panel toggle, repo, theme, and
+ * the profile menu. Prop-less by design: it reads the stores itself
  * so Workbench stays a pure layout shell. The MCP handoff modal is owned here
  * and opened from the profile menu.
  */
@@ -53,6 +59,25 @@ export function TopBar() {
 
       {/* Right cluster */}
       <div className="ml-auto flex items-center gap-1">
+        {TOP_COMMANDS.map((id) => (
+          <Button
+            key={id}
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+            disabled={!sessionId}
+            onClick={() => void runCommand(id)}
+            title={`${COMMANDS[id].label} with the manifest's settings (${COMMANDS[id].keys})`}
+            data-testid={`topbar-${id}`}
+          >
+            <span className="hidden md:inline">{COMMANDS[id].label}</span>
+            <span className="md:hidden">{COMMANDS[id].label.slice(0, 1)}</span>
+            <Kbd>{COMMANDS[id].keys}</Kbd>
+          </Button>
+        ))}
+
+        <Separator orientation="vertical" className="mx-1 h-5" />
+
         <Button
           variant="ghost"
           size="sm"
