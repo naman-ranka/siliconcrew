@@ -625,15 +625,19 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
   // backend resolved (auto → iverilog in the mock).
   await openPalette(page);
   await page.getByRole("option", { name: /^Lint/ }).click();
-  await expect(page.getByText(/Lint passed \(iverilog\)/)).toBeVisible();
-  // The activity feed shows the user-initiated call.
-  await expect(page.getByTestId("bottom-dock").getByText("linter_tool").first()).toBeVisible();
+  // Scoped to the toast: the Activity row reads the same plain words.
+  const toasts = page.getByRole("region", { name: "Notifications" });
+  await expect(toasts.getByText(/Lint passed \(iverilog\)/)).toBeVisible();
+  // The activity feed shows the user-initiated call as a plain-language line.
+  await expect(
+    page.getByTestId("bottom-dock").getByTestId("activity-summary").filter({ hasText: /^Lint passed \(iverilog\)/ }).first()
+  ).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/wb2-lint.png", fullPage: true });
 
   // ⌘K → Simulate → failed run appears in Runs with honest failure time + unread dot
   await openPalette(page);
   await page.getByRole("option", { name: /^Simulate/ }).click();
-  await expect(page.getByText(/Simulation failed/)).toBeVisible();
+  await expect(toasts.getByText(/Simulation failed/)).toBeVisible();
   const dock = page.getByTestId("bottom-dock");
   await dock.getByRole("button", { name: /Runs/ }).click();
   await expect(dock.getByText("sim_0001")).toBeVisible();
@@ -659,7 +663,7 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
   await expect(dock.getByText("synth_0001")).toBeVisible();
   await expect(dock.locator('[data-run-id="synth_0001"]').getByText("running")).toBeVisible();
   await dock.getByTestId("run-refresh-synth_0001").click();
-  await expect(page.getByText(/Synthesis completed/)).toBeVisible();
+  await expect(toasts.getByText(/Synthesis completed/)).toBeVisible();
   // running → terminal marked the run unread (no auto-switching).
   await expect(dock.locator('[title="new"]')).toBeVisible();
   await dock.getByText("synth_0001").click();

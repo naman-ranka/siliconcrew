@@ -26,12 +26,16 @@ beforeEach(() => {
 });
 
 describe("chat card one-line record summary (mockup F)", () => {
-  it("renders from the run-report cache with no fetch", () => {
+  it("renders from the run-report cache with no fetch, once expanded", () => {
     const r = clone(RUN_LINT);
     useStore.setState({
       artifactCache: { [`report:${r.result.id}`]: { status: "ready", data: { ...r, fetchedAt: 1 }, terminal: false, error: null, lastAccess: 1 } } as any,
     });
     render(card(`Lint passed. (record: ${r.result.id})`));
+    // The collapsed row is one plain line; the record's first check sits in
+    // the expanded details with the call and its output.
+    expect(screen.queryByTestId("tool-record-summary")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
     const line = screen.getByTestId("tool-record-summary");
     expect(line).toHaveTextContent("Lint");
     expect(line.querySelector("[data-verdict]")!.getAttribute("data-verdict")).toBe(r.result.checks[0].verdict);

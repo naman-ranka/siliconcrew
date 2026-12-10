@@ -48,7 +48,8 @@ const FILE_VERBS: Readonly<Record<string, string>> = {
   delete_file: "Deleted",
 };
 
-function nounFor(tool: string): string {
+/** The designer-facing noun for a tool ("Simulation", "Lint", "Get Manifest"). */
+export function activityNoun(tool: string): string {
   return ACTIVITY_NOUNS[tool] ?? (prettifyToolName(tool) || tool);
 }
 
@@ -122,7 +123,7 @@ export function activitySummary(e: ActivityEvent, run?: RunSummary | null): Acti
     }
   }
 
-  const noun = nounFor(e.tool);
+  const noun = activityNoun(e.tool);
   if (e.status === "running") return line(`${noun} running`);
   // The reply's own status says HOW it failed: a timeout or a quota refusal
   // is not the design failing.
