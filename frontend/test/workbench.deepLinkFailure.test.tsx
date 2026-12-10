@@ -74,7 +74,6 @@ beforeEach(() => {
     perSession: {},
     paletteOpen: false,
     quickOpenOpen: false,
-    navRailOpen: false,
     quickSwitchOpen: false,
   } as never);
 });

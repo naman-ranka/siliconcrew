@@ -19,6 +19,7 @@ import { TopBar } from "./TopBar";
 import { FileExplorer } from "./FileExplorer";
 import { FileContextMenu } from "./FileContextMenu";
 import { ArtifactCenter } from "./ArtifactCenter";
+import { DesignReportArtifact } from "./viewers/ReportArtifact";
 import { BottomDock } from "./BottomDock";
 import { CommandPalette } from "./CommandPalette";
 import { CommandModal } from "./CommandModal";
@@ -281,7 +282,7 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
           <Panel defaultSize={55} minSize={30}>
             <div className="flex h-full min-h-0 flex-col">
               <div className="flex-1 min-h-0">
-                <ArtifactCenter />
+                <ArtifactCenter homeSlot={<DesignReportArtifact />} homeLabel="Results" />
               </div>
               <BottomDock />
             </div>
