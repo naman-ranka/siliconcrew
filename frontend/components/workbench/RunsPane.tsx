@@ -244,7 +244,7 @@ export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
         {/* The one fact */}
         <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
           {r.kind === "synth" && r.status === "passed" ? <SlackPill ppa={r.ppa} /> : null}
-          <span className={cn("truncate", r.status === "failed" && "text-status-fail")}>{fact}</span>
+          <span className={cn("shrink-0", r.status === "failed" && "text-status-fail")}>{fact}</span>
           {reason ? (
             <span className="min-w-0 truncate text-[10px]" title={reason.title} data-testid={`run-reason-${r.id}`}>
               {reason.text}

@@ -273,7 +273,7 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
         <PanelGroup direction="horizontal" className="flex-1 min-w-0">
           {/* Left — file explorer over the Runs list (collapsible; collapsed it
               is just its "Runs N" header under the explorer). */}
-          <Panel defaultSize={19} minSize={14} maxSize={26}>
+          <Panel id="left" order={1} defaultSize={19} minSize={14} maxSize={26}>
             <div className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0">
               <PanelGroup direction="vertical" className="min-h-0 flex-1">
                 <Panel id="explorer" order={1} defaultSize={62} minSize={20}>
@@ -295,7 +295,8 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
           <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
 
           {/* Center — artifact center (Results home) over the Activity dock */}
-          <Panel defaultSize={55} minSize={30}>
+          {/* No defaultSize: the center takes what the side panels leave. */}
+          <Panel id="center" order={2} minSize={30}>
             <div className="flex h-full min-h-0 flex-col">
               <div className="flex-1 min-h-0">
                 <ArtifactCenter homeSlot={<DesignReportArtifact />} homeLabel="Results" />
@@ -308,7 +309,7 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
           {chatOpen && (
             <>
               <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
-              <Panel defaultSize={26} minSize={20} maxSize={36}>
+              <Panel id="agent" order={3} defaultSize={26} minSize={20} maxSize={36}>
                 <div
                   className="flex h-full min-h-0 flex-col border-l border-border"
                   data-testid="agent-panel"
