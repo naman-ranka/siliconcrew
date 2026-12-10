@@ -14,13 +14,6 @@ vi.mock("@/lib/store", () => ({
     setState: (p: Record<string, unknown>) => Object.assign(storeState, p),
   }),
 }));
-vi.mock("@/lib/workbenchUiStore", () => ({
-  useWorkbenchUiStore: Object.assign(() => ({}), {
-    getState: () => ({ perSession: {}, setShell: vi.fn() }),
-  }),
-}));
-vi.mock("@/components/branding/Hero", () => ({ Hero: () => <div /> }));
-vi.mock("@/components/branding/LandingFooter", () => ({ LandingFooter: () => <div /> }));
 vi.mock("@/components/branding/Logo", () => ({ Logo: () => <div /> }));
 vi.mock("@/components/auth/AccountChip", () => ({ AccountChip: () => <div /> }));
 vi.mock("@/components/workbench/ThemeToggle", () => ({ ThemeToggle: () => <div /> }));
