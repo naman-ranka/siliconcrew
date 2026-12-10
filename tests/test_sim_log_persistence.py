@@ -14,6 +14,23 @@ from src.tools import run_simulation as rs
 from src.tools import sim_manager as sm
 
 
+import shutil as _shutil
+
+import pytest as _pytest
+
+_real_which = _shutil.which
+
+
+@_pytest.fixture(autouse=True)
+def _iverilog_on_path(monkeypatch):
+    """These tests fake rs._compile/_simulate; make the engine resolver see an
+    iverilog so they exercise the Icarus path on hosts without it installed."""
+    monkeypatch.setattr(
+        rs.shutil, "which",
+        lambda name, *a, **k: "/usr/bin/iverilog" if name == "iverilog" else _real_which(name, *a, **k),
+    )
+
+
 COMPILE_STDOUT = "\n".join(f"compile line {i}" for i in range(300))
 RUN_STDOUT = "\n".join(f"run line {i}" for i in range(300)) + "\nTEST PASSED\n"
 
