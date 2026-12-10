@@ -139,7 +139,7 @@ export function Launcher() {
       try {
         if (intent.kind === "create") {
           const sessionId = await performCreate(intent);
-          openSession(router, sessionId, { chat: null, view: intent.posture });
+          openSession(router, sessionId, { chat: null });
         } else if (intent.kind === "openCreate") {
           setCreateGroup(intent.group);
           setCreating(true);
