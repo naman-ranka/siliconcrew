@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { CircuitBoard, Github, Search } from "lucide-react";
+import { CircuitBoard, Github, MessageSquare, Search } from "lucide-react";
+import { useStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { IconTooltip } from "@/components/ui/tooltip";
-import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
+import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
+import { cn } from "@/lib/utils";
 import { Breadcrumb } from "./Breadcrumb";
 import { ThemeToggle } from "./ThemeToggle";
 import { LivePill } from "./LivePill";
@@ -21,7 +23,13 @@ import { McpModal } from "./McpModal";
  */
 export function TopBar() {
   const setPaletteOpen = useWorkbenchUiStore((s) => s.setPaletteOpen);
+  const sessionId = useStore((s) => s.currentSession?.id ?? null);
+  const isStreaming = useStore((s) => s.isStreaming);
+  const { chatOpen, setChatOpen } = useSessionUi(sessionId);
   const [mcpOpen, setMcpOpen] = useState(false);
+  // A turn is streaming but the panel is closed: say so on the button that
+  // opens it (the only place the user would otherwise not see it).
+  const agentLive = isStreaming && !chatOpen;
 
   return (
     <header
@@ -55,9 +63,33 @@ export function TopBar() {
         >
           <Search className="h-3.5 w-3.5" aria-hidden />
           <span className="hidden sm:inline">Commands</span>
-          <kbd className="rounded border border-border bg-surface-2 px-1 py-px font-mono text-[10px] text-muted-foreground">
-            ⌘K
-          </kbd>
+          <Kbd>⌘K</Kbd>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "relative h-7 gap-1.5 px-2 text-xs",
+            chatOpen ? "bg-primary/10 text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"
+          )}
+          onClick={() => setChatOpen(!chatOpen)}
+          disabled={!sessionId}
+          aria-pressed={chatOpen}
+          aria-label={agentLive ? "Agent (working)" : "Agent"}
+          title={agentLive ? "The agent is working — open the panel (⌘I)" : "Toggle the agent panel (⌘I)"}
+          data-testid="topbar-agent"
+        >
+          <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+          <span className="hidden sm:inline">Agent</span>
+          <Kbd>⌘I</Kbd>
+          {agentLive && (
+            <span
+              data-testid="topbar-agent-live"
+              aria-hidden
+              className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-primary animate-pulse-subtle"
+            />
+          )}
         </Button>
 
         <IconTooltip label="Open-source repo">
@@ -81,5 +113,13 @@ export function TopBar() {
 
       <McpModal open={mcpOpen} onOpenChange={setMcpOpen} />
     </header>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="rounded border border-border bg-surface-2 px-1 py-px font-mono text-[10px] text-muted-foreground">
+      {children}
+    </kbd>
   );
 }

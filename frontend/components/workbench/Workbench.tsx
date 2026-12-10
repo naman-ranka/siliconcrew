@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { replaceThreadUrl, sessionUrl } from "@/lib/nav";
@@ -42,9 +42,10 @@ export interface WorkbenchProps {
 /**
  * SiliconCrew Workbench v2 — a pure layout shell.
  *
- * Top bar, then three columns: the file explorer (left), the artifact center
- * over the Activity/Runs dock (center), and the collapsible assistant rail
- * (right). Every surface is prop-less and reads the stores itself; ephemeral
+ * ONE layout. Top bar, then three columns: the file explorer over the Runs
+ * list (left), the artifact center — pinned Results home tab — over the
+ * Activity dock (center), and the agent panel (right, closed by default,
+ * ⌘I). Every surface is prop-less and reads the stores itself; ephemeral
  * overlays (⌘K palette, param modal, quick-open, context menu) mount once at
  * the bottom and render from workbenchUiStore state.
  *
@@ -56,8 +57,8 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
     useStore();
   const router = useRouter();
   const { status: authStatus, enabled: authEnabled, signIn } = useAuth();
-  // The assistant rail is collapsible (per-session, persisted) so the artifact
-  // center gets full width when the user is driving the pipeline themselves.
+  // The agent panel (right): closed by default, ⌘I / the top-bar "Agent"
+  // button toggle it, a `?chat=` link opens it. Per-session, persisted.
   const { chatOpen, setChatOpen } = useSessionUi(currentSession?.id);
   // Honest failure for a dead deep link — never an empty-looking workbench,
   // and never "not found" for a backend that simply did not answer (#93).
@@ -288,24 +289,26 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
             </div>
           </Panel>
 
-          {/* Right — assistant rail (ChatArea brings its own header). */}
+          {/* Right — the agent panel (ChatArea brings its own header). */}
           {chatOpen && (
             <>
               <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
               <Panel defaultSize={26} minSize={20} maxSize={36}>
-                <div className="flex h-full min-h-0 flex-col border-l border-border">
-                  {/* Slim rail strip: just the collapse control (ChatArea's own
-                      header already shows session name + thread switcher). */}
-                  <div className="flex h-7 shrink-0 items-center justify-end border-b border-border bg-surface-1 px-1">
+                <div
+                  className="flex h-full min-h-0 flex-col border-l border-border"
+                  data-testid="agent-panel"
+                >
+                  <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border bg-surface-1 pl-3 pr-1">
+                    <span className="text-xs font-medium">Agent</span>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-6 w-6"
-                      title="Collapse assistant"
-                      aria-label="Collapse assistant"
+                      className="ml-auto h-6 w-6"
+                      title="Close agent (⌘I)"
+                      aria-label="Close agent"
                       onClick={() => setChatOpen(false)}
                     >
-                      <PanelRightClose className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                   <div className="flex-1 min-h-0">
@@ -316,23 +319,6 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
             </>
           )}
         </PanelGroup>
-
-        {/* Collapsed rail — a slim vertical strip that reopens the assistant. */}
-        {!chatOpen && (
-          <button
-            type="button"
-            onClick={() => setChatOpen(true)}
-            title="Open assistant"
-            aria-label="Open assistant"
-            data-testid="assistant-rail-open"
-            className="flex w-9 shrink-0 flex-col items-center gap-2 border-l border-border bg-surface-1 pt-3 text-muted-foreground outline-none transition-colors hover:bg-surface-2 hover:text-primary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/60"
-          >
-            <PanelRightOpen className="h-4 w-4" />
-            <span className="text-[10px] uppercase tracking-wide [writing-mode:vertical-rl]">
-              Assistant
-            </span>
-          </button>
-        )}
       </div>
 
       {/* Global overlays — mounted once, driven by workbenchUiStore state. */}

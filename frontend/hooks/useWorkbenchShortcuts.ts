@@ -8,16 +8,16 @@ import { runCommand } from "@/lib/commands";
 // Workbench v2 global shortcuts (mounted only by Workbench — the `/` Launcher
 // has no global shortcuts). Scopes:
 //   "workbench" — full set: ⌘K command palette · ⌘O session quick-switch ·
-//                 ⌘P quick-open · ⌘J toggle dock · ⌘L lint · ⌘R simulate ·
-//                 ⌘Y synthesize · ⌘E retry-P&R modal
+//                 ⌘P quick-open · ⌘J toggle dock · ⌘I toggle the agent panel ·
+//                 ⌘L lint · ⌘R simulate · ⌘Y synthesize · ⌘E retry-P&R modal
 //   "recovery"  — the deep-link failure screen: ⌘O only.
-// ⌘K/⌘O/⌘P/⌘J work even while typing (they are navigation, not text editing);
+// ⌘K/⌘O/⌘P/⌘J/⌘I work even while typing (navigation, not text editing);
 // the run shortcuts don't, so typing "l" in the chat never lints. ⌘R
 // deliberately shadows browser reload while the IDE workbench is focused.
 
 export type Scope = "workbench" | "recovery";
 
-const ALWAYS_KEYS = new Set(["k", "o", "p", "j"]);
+const ALWAYS_KEYS = new Set(["k", "o", "p", "j", "i"]);
 
 /** Keys each non-IDE scope claims. Everything outside the set falls through to
  *  the browser untouched — the scope must never claim a key whose target it
@@ -68,6 +68,16 @@ export function useWorkbenchShortcuts(scope: Scope = "workbench", enabled: boole
           e.preventDefault();
           ui.setQuickOpenOpen(true);
           return;
+        case "i": {
+          // Toggle the agent panel. stopPropagation too: inside Monaco ⌘I
+          // would otherwise reach the editor (capture phase runs first).
+          if (!session) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const open = ui.perSession[session.id]?.chatOpen ?? emptySessionUi().chatOpen;
+          ui.setChatOpen(session.id, !open);
+          return;
+        }
         case "j": {
           e.preventDefault();
           if (!session) return;
