@@ -76,6 +76,60 @@ describe("FileExplorer", () => {
   });
 });
 
+describe("FileExplorer — internal files hidden by default", () => {
+  const seedRoot = () =>
+    useStore.setState({
+      dirCache: {
+        "": {
+          status: "ready",
+          entries: [
+            { name: "sim_runs", path: "sim_runs", kind: "dir" },
+            { name: "synth_runs", path: "synth_runs", kind: "dir" },
+            { name: "attempt_events.jsonl", path: "attempt_events.jsonl", kind: "file" },
+            { name: "attempt_log.json", path: "attempt_log.json", kind: "file" },
+            { name: "manifest.json", path: "manifest.json", kind: "file" },
+            { name: "report_notes.jsonl", path: "report_notes.jsonl", kind: "file" },
+            { name: "decoder.v", path: "decoder.v", kind: "file" },
+          ],
+          error: null,
+        },
+      } as any,
+    });
+  const INTERNAL = ["attempt_events.jsonl", "attempt_log.json", "manifest.json", "report_notes.jsonl"];
+
+  it("hides the four internal files behind 'N internal files hidden · show'; run dirs stay", async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useWorkbenchUiStore.setState({ perSession: {}, showInternalFiles: false });
+    seedRoot();
+    const hSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const wSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+    render(<FileExplorer />);
+    expect(screen.getByText("decoder.v")).toBeInTheDocument();
+    expect(screen.getByText("sim_runs")).toBeInTheDocument();
+    expect(screen.getByText("synth_runs")).toBeInTheDocument();
+    for (const n of INTERNAL) expect(screen.queryByText(n)).toBeNull();
+    expect(screen.getByText(/4 internal files hidden/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("explorer-internal-toggle"));
+    for (const n of INTERNAL) expect(screen.getByText(n)).toBeInTheDocument();
+    // Global (not per session) and persisted.
+    expect(useWorkbenchUiStore.getState().showInternalFiles).toBe(true);
+    expect(JSON.parse(localStorage.getItem("sc-workbench-ui")!).state.showInternalFiles).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide internal files" }));
+    for (const n of INTERNAL) expect(screen.queryByText(n)).toBeNull();
+    hSpy.mockRestore();
+    wSpy.mockRestore();
+  });
+
+  it("no hint row when the workspace has no internal files", async () => {
+    const { useWorkbenchUiStore } = await import("@/lib/workbenchUiStore");
+    useWorkbenchUiStore.setState({ perSession: {}, showInternalFiles: false });
+    render(<FileExplorer />);
+    expect(screen.queryByTestId("explorer-internal-toggle")).toBeNull();
+  });
+});
+
 describe("BottomDock", () => {
   it("shows Activity/Runs tabs with counts and lists runs on the Runs tab", () => {
     const ev: ActivityEvent = {

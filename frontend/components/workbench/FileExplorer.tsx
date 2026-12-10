@@ -30,6 +30,7 @@ import { openArtifact, artifactKeyForFile } from "@/lib/openArtifact";
 import {
   dirPrefixesForPath,
   flattenTree,
+  isInternalFile,
   isSimTopFile,
   isSynthTopFile,
   runIdForDirEntry,
@@ -40,7 +41,7 @@ import { statusDotClass } from "./runStatus";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IconTooltip } from "@/components/ui/tooltip";
-import type { DesignManifest, FileRole } from "@/types";
+import type { DesignManifest, DirEntry, FileRole } from "@/types";
 
 const ROW_H = 26;
 const INDENT = 12;
@@ -243,8 +244,19 @@ export function FileExplorer() {
 
   const sessionId = currentSession?.id ?? null;
   const { expandedDirs, activeTab, toggleDir } = useSessionUi(sessionId);
+  const showInternalFiles = useWorkbenchUiStore((s) => s.showInternalFiles);
+  const setShowInternalFiles = useWorkbenchUiStore((s) => s.setShowInternalFiles);
 
-  const rows = useMemo(() => flattenTree(dirCache, expandedDirs), [dirCache, expandedDirs]);
+  // The platform's own root files (event log, manifest.json, report notes)
+  // stay out of the tree unless the user asks; a manifest-listed file never
+  // hides. The count is what the toggle row reports.
+  const { rows, internalCount } = useMemo(() => {
+    const listed = new Set((manifest?.files ?? []).map((f) => f.path));
+    const internal = (e: DirEntry) => isInternalFile(e, listed);
+    const internalCount = (dirCache[""]?.entries ?? []).filter(internal).length;
+    const rows = flattenTree(dirCache, expandedDirs, showInternalFiles ? undefined : internal);
+    return { rows, internalCount };
+  }, [dirCache, expandedDirs, showInternalFiles, manifest]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowEls = useRef(new Map<number, HTMLDivElement>());
@@ -760,6 +772,35 @@ export function FileExplorer() {
                   </div>
                 );
               })}
+            </div>
+          )}
+          {!rootLoading && !rootError && internalCount > 0 && (
+            <div className="flex h-[26px] items-center gap-1 px-2 text-[11px] text-muted-foreground">
+              {showInternalFiles ? (
+                <button
+                  type="button"
+                  data-testid="explorer-internal-toggle"
+                  onClick={() => setShowInternalFiles(false)}
+                  className="rounded px-0.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
+                >
+                  Hide internal files
+                </button>
+              ) : (
+                <>
+                  <span>
+                    {internalCount} internal file{internalCount === 1 ? "" : "s"} hidden ·
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="explorer-internal-toggle"
+                    title="The platform's own files: event log, manifest.json, report notes"
+                    onClick={() => setShowInternalFiles(true)}
+                    className="rounded px-0.5 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
+                  >
+                    show
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
