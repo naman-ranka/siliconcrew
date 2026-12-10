@@ -3,6 +3,8 @@ import re
 import subprocess
 from typing import Dict, List
 
+from src.utils.paths import GIT_DIR_REFUSAL, in_git_dir
+
 
 _PATH_RE = re.compile(r"^(?:\+\+\+|---)\s+(?:a/|b/)?([^\t\n\r]+)")
 # git-style rename/copy targets name a file the patch writes, too.
@@ -38,6 +40,8 @@ def _validate_workspace_paths(workspace: str, rel_paths: List[str]) -> Dict[str,
         target = os.path.abspath(os.path.join(w, norm))
         if not target.startswith(w + os.sep) and target != w:
             return {"ok": False, "error": f"Patch path escapes workspace: {rel}"}
+        if in_git_dir(w, target):
+            return {"ok": False, "error": GIT_DIR_REFUSAL}
         try:
             from src.tools.file_ops import refuse_platform_file, refuse_unsafe_name
 
@@ -85,8 +89,16 @@ def _git_env(workspace: str) -> Dict[str, str]:
     # reports would not be the workspace-relative paths it writes.
     env = dict(os.environ)
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(workspace))
-    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+    for k in ("GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(k, None)
+    # The ceiling stops discovery of an ENCLOSING repository, but a workspace
+    # that is itself a repository (self-host attach) would still be found: git
+    # would read its .git/config, and a ``filter.<x>.clean`` named by
+    # .gitattributes EXECUTES during git apply with this backend's environment
+    # (API keys included). GIT_DIR at a path that cannot exist (a child of the
+    # null device, which nothing can create) makes git see no repository at
+    # all; patch application needs none.
+    env["GIT_DIR"] = os.path.join(os.devnull, "none")
     return env
 
 

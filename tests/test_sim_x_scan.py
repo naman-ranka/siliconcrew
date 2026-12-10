@@ -223,7 +223,7 @@ def test_scan_missing_file_is_skipped_not_false(tmp_path):
 
 def _fake_runner(vcd_text=None, status="test_passed"):
     def runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-               platform, sim_profile, pass_marker, timeout, log_path=None):
+               platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         if vcd_text is not None:
             _write(os.path.join(cwd, "dump.vcd"), vcd_text)
         return {

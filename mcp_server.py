@@ -52,6 +52,7 @@ from mcp.types import (
     TextResourceContents,
     ReadResourceResult,
     ToolAnnotations,
+    CallToolResult,
 )
 
 from dotenv import load_dotenv
@@ -67,12 +68,14 @@ from src.tools.wrappers import (
 )
 from src.utils.session_context import SessionContext, session_scope
 from src.utils.session_manager import ActiveSessionNotSaved, SessionManager
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.actor_context import ActorContext, actor_scope, tool_call_scope
 from src.platform_engines.request_scope import resolve_workspace_path, run_in_session
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines import auth as auth_engine
 from src.platform_engines.identity import Action, AuthError, authorize
+from src import mcp_app
 
 load_dotenv()
 
@@ -146,7 +149,9 @@ Every design tool acts in a session. A SiliconCrew session is not this MCP
 connection; it is a workspace on the server holding ONE design block (its RTL,
 testbenches, spec, reports, waveforms and synthesis runs), named by a session
 id. Call `create_session_tool` to start a new design, or `list_sessions_tool`
-to find an existing one. Then pass that id as `session_id` to every other tool
+to find an existing one. On a self-hosted server whose operator allows
+it, `attach_folder` instead makes a folder that already exists on the server's
+machine the session's workspace, used in place. Then pass that id as `session_id` to every other tool
 — the reliable way, and the only safe one when you work on more than one
 design. If you omit `session_id`, the tool uses your active session
 (`set_active_session` chooses it, `get_current_session` reports it), and
@@ -253,11 +258,14 @@ def langchain_to_mcp_schema(langchain_tool) -> Tool:
         properties[SESSION_HANDLE_ARG] = dict(SESSION_HANDLE_SCHEMA)
         input_schema["properties"] = properties
 
+    # MCP Apps: a tool that produces or inspects a run points at the workspace
+    # view (src/mcp_app). Inert metadata for a client without the extension.
     return Tool(
         name=langchain_tool.name,
         description=langchain_tool.description or f"Execute {langchain_tool.name}",
         inputSchema=input_schema,
         annotations=tool_annotations(langchain_tool.name),
+        _meta=mcp_app.design_tool_meta(langchain_tool.name),
     )
 
 
@@ -277,7 +285,7 @@ class RTLDesignMCPServer:
         base_dir = os.path.dirname(os.path.abspath(__file__))
         workspace_dir = os.environ.get("RTL_WORKSPACE") or os.path.join(base_dir, "workspace")
         workspace_dir = os.path.abspath(workspace_dir)
-        _data_dir = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+        _data_dir = data_dir()
         os.makedirs(_data_dir, exist_ok=True)
         db_path = os.path.join(_data_dir, "state.db")
         
@@ -478,6 +486,10 @@ class RTLDesignMCPServer:
             return resolve_workspace_path(
                 session_id, fallback=self.session_manager.get_workspace_path
             )
+        except AttachedFolderMissing:
+            # An attached folder that is gone must be reported, never papered
+            # over with the empty placeholder path (self-host attach, L6).
+            raise
         except Exception:
             return self.session_manager.get_workspace_path(session_id)
 
@@ -515,6 +527,9 @@ class RTLDesignMCPServer:
             return self.workspace_path(session_id)
         try:
             return materialize(session_id)
+        except AttachedFolderMissing as exc:
+            # Self-host attach: the folder is gone. Say so; retrying won't help.
+            raise ValueError(str(exc)) from exc
         except Exception as exc:
             # Honest, but without the store's internals (bucket names, keys).
             print(f"Warning: resource hydration failed for {session_id}: {exc!r}", file=sys.stderr)
@@ -565,7 +580,7 @@ class RTLDesignMCPServer:
 
         async def on_call_tool(ctx: ServerRequestContext, params) -> CallToolResult:
             with _bind_request(ctx):
-                if params.name not in TOOL_REGISTRY:
+                if params.name not in TOOL_REGISTRY and params.name not in mcp_app.VIEW_TOOL_NAMES:
                     # A protocol error, not a tool failure: the name is not one
                     # tools/list ever advertised.
                     raise MCPError(INVALID_PARAMS, f"Unknown tool: {params.name}")
@@ -581,6 +596,10 @@ class RTLDesignMCPServer:
                         content=[TextContent(type="text", text=f"Error executing {params.name}: {exc}")],
                         is_error=True,
                     )
+                if isinstance(content, CallToolResult):
+                    # MCP Apps: a view tool's structured payload, or a
+                    # view-opening result carrying its session in _meta.
+                    return content
                 return CallToolResult(content=list(content))
 
         async def on_list_prompts(ctx: ServerRequestContext, params) -> ListPromptsResult:
@@ -632,6 +651,9 @@ class RTLDesignMCPServer:
         Expose sessions and workspace artifacts as browsable resources.
         """
         resources = [
+            # MCP Apps: the workspace view's ui:// page. Hosts find it through
+            # the tools' _meta; listing it too keeps it enumerable for audit.
+            mcp_app.view_resource_listing(),
             Resource(
                 uri="rtl://sessions",
                 name="Available Sessions",
@@ -686,7 +708,11 @@ class RTLDesignMCPServer:
         Read the content of a resource (session info, files, etc.)
         """
         import json
-        
+
+        if uri == mcp_app.WORKSPACE_VIEW_URI:
+            # A static page, the same for every caller: no session, no scope.
+            return ReadResourceResult(contents=[mcp_app.view_resource_contents()])
+
         if uri == "rtl://sessions":
             # List only the sessions in this identity's scope (see _resource_sessions).
             sessions = self._resource_sessions()
@@ -914,9 +940,44 @@ Tools act on this session's workspace; files you create are stored there."""
                 tools_out.append(mcp_tool)
             except Exception as e:
                 print(f"Warning: Could not convert tool {langchain_tool.name}: {e}")
-        
+
+        # MCP Apps: the view's app-only data tools, offered only to a client
+        # that declared it renders views. This is negotiation, not per-process
+        # state: the list is a pure function of what THIS request's client
+        # declared, so it cannot leak between tenants. A plain client never
+        # sees them in its tool list.
+        if self.client_supports_ui():
+            tools_out.extend(mcp_app.view_tools())
+
         return tools_out
-    
+
+    def client_supports_ui(self) -> bool:
+        """Did the client of the current request declare MCP Apps?
+
+        Read per request through ``client_capabilities()``, so it is right in
+        both protocol eras (initialize-time or per-request ``_meta``).
+        """
+        return mcp_app.client_supports_ui(self.client_capabilities())
+
+    async def _call_view_tool(self, name: str, arguments: dict[str, Any], session_id: str):
+        identity = self._current_identity()
+
+        def _run(args):
+            return mcp_app.run_view_tool(name, args, get_workspace_path(), session_id)
+
+        try:
+            text, payload = await run_in_session(
+                session_id,
+                _run,
+                arguments,
+                user_id=auth_engine.scoped_user_id(identity),
+                tier=identity.tier,
+                sync=False,
+            )
+        except mcp_app.ViewToolError as exc:
+            return CallToolResult(content=[TextContent(type="text", text=f"❌ {exc}")], isError=True)
+        return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent=payload)
+
     async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> Sequence[TextContent | ImageContent | EmbeddedResource]:
         """
         Execute a tool and return results.
@@ -1029,6 +1090,16 @@ Tools act on this session's workspace; files you create are stored there."""
             except AuthError as e:
                 return [TextContent(type="text", text=f"❌ {e.message}")]
 
+        # MCP Apps: the workspace view's data reads. They ran every check
+        # above (bound session, handle ownership, hosted ownership) like any
+        # session tool, and run in the same session scope, but they are viewer
+        # reads (the twin of the workbench's REST GETs): no activity event, no
+        # workspace sync. Dispatched whether or not the client declared the
+        # extension, so a host that forwards view calls without declaring it
+        # still works; they are only ADVERTISED to declaring clients.
+        if name in mcp_app.VIEW_TOOL_NAMES:
+            return await self._call_view_tool(name, arguments, active_session)
+
         # Dispatch from the single source of truth (TOOL_REGISTRY, derived from
         # mcp_tools) so every advertised tool is callable — no hand-maintained
         # map to drift out of sync.
@@ -1048,7 +1119,10 @@ Tools act on this session's workspace; files you create are stored there."""
         # vanished on a cold instance or landed on never-synced instance disk
         # (invariants 3 + 9). Cost stated plainly: on a cold hosted session
         # the "started" card appears after hydration, not before.
-        active_workspace = self.workspace_path(active_session)
+        try:
+            active_workspace = self.workspace_path(active_session)
+        except AttachedFolderMissing as exc:
+            return [TextContent(type="text", text=f"❌ {exc}")]
         identity = self._current_identity()
         uid = auth_engine.scoped_user_id(identity)
 
@@ -1153,7 +1227,15 @@ Tools act on this session's workspace; files you create are stored there."""
             if not (mutates and not self.defer_workspace_sync):
                 get_workspace_flusher().mark_dirty(active_session)
 
-            return [TextContent(type="text", text=str(result))]
+            content = [TextContent(type="text", text=str(result))]
+            if mcp_app.opens_workspace_view(name) and self.client_supports_ui():
+                # The view must read the SAME workspace this call acted on, even
+                # when the call omitted session_id and the active pointer moves
+                # before the view's first read. Carried in _meta, which the host
+                # hands to the view and the model never reads; plain clients get
+                # the plain list, unchanged.
+                return CallToolResult(content=content, _meta=mcp_app.result_meta(active_session))
+            return content
 
         except Exception as e:
             if not logged_result["done"]:

@@ -20,7 +20,7 @@ from src.tools import wrappers
 
 def _runner(seen, status="test_passed", failure_type=None, line=None):
     def runner(verilog_files, top_module, cwd, mode, run_id, netlist_file,
-               platform, sim_profile, pass_marker, timeout, log_path=None):
+               platform, sim_profile, pass_marker, timeout, log_path=None, engine="auto"):
         seen.append(timeout)
         return {"status": status, "pass_marker_found": status == "test_passed",
                 "failure_type": failure_type, "first_failure_line": line,

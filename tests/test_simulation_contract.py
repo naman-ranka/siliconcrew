@@ -6,6 +6,23 @@ from src.tools import run_simulation as rs
 from src.tools import sim_manager as sm
 
 
+import shutil as _shutil
+
+import pytest as _pytest
+
+_real_which = _shutil.which
+
+
+@_pytest.fixture(autouse=True)
+def _iverilog_on_path(monkeypatch):
+    """These tests fake rs._compile/_simulate; make the engine resolver see an
+    iverilog so they exercise the Icarus path on hosts without it installed."""
+    monkeypatch.setattr(
+        rs.shutil, "which",
+        lambda name, *a, **k: "/usr/bin/iverilog" if name == "iverilog" else _real_which(name, *a, **k),
+    )
+
+
 def _make_synth_run_with_contract(ws, run_id="synth_0001", platform="sky130hd"):
     """Workspace with an RTL source AND a synth run whose sim_contract points at
     the GATE netlist (workspace-relative). Returns (tb_path, gate_abs, gate_rel)."""

@@ -26,6 +26,8 @@ from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, Tool
 # The checkpointer (sqlite self-host / pooled Postgres hosted) is engine-selected
 # in src/platform_engines/checkpointer.py; api.py imports open_checkpointer below.
 
+from src.utils.vcd_view import VCD_PARSE_CAP as _VCD_PARSE_CAP_DEFAULT, VcdParseError, parse_vcd_payload
+from src.utils.layout_view import render_layout_svg
 from src.agents.architect import (
     MODEL_NODE,
     TOOLS_NODE,
@@ -45,6 +47,7 @@ from src.model_catalog import (
 from src.utils.session_manager import SessionManager
 from src.utils.session_context import SessionContext, set_current_session, session_scope
 from src.utils.paths import is_within
+from src.utils.attached import AttachedFolderMissing, data_dir
 from src.platform_engines.workspace_provider import get_workspace_provider
 from src.platform_engines.workspace_flusher import get_workspace_flusher
 from src.platform_engines.identity import Action, AuthError, Identity
@@ -80,7 +83,7 @@ load_dotenv()
 
 BASE_DIR = os.path.dirname(__file__)
 WORKSPACE_DIR = os.environ.get("RTL_WORKSPACE") or os.path.join(BASE_DIR, "workspace")
-_DATA_DIR = os.environ.get("RTL_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".siliconcrew")
+_DATA_DIR = data_dir()
 os.makedirs(_DATA_DIR, exist_ok=True)
 DB_PATH = os.path.join(_DATA_DIR, "state.db")
 
@@ -218,6 +221,10 @@ class SessionResponse(BaseModel):
     # the only source reachable on hosted list endpoints) then the workspace
     # ``.source_template.json`` file. None for a normal session.
     source_template: Optional[Dict[str, Any]] = None
+    # Self-host attach: the existing folder this session's workspace IS
+    # (absolute). None for a normal session, and always on hosted. Deleting a
+    # session with one only detaches it; the folder is never touched.
+    attached_root: Optional[str] = None
 
 
 def _source_template(
@@ -507,6 +514,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.exception_handler(AttachedFolderMissing)
+async def _attached_folder_missing(request, exc: AttachedFolderMissing):
+    """An attached session whose folder is gone: a plain 409, never a 500 and
+    never a silent fallback to the empty placeholder (self-host attach, L6)."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 # CORS for the Next.js frontend. The browser now talks to the backend directly
 # (cross-origin), so the deployed frontend origin must be allowed. Local dev is
 # always permitted; extra origins come from CORS_ALLOW_ORIGINS (comma-separated)
@@ -753,8 +767,9 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
             # stat is resolved LAZILY: paid only for a legacy row whose stored
             # source_template is empty, never once per session.
             source_template=_source_template(
-                meta, lambda sid=session_id: session_manager.get_workspace_path(sid)
+                meta, lambda sid=session_id, row=meta: session_manager.workspace_path_for_row(sid, row)
             ),
+            attached_root=meta.get("attached_root") or None,
         ))
 
     return result
@@ -1253,7 +1268,12 @@ async def codex_models(identity: Identity = Depends(get_identity)):
 # MODELS ENDPOINT (availability from usable provider keys; tenant-scoped)
 # =============================================================================
 
-_PROVIDER_ENV = {"gemini": "GOOGLE_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_PROVIDER_ENV = {
+    "gemini": "GOOGLE_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "xai": "XAI_API_KEY",
+}
 
 
 def _usable_providers(identity: Identity) -> set:
@@ -1606,8 +1626,9 @@ async def get_session(session_id: str, identity: Identity = Depends(get_identity
         # Store-first (durable row copy; workspace-file fallback) for the
         # forked-from chip. None for a normal session; never hydrates the workspace.
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
@@ -1736,8 +1757,9 @@ async def patch_session(session_id: str, data: SessionPatch, identity: Identity 
         # list + currentSession with this response, so it carries provenance
         # exactly like the single GET / list do (store-first, file fallback).
         source_template=_source_template(
-            meta, session_manager.get_workspace_path(session_id)
+            meta, session_manager.workspace_path_for_row(session_id, meta)
         ),
+        attached_root=meta.get("attached_root") or None,
     )
 
 
@@ -1949,7 +1971,12 @@ async def chat_websocket(websocket: WebSocket, session_id: str):
     # artifact read isn't a cold full download — and F6: off the event loop so a
     # cold hydration doesn't block the accept / other connections.
     _ws_provider = get_workspace_provider()
-    workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    try:
+        workspace = await asyncio.to_thread(_ws_provider.workspace_for, session_id)
+    except AttachedFolderMissing as exc:
+        await websocket.send_json({"type": "error", "error": str(exc), "code": "attached_folder_missing"})
+        await websocket.close()
+        return
 
     # Bind this connection's task to its session/workspace/identity. Each
     # WebSocket runs in its own asyncio task, so this contextvar is task-local
@@ -2878,124 +2905,20 @@ async def get_waveform_data(session_id: str, filename: str, _acl: Optional[str] 
     return JSONResponse(parsed, headers={"Cache-Control": cache_control})
 
 
-# VCDVCD loads the ENTIRE dump into memory and we serialize per-signal
-# transitions to JSON, so an oversized VCD stalls the request thread and blows
-# up the response. Cap BEFORE parsing and return an honest "too large" signal
-# (mirroring workspace_fs.read_smart_file's text cap) — the viewer offers the
-# raw download instead. Sim-tool VCDs are KB-MB; the "open any workspace VCD"
-# feature is what makes a hundreds-of-MB dump reachable.
-VCD_PARSE_CAP = 25_000_000  # 25 MB
+# The parse and its rationale live in src/utils/vcd_view.py (shared with the
+# MCP App view). The cap stays a module attribute here so it can be tuned.
+VCD_PARSE_CAP = _VCD_PARSE_CAP_DEFAULT
 
 
 def _parse_vcd_file(vcd_path: str, filename: str) -> dict:
-    """Parse a VCD into the viewer payload (blocking; run via asyncio.to_thread)."""
+    """Parse a VCD into the viewer payload (blocking; run via asyncio.to_thread).
+
+    The parse lives in ``src.utils.vcd_view`` (shared with the MCP App view);
+    this wrapper keeps the route's HTTP 500 contract and its module-level cap.
+    """
     try:
-        size = os.path.getsize(vcd_path)
-    except OSError:
-        size = 0
-    if size > VCD_PARSE_CAP:
-        # Honest too-large payload: same key shape as the success path so the
-        # viewer can branch on ``tooLarge`` without crashing on missing fields.
-        return {
-            "filename": filename,
-            "tooLarge": True,
-            "size": size,
-            "endtime": None,
-            "timescale": None,
-            "unitSeconds": None,
-            "signalCount": 0,
-            "signals": [],
-        }
-    try:
-        from vcdvcd import VCDVCD
-
-        vcd = VCDVCD(vcd_path)
-        signals = vcd.get_signals()
-        endtime = vcd.endtime
-        # Resolve the VCD time unit so the frontend can place a failure cursor
-        # (which is given in ns) at the right x — VCDs dump in their own ticks
-        # (ps when the TB declares `timescale 1ns/1ps`, otherwise raw).
-        timescale = None
-        unit_seconds = None
-        _UNIT_S = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
-        try:
-            ts = getattr(vcd, "timescale", None)
-            if isinstance(ts, dict):
-                unit = str(ts.get("unit") or "").lower()
-                mag = float(ts.get("magnitude") or 1)
-                if unit in _UNIT_S:
-                    unit_seconds = mag * _UNIT_S[unit]
-                    timescale = f"{int(mag) if mag == int(mag) else mag}{unit}"
-            elif ts:
-                timescale = str(ts)
-        except Exception:
-            timescale = None
-            unit_seconds = None
-
-        # Parse signals, PRESERVING hierarchy (scope path), width, and x/z state
-        # so the viewer can build a scope tree and show unknowns — not the old
-        # leaf-only/collapsed view that lost the dut.* vs tb.* distinction.
-        signal_data = []
-        seen = set()
-        for sig_name in signals[:128]:
-            if sig_name in seen:
-                continue
-            seen.add(sig_name)
-            try:
-                sig = vcd[sig_name]
-                tv = sig.tv
-                width = int(getattr(sig, "size", 1) or 1)
-
-                # full_name like "counter_tb.dut.count[7:0]" → scope/leaf/bus-range
-                base = sig_name.rsplit("[", 1)[0]
-                parts = base.split(".")
-                leaf = parts[-1]
-                scope = ".".join(parts[:-1]) if len(parts) > 1 else ""
-
-                times, values, values_str, x_flags = [], [], [], []
-                for t, v in tv:
-                    times.append(t)
-                    s = str(v).lower()
-                    has_x = ("x" in s) or ("z" in s)
-                    x_flags.append(has_x)
-                    values_str.append(str(v))
-                    try:
-                        cleaned = s.replace("x", "0").replace("z", "0")
-                        values.append(int(cleaned, 2) if cleaned else 0)
-                    except ValueError:
-                        values.append(0)
-
-                signal_data.append({
-                    "name": leaf,
-                    "full_name": sig_name,
-                    "scope": scope,
-                    "width": width,
-                    "isBus": width > 1,
-                    "times": times,
-                    "values": values,
-                    "valuesStr": values_str,
-                    "xFlags": x_flags,
-                })
-            except Exception:
-                continue
-
-        # Stable, hierarchy-aware ordering: by scope depth then name.
-        signal_data.sort(key=lambda s: (s["scope"].count("."), s["scope"], s["name"]))
-
-        return {
-            "filename": filename,
-            "tooLarge": False,
-            "size": size,
-            "endtime": endtime,
-            "timescale": timescale,
-            "unitSeconds": unit_seconds,  # seconds per VCD tick (None/1.0 = unknown)
-            "signalCount": len(signal_data),
-            "signals": signal_data,
-        }
-
-    except ImportError:
-        raise HTTPException(status_code=500, detail="vcdvcd library not installed")
-    except Exception as e:
+        return parse_vcd_payload(vcd_path, filename, cap=VCD_PARSE_CAP)
+    except VcdParseError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -3032,6 +2955,10 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
 
         gds_files = []
         for root, dirs, files in os.walk(workspace):
+            # Run dirs stay (GDS lives in synth_runs); a git checkout's .git,
+            # venvs and node_modules are never walked (self-host attach).
+            dirs[:] = [d for d in dirs
+                       if d not in ("__pycache__", "node_modules") and not d.startswith(".")]
             for f in files:
                 if is_gds_path(f):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)
@@ -3080,40 +3007,7 @@ async def get_layout_svg(session_id: str, filename: str, _acl: Optional[str] = D
             raise HTTPException(status_code=404, detail="Layout not found")
         cache_holder["cc"] = workspace_fs.artifact_cache_control(workspace, gds_path)
 
-        # 1) pre-rendered SVG sidecar
-        sidecar = gds_path + ".svg"
-        if os.path.exists(sidecar):
-            with open(sidecar, "r", encoding="utf-8", errors="ignore") as f:
-                return {"svg": f.read(), "cell_name": os.path.basename(filename), "cached": True}
-
-        # 2) render with gdstk if available
-        try:
-            import gdstk  # type: ignore
-        except Exception:
-            return {"error": "unsupported", "message": "Layout rendering needs gdstk (Phase 2). No pre-rendered SVG found.", "cell_name": ""}
-
-        import tempfile
-
-        try:
-            lib = gdstk.read_gds(gds_path)
-            top = lib.top_level()
-            if not top:
-                return {"error": "render_failed", "message": "No top cell in GDS.", "cell_name": ""}
-            # Render the largest top cell (the real design, not an empty wrapper).
-            cell = max(top, key=lambda c: len(c.get_polygons()))
-            polygon_count = len(cell.get_polygons())
-            if polygon_count > 2_000_000:
-                return {"error": "too_large", "message": "Layout too large to render inline.", "cell_name": cell.name}
-            # gdstk's Cell only exposes write_svg(outfile, ...) (no in-memory svg()).
-            # Render to a temp file, read it back, and return the markup inline.
-            with tempfile.TemporaryDirectory() as tmp:
-                out = os.path.join(tmp, "layout.svg")
-                cell.write_svg(out, scaling=10.0, background="#0b0e14")
-                with open(out, "r", encoding="utf-8", errors="ignore") as f:
-                    svg = f.read()
-            return {"svg": svg, "cell_name": cell.name, "polygon_count": polygon_count}
-        except Exception as e:
-            return {"error": "render_failed", "message": str(e), "cell_name": ""}
+        return render_layout_svg(gds_path, filename)
 
     payload = await asyncio.to_thread(work)
     return JSONResponse(payload, headers={"Cache-Control": cache_holder["cc"]})

@@ -104,6 +104,10 @@ class ToolPolicy:
     disabled_when_bound: bool = False
     attempt_role: "str | None" = None
     attempt_parser: "Callable | None" = None
+    # MCP Apps: this call produces or inspects a run (or the workspace as a
+    # whole), so a client that renders views opens the workspace view focused
+    # on it (src/mcp_app). Presentation only: never changes what the tool does.
+    opens_view: bool = False
 
     def __post_init__(self):
         if not self.category or not self.category.strip():

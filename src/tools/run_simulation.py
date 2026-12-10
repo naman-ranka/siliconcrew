@@ -1,5 +1,7 @@
 import os
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional
@@ -236,6 +238,152 @@ def _asap7_compat_stdcell_files(stdcells: List[str], netlist_path: str,
     return base + [seq_file] + compat
 
 
+# Simulation engines. Icarus is the default and the only gate-level engine:
+# 4-state (x/z are real values, which xDetected / x-blind-pass rely on), fast to
+# compile, and it runs the PDKs' UDP-based stdcell models. Verilator is the
+# escape hatch for SystemVerilog testbenches Icarus refuses ("sorry: ... not
+# supported"): it compiles them, but it is 2-state (x/z never appear) and takes
+# seconds to build instead of milliseconds.
+SIM_ENGINES = ("auto", "iverilog", "verilator")
+
+# iverilog's own words for "valid SystemVerilog I don't implement". Every one of
+# these is a tool limit, not a design error, so it is the one compile failure
+# where trying the other engine is the honest next step.
+_IVERILOG_UNSUPPORTED_RE = re.compile(r"sorry:|not (?:yet )?supported", re.IGNORECASE)
+
+
+def _iverilog_unsupported_line(stderr: str) -> Optional[str]:
+    """First line of an iverilog compile failure that is a tool limitation."""
+    for line in (stderr or "").splitlines():
+        if _IVERILOG_UNSUPPORTED_RE.search(line):
+            return line.strip()
+    return None
+
+
+def _verilator_exe() -> Optional[Dict[str, Any]]:
+    # One discovery rule for lint and sim (Windows MSYS2 verilator_bin included).
+    from src.tools.run_linter import _verilator_command
+
+    return _verilator_command()
+
+
+def _resolve_sim_engine(engine: str, mode: str) -> Dict[str, Any]:
+    """{"engine": "iverilog"|"verilator"} or {"error": msg, "outcome": code}."""
+    engine = (engine or "auto").lower()
+    if engine not in SIM_ENGINES:
+        return {"error": f"Unsupported engine: {engine}. Supported: {', '.join(SIM_ENGINES)}.",
+                "outcome": "compile_failed"}
+    have_iverilog = shutil.which("iverilog") is not None
+    have_verilator = _verilator_exe() is not None
+    if engine == "verilator" and mode == "post_synth":
+        return {"error": ("engine='verilator' cannot run post_synth: gate-level simulation needs "
+                          "4-state x propagation and the PDK's UDP-based stdcell models, and "
+                          "Verilator is 2-state with no UDP support. Use engine='iverilog' "
+                          "(or 'auto') for gate-level runs."),
+                "outcome": "engine_unsupported"}
+    if engine == "auto":
+        if have_iverilog or mode == "post_synth":
+            return {"engine": "iverilog"}
+        if have_verilator:
+            return {"engine": "verilator"}
+        return {"error": "No simulator installed (need iverilog or verilator in PATH).",
+                "outcome": "engine_unavailable"}
+    if engine == "verilator" and not have_verilator:
+        return {"error": "Simulation engine 'verilator' is not installed on this server.",
+                "outcome": "engine_unavailable"}
+    if engine == "iverilog" and not have_iverilog:
+        return {"error": "Simulation engine 'iverilog' is not installed on this server.",
+                "outcome": "engine_unavailable"}
+    return {"engine": engine}
+
+
+def _write_filelist(compile_files: List[str], cwd: str, prefix: str):
+    """(path, None) or (None, error message)."""
+    filelist = None
+    try:
+        fd, filelist = tempfile.mkstemp(prefix=prefix, suffix=".f", dir=cwd, text=True)
+        os.close(fd)
+        with open(filelist, "w", encoding="utf-8") as f:
+            for src in compile_files:
+                # Normalize slashes for portable filelist parsing on Windows.
+                f.write(os.path.abspath(src).replace("\\", "/") + "\n")
+        return filelist, None
+    except Exception as exc:
+        _remove_quietly(filelist)
+        return None, f"Failed to prepare compile file list: {exc}"
+
+
+def _remove_quietly(path: Optional[str]) -> None:
+    if path:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+
+
+def _kill_group(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _run_compile_cmd(cmd: List[str], cwd: str, timeout: int, filelist: Optional[str],
+                     env_extra: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    # Own process group: a Verilator build is a tree (verilator -> make -> g++
+    # jobs). subprocess.run's timeout kills only the direct child, which would
+    # leave the compilers running and writing into the run dir after we have
+    # already reported "timed out". On timeout the whole group goes.
+    popen_kwargs: Dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc: Optional[subprocess.Popen] = None
+    try:
+        # Sandboxed: `include / $readmem paths are user-controlled (see sandbox.py).
+        proc = subprocess.Popen(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd, env_extra),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                stdin=subprocess.DEVNULL, **popen_kwargs)
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=10)
+        except Exception:
+            stdout, stderr = "", ""
+        return {
+            "returncode": -1,
+            "stdout": _as_text(stdout),
+            "stderr": _join_lines(_as_text(stderr), f"Compilation timed out after {timeout}s."),
+            "command": " ".join(cmd),
+        }
+    except Exception as exc:
+        _kill_group(proc)
+        return {
+            "returncode": -1,
+            "stdout": "",
+            "stderr": f"Compilation execution error: {exc}",
+            "command": " ".join(cmd),
+        }
+    finally:
+        _remove_quietly(filelist)
+    return {
+        "returncode": proc.returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "command": " ".join(cmd),
+    }
+
+
 def _compile(
     compile_files: List[str],
     output_executable: str,
@@ -247,26 +395,10 @@ def _compile(
     include_args: List[str] = []
     for inc in include_dirs:
         include_args.extend(["-I", inc])
-    filelist = None
-    try:
-        fd, filelist = tempfile.mkstemp(prefix="iverilog_", suffix=".f", dir=cwd, text=True)
-        os.close(fd)
-        with open(filelist, "w", encoding="utf-8") as f:
-            for src in compile_files:
-                # Normalize slashes for portable filelist parsing on Windows.
-                f.write(os.path.abspath(src).replace("\\", "/") + "\n")
-    except Exception as exc:
-        if filelist:
-            try:
-                os.remove(filelist)
-            except Exception:
-                pass
-        return {
-            "returncode": -1,
-            "stdout": "",
-            "stderr": f"Failed to prepare compile file list: {exc}",
-            "command": "iverilog (filelist generation)",
-        }
+    filelist, err = _write_filelist(compile_files, cwd, "iverilog_")
+    if err:
+        return {"returncode": -1, "stdout": "", "stderr": err,
+                "command": "iverilog (filelist generation)"}
 
     # -s pins the simulation root. Without it iverilog elaborates EVERY
     # un-instantiated module as a root — with two testbenches in the workspace
@@ -291,46 +423,62 @@ def _compile(
     # iverilog's parser rejects outright (e.g. `|=>`) stay a syntax error; this
     # flag only covers what iverilog parses but can't elaborate.
     cmd = ["iverilog", "-g2012", "-gsupported-assertions"] + include_args + top_args + ["-o", output_executable, "-f", filelist]
-    try:
-        # Sandboxed: `include / $readmem paths are user-controlled (see sandbox.py).
-        proc = subprocess.run(wrap_argv(cmd, cwd), cwd=cwd, env=untrusted_env(cwd), capture_output=True,
-                              text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        if filelist:
-            try:
-                os.remove(filelist)
-            except Exception:
-                pass
-        return {
-            "returncode": -1,
-            "stdout": "",
-            "stderr": "Compilation timed out.",
-            "command": " ".join(cmd),
-        }
-    except Exception as exc:
-        if filelist:
-            try:
-                os.remove(filelist)
-            except Exception:
-                pass
-        return {
-            "returncode": -1,
-            "stdout": "",
-            "stderr": f"Compilation execution error: {exc}",
-            "command": " ".join(cmd),
-        }
-    if filelist:
-        try:
-            os.remove(filelist)
-        except Exception:
-            pass
+    return _run_compile_cmd(cmd, cwd, timeout, filelist)
 
-    return {
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-        "command": " ".join(cmd),
-    }
+
+VERILATOR_MDIR = "obj_dir"
+
+
+def verilator_executable(cwd: str, top_module: str) -> str:
+    return os.path.join(cwd, VERILATOR_MDIR, f"V{top_module or 'sim'}")
+
+
+def _compile_verilator(
+    compile_files: List[str],
+    cwd: str,
+    timeout: int,
+    top_module: str = "",
+) -> Dict[str, Any]:
+    """Build a self-running simulation binary with ``verilator --binary``.
+
+    Flags, each one load-bearing:
+      --assert   Verilator DROPS every assert() without it. A testbench whose
+                 only check is `assert (dut == gold) else $error(...)` then
+                 passes a wrong design silently (measured on the EEE 525 GCN
+                 testbench). Never build without it.
+      --timing   delays, `wait`, `@(...)` and fork/join in the testbench.
+      --trace    $dumpfile/$dumpvars write the VCD the platform reads; without
+                 it they are no-ops and the run has no waveform.
+      -Wno-fatal / -Wno-lint / -Wno-style
+                 a simulation must not refuse a design over lint warnings that
+                 Icarus accepts; linter_tool is where those are reported.
+      --relative-includes, and NO -I per source directory
+                 Verilator treats every -I directory as a module LIBRARY too, so
+                 -I <source dir> would let it silently load a file the caller
+                 left out of the compile set (and outside the run's input
+                 snapshot). `include resolves beside the including file instead,
+                 the same rule linter_tool uses.
+    The build runs make + the C++ compiler inside the same sandbox as iverilog,
+    writing only under <run dir>/obj_dir.
+    """
+    vc = _verilator_exe()
+    if vc is None:
+        return {"returncode": -1, "stdout": "",
+                "stderr": "Simulation engine 'verilator' is not installed on this server.",
+                "command": "verilator"}
+    filelist, err = _write_filelist(compile_files, cwd, "verilator_")
+    if err:
+        return {"returncode": -1, "stdout": "", "stderr": err,
+                "command": "verilator (filelist generation)"}
+    exe = verilator_executable(cwd, top_module)
+    cmd = [vc["exe"], "--binary", "--assert", "--timing", "--trace",
+           "-Wno-fatal", "-Wno-lint", "-Wno-style", "--relative-includes",
+           "-j", "0", "--Mdir", os.path.join(cwd, VERILATOR_MDIR),
+           "-o", os.path.basename(exe)]
+    if top_module:
+        cmd += ["--top-module", top_module]
+    cmd += ["-f", filelist]
+    return _run_compile_cmd(cmd, cwd, timeout, filelist, env_extra=vc.get("env") or None)
 
 
 def _as_text(data: Any) -> str:
@@ -350,8 +498,9 @@ def _join_lines(head: str, tail: str) -> str:
     return f"{head}\n{tail}" if head else tail
 
 
-def _simulate(output_executable: str, cwd: str, timeout: int) -> Dict[str, Any]:
-    cmd = ["vvp", output_executable]
+def _simulate(output_executable: str, cwd: str, timeout: int, engine: str = "iverilog") -> Dict[str, Any]:
+    # A Verilator build IS the simulator: run the binary itself.
+    cmd = [output_executable] if engine == "verilator" else ["vvp", output_executable]
     try:
         # The testbench is user code: $fopen/$fgets/$fwrite reach any path the
         # process can, so vvp runs confined to the workspace with no network and
@@ -380,7 +529,10 @@ def _simulate(output_executable: str, cwd: str, timeout: int) -> Dict[str, Any]:
 # weights.mem for reading."). The memory stays all-X, and a testbench that does
 # not self-check prints its pass marker anyway — so without this the run records
 # test_passed on garbage. A run whose input data never loaded did not pass.
-_READMEM_OPEN_FAIL_RE = re.compile(r"\$readmem[bh]?\s*:\s*Unable to open", re.IGNORECASE)
+# Verilator's form ("%Error: tb.v:4: $readmem file not found") is fatal there,
+# so the run already fails; matching it too gives it the same failure type.
+_READMEM_OPEN_FAIL_RE = re.compile(
+    r"\$readmem[bh]?\s*:\s*Unable to open|\$readmem file not found", re.IGNORECASE)
 
 
 def _data_load_failed(stdout: str, stderr: str) -> bool:
@@ -399,7 +551,7 @@ def _detect_failure_info(status: str, stdout: str, stderr: str) -> Dict[str, Opt
         return None
 
     if status == "compile_failed":
-        return {"failure_type": "compile", "first_failure_line": _first_line(["error", "undefined", "unknown module"]), "first_failure_snippet": None}
+        return {"failure_type": "compile", "first_failure_line": _first_line(["error", "sorry:", "undefined", "unknown module"]), "first_failure_snippet": None}
 
     if _data_load_failed(stdout, stderr):
         return {"failure_type": "data_file_missing", "first_failure_line": _first_line(["unable to open"]), "first_failure_snippet": None}
@@ -433,6 +585,7 @@ def run_simulation(
     max_chars_per_stream: int = 4000,
     workspace: Optional[str] = None,
     log_path: Optional[str] = None,
+    engine: str = "auto",
 ) -> Dict[str, Any]:
     """
     Run RTL or post-synthesis simulation with strict status contract.
@@ -453,6 +606,11 @@ def run_simulation(
     ``log_path``, when given, receives the full compile + run streams (this is
     the only place that holds them un-truncated). Early returns that never
     reach the toolchain write nothing there.
+
+    ``engine`` is ``auto`` (Icarus; for an rtl run whose Icarus compile fails
+    only on a construct Icarus does not support, retry once on Verilator and
+    say so in ``engine_fallback``), ``iverilog`` or ``verilator``. Verilator
+    is refused for post_synth. The result's ``engine`` is what actually ran.
 
     ``pass_marker`` left unset (None/"") resolves to the manifest's
     ``passMarker`` field, then to ``PASS_MARKER_DEFAULT`` — see
@@ -509,6 +667,31 @@ def run_simulation(
             "first_failure_line": f"Unsupported sim_profile: {sim_profile}. Supported: auto, pinned, compat.",
             "first_failure_snippet": None,
         }
+    resolved_engine = _resolve_sim_engine(engine, mode)
+    if "error" in resolved_engine:
+        msg = resolved_engine["error"]
+        return {
+            "status": "compile_failed",
+            "compile_returncode": -1,
+            "sim_returncode": None,
+            "pass_marker_found": False,
+            "stdout_tail": "",
+            "stderr_tail": msg,
+            "log_truncated": False,
+            "unresolved_cells": [],
+            "success": False,
+            "mode": mode,
+            "outcome": resolved_engine["outcome"],
+            "recovery": None,
+            "engine": None,
+            "engine_fallback": None,
+            "failure_type": "compile",
+            "first_failure_line": msg,
+            "first_failure_snippet": None,
+        }
+    used_engine = resolved_engine["engine"]
+    requested_engine = (engine or "auto").lower()
+    engine_fallback: Optional[Dict[str, Any]] = None
     effective_sim_profile = sim_profile
     # Honest echo of what post-synth resolution actually picked (invariant #4:
     # no hidden magic). None for rtl mode.
@@ -647,8 +830,36 @@ def run_simulation(
                 if selected:
                     compile_files = compile_files[: len(tb_files) + 1] + selected
 
-    output_exec = os.path.join(cwd, f"{top_module}.out")
-    comp = _compile(compile_files=compile_files, output_executable=output_exec, cwd=cwd, timeout=timeout, top_module=top_module)
+    if used_engine == "verilator":
+        output_exec = verilator_executable(cwd, top_module)
+        comp = _compile_verilator(compile_files=compile_files, cwd=cwd, timeout=timeout, top_module=top_module)
+    else:
+        output_exec = os.path.join(cwd, f"{top_module}.out")
+        comp = _compile(compile_files=compile_files, output_executable=output_exec, cwd=cwd, timeout=timeout, top_module=top_module)
+
+    if comp["returncode"] != 0 and used_engine == "iverilog" and mode == "rtl":
+        unsupported = _iverilog_unsupported_line(comp.get("stderr", ""))
+        if unsupported and requested_engine == "auto" and _verilator_exe() is not None:
+            # Icarus refused valid SystemVerilog it does not implement. Verilator
+            # compiles it; run there and record why, so the switch is never silent.
+            engine_fallback = {
+                "from": "iverilog", "to": "verilator", "reason": unsupported,
+                "note": ("iverilog does not support a construct in these sources, so this run "
+                         "used Verilator: 2-state (no x/z, so xDetected does not apply), "
+                         "assertions on. Pass engine='iverilog' to see the Icarus errors."),
+            }
+            iverilog_comp = comp
+            output_exec = verilator_executable(cwd, top_module)
+            comp = _compile_verilator(compile_files=compile_files, cwd=cwd, timeout=timeout, top_module=top_module)
+            engine_fallback["iverilog_command"] = iverilog_comp.get("command")
+            used_engine = "verilator"
+        elif unsupported and requested_engine in ("auto", "iverilog"):
+            hint = ("Hint: this is an iverilog limitation, not a design error. "
+                    + ("Rerun with engine='verilator'." if _verilator_exe() is not None
+                       else "Verilator (which supports it) is not installed on this server."))
+            comp["stderr"] = _join_lines(comp.get("stderr") or "", hint)
+
+    engine_fields = {"engine": used_engine, "engine_fallback": engine_fallback}
 
     if comp["returncode"] != 0:
         if log_path:
@@ -678,10 +889,11 @@ def run_simulation(
             "stdcell_bootstrap_result": stdcell_bootstrap_result,
             "compile_command": comp.get("command"),
             "sim_command": None,
+            **engine_fields,
             **_detect_failure_info("compile_failed", comp.get("stdout", ""), comp.get("stderr", "")),
         }
 
-    sim = _simulate(output_executable=output_exec, cwd=cwd, timeout=timeout)
+    sim = _simulate(output_executable=output_exec, cwd=cwd, timeout=timeout, engine=used_engine)
     if log_path:
         _write_full_log(log_path, comp, sim)
     stdout_tail = _tail_text(sim.get("stdout", ""), max_lines_per_stream, max_chars_per_stream)
@@ -724,5 +936,6 @@ def run_simulation(
         "stdcell_bootstrap_result": stdcell_bootstrap_result,
         "compile_command": comp.get("command"),
         "sim_command": sim.get("command"),
+        **engine_fields,
         **_detect_failure_info(status, sim.get("stdout", ""), sim.get("stderr", "")),
     }
