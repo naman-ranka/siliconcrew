@@ -56,6 +56,8 @@ type SortMode = "recent" | "grouped";
 
 /** Example chips on the empty home: a handful, the rest live at /examples. */
 const EMPTY_CHIPS = 4;
+/** Upload Verilog: how many "-N" suffixes to try when the file's name is taken. */
+const UPLOAD_NAME_ATTEMPTS = 20;
 
 /**
  * Home (`/`): open a workspace fast. Search has focus on load; typing filters,
@@ -457,15 +459,45 @@ export function Launcher() {
     if (files.length === 0) return;
     setUploading(true);
     setReplayError(null);
+    const base = files[0].name.replace(/\.[^.]+$/, "");
+    // Workspace names are unique (create answers 409 on a taken name), and a
+    // designer uploading uart.v twice wants a second workspace, not an error:
+    // try base, base-2, base-3 … (bounded).
+    let sessionId: string | null = null;
     try {
-      const base = files[0].name.replace(/\.[^.]+$/, "");
-      const sessionId = await performCreate({ name: base, group: "" });
-      await workbenchApi.uploadFiles(sessionId, files);
-      open(sessionId);
+      for (let n = 1; n <= UPLOAD_NAME_ATTEMPTS && sessionId === null; n++) {
+        try {
+          sessionId = await performCreate({ name: n === 1 ? base : `${base}-${n}`, group: "" });
+        } catch (e) {
+          if ((e as { status?: number }).status !== 409 || n === UPLOAD_NAME_ATTEMPTS) throw e;
+        }
+      }
     } catch (e) {
-      setReplayError(e instanceof Error ? e.message : "Couldn't upload the files.");
+      setReplayError(e instanceof Error ? e.message : "Couldn't create a workspace for the files.");
       setUploading(false);
+      void loadSessions();
+      return;
     }
+    if (sessionId === null) return; // unreachable: the loop either sets it or throws
+    try {
+      await workbenchApi.uploadFiles(sessionId, files);
+    } catch (e) {
+      // The workspace exists — open it anyway and say exactly what failed,
+      // rather than leaving an orphan the user never sees.
+      const detail = e instanceof Error ? e.message : null;
+      useStore.getState().pushToast(
+        {
+          kind: "error",
+          title: `Created workspace "${sessionId}", but uploading ${
+            files.length === 1 ? files[0].name : `${files.length} files`
+          } failed. Upload them again from the file explorer.`,
+          detail: detail ?? undefined,
+        },
+        0
+      );
+    }
+    void loadSessions();
+    open(sessionId);
   };
 
   const toggleSection = (key: string) =>

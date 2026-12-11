@@ -303,3 +303,68 @@ describe("Home — empty state", () => {
     expect(screen.queryByTestId("example-chips")).not.toBeInTheDocument();
   });
 });
+
+describe("Home — Upload Verilog", () => {
+  const conflict = () => Object.assign(new Error("Session already exists"), { status: 409 });
+  const pick = (names: string[]) => {
+    const files = names.map((n) => new File(["module m; endmodule\n"], n));
+    fireEvent.change(screen.getByTestId("upload-verilog-input"), { target: { files } });
+  };
+  let createSession: ReturnType<typeof vi.fn>;
+  let pushToast: ReturnType<typeof vi.fn>;
+  let uploadFiles: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    const api = await import("@/lib/api");
+    uploadFiles = api.workbenchApi.uploadFiles as unknown as ReturnType<typeof vi.fn>;
+    uploadFiles.mockReset().mockResolvedValue({});
+    createSession = vi.fn();
+    pushToast = vi.fn();
+    storeState = { ...BASE, createSession, pushToast, defaultModel: "m", models: [] };
+  });
+
+  it("retries a taken name with -2, -3 … and opens the new workspace", async () => {
+    createSession
+      .mockRejectedValueOnce(conflict())
+      .mockRejectedValueOnce(conflict())
+      .mockImplementation(async (name: string) => session(name, "2026-12-01T00:00:00Z"));
+    render(<Launcher />);
+    pick(["uart.v"]);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/uart_3"));
+    expect(createSession.mock.calls.map((c) => c[0])).toEqual(["uart", "uart_2", "uart_3"]);
+    expect(uploadFiles).toHaveBeenCalledWith("uart_3", expect.any(Array));
+    expect(BASE.loadSessions).toHaveBeenCalled();
+  });
+
+  it("gives up after a bounded number of names and says so", async () => {
+    createSession.mockRejectedValue(conflict());
+    render(<Launcher />);
+    pick(["uart.v"]);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Session already exists"));
+    expect(createSession).toHaveBeenCalledTimes(20);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("a non-409 create failure is not retried", async () => {
+    createSession.mockRejectedValue(Object.assign(new Error("quota"), { status: 429 }));
+    render(<Launcher />);
+    pick(["uart.v"]);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("quota"));
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the created workspace anyway when the upload fails, with an honest toast", async () => {
+    createSession.mockImplementation(async (name: string) => session(name, "2026-12-01T00:00:00Z"));
+    uploadFiles.mockRejectedValue(new Error("Upload failed: disk full"));
+    render(<Launcher />);
+    pick(["uart.v", "uart_tb.v"]);
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/w/uart"));
+    expect(pushToast).toHaveBeenCalledTimes(1);
+    const [toast] = pushToast.mock.calls[0];
+    expect(toast.kind).toBe("error");
+    expect(toast.title).toContain('Created workspace "uart"');
+    expect(toast.title).toContain("uploading 2 files failed");
+    expect(toast.detail).toBe("Upload failed: disk full");
+    expect(BASE.loadSessions).toHaveBeenCalled();
+  });
+});
