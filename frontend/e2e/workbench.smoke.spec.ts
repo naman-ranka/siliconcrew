@@ -597,20 +597,27 @@ const openPalette = async (page: Page) => {
   await expect(page.getByPlaceholder("Run a command…")).toBeVisible();
 };
 
-test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrome", async ({ page }) => {
+test("one layout boots from the snapshot — tree + runs, Results home, Activity dock, agent closed", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
 
   await expect(page.getByTestId("workbench-v2")).toBeVisible();
-  // Left rail: real tree from the snapshot rootDir, with a role badge.
-  await expect(page.getByText("alu.v")).toBeVisible();
-  await expect(page.getByText("cpu_tb.v")).toBeVisible();
-  // Center: honest empty state — nothing is pre-declared.
-  await expect(page.getByText("Nothing open")).toBeVisible();
-  // Dock: both surfaces present.
+  // Left column: real tree from the snapshot rootDir, the Runs list under it.
+  await expect(page.getByRole("tree").getByText("alu.v")).toBeVisible();
+  await expect(page.getByRole("tree").getByText("cpu_tb.v")).toBeVisible();
+  await expect(page.getByTestId("runs-section")).toBeVisible();
+  // Center: the workspace opens on its pinned Results tab (the design report).
+  await expect(page.getByTestId("artifact-home-tab")).toHaveText("Results");
+  await expect(page.getByTestId("artifact-home-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("design-report")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Nothing open")).toHaveCount(0);
+  // Dock: Activity only.
   const dock = page.getByTestId("bottom-dock");
   await expect(dock.getByRole("button", { name: /Activity/ })).toBeVisible();
-  await expect(dock.getByRole("button", { name: /Runs/ })).toBeVisible();
+  await expect(dock.getByRole("button", { name: /^Runs/ })).toHaveCount(0);
+  // The agent panel rests closed; the top bar offers it.
+  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+  await expect(page.getByTestId("topbar-agent")).toContainText("⌘I");
   // The v1 pipeline spine is gone.
   await expect(page.locator("[data-stage]")).toHaveCount(0);
   await page.screenshot({ path: "e2e-artifacts/wb2-shell.png", fullPage: true });
@@ -619,7 +626,7 @@ test("v2 shell boots from the snapshot — tree, dock, empty center, no v1 chrom
 test("palette flow: lint → sim (fail) → waveform → synth → run report → design report", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // ⌘K → Lint (manifest defaults, no modal). The toast names the engine the
   // backend resolved (auto → iverilog in the mock).
@@ -634,8 +641,7 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
   await openPalette(page);
   await page.getByRole("option", { name: /^Simulate/ }).click();
   await expect(page.getByText(/Simulation failed/)).toBeVisible();
-  const dock = page.getByTestId("bottom-dock");
-  await dock.getByRole("button", { name: /Runs/ }).click();
+  const dock = page.getByTestId("runs-section");
   await expect(dock.getByText("sim_0001")).toBeVisible();
   // Anchor on the status chip — the run-reason line also mentions 240ns, so a
   // bare /240ns/ is ambiguous under strict mode.
@@ -670,9 +676,10 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
   await expect(result.getByText("WNS")).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/wb2-report.png", fullPage: true });
 
-  // The design report: one row per check naming its run, stale rows say why,
-  // a 'none' verdict reads "no verdict", and a record opens from its row.
-  await dock.getByTestId("runs-open-design-report").click();
+  // The design report (the Results home tab): one row per check naming its
+  // run, stale rows say why, a 'none' verdict reads "no verdict", and a
+  // record opens from its row.
+  await page.getByTestId("artifact-home-tab").click();
   const design = page.getByTestId("design-report");
   await expect(design.getByText("alu.v changed")).toBeVisible({ timeout: 10_000 });
   await expect(design.getByText("no verdict: ORFS clamps a positive WNS to 0")).toBeVisible();
@@ -694,7 +701,7 @@ test("palette flow: lint → sim (fail) → waveform → synth → run report �
 test("sim options: TB combobox suggests manifest testbenches; POST carries simTop", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // ⌘K → gear on Simulate opens the param modal instead of running.
   await openPalette(page);
@@ -719,18 +726,16 @@ test("sim options: TB combobox suggests manifest testbenches; POST carries simTo
   ]);
   expect(req.postDataJSON()).toMatchObject({ simTop: "cpu_tb", mode: "rtl" });
 
-  // The mock echoes simTop into run.top; the run lands in the Runs panel.
-  const dock = page.getByTestId("bottom-dock");
-  await dock.getByRole("button", { name: /Runs/ }).click();
-  await expect(dock.getByText("sim_0001")).toBeVisible();
+  // The mock echoes simTop into run.top; the run lands in the Runs list.
+  await expect(page.getByTestId("runs-section").getByText("sim_0001")).toBeVisible();
 });
 
 test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
-  await page.getByText("alu.v").click();
+  await page.getByText("alu.v", { exact: true }).click();
   // Tab appears; content loads via the smart-file endpoint (Monaco may fall
   // back to the plain renderer if its CDN is unreachable — content either way).
   await expect(page.getByRole("tab", { name: /alu\.v/ })).toBeVisible();
@@ -739,9 +744,9 @@ test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
   await expect(page.getByText("real content")).toBeVisible({ timeout: 15_000 });
 
   // Opening the same file again focuses the existing tab, not a duplicate.
-  await page.getByText("cpu_tb.v").first().click();
+  await page.getByText("cpu_tb.v", { exact: true }).first().click();
   await expect(page.getByRole("tab", { name: /cpu_tb\.v/ })).toBeVisible();
-  await page.getByText("alu.v").first().click();
+  await page.getByText("alu.v", { exact: true }).first().click();
   await expect(page.getByRole("tab", { name: /alu\.v/ })).toHaveCount(1);
 
   await page.screenshot({ path: "e2e-artifacts/wb2-code.png", fullPage: true });
@@ -750,12 +755,15 @@ test("file tree → code tab: open, focus-if-open, close", async ({ page }) => {
 test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+p");
   const input = page.getByPlaceholder("Open artifact…");
   await expect(input).toBeVisible();
   await input.fill("cpu_tb");
+  // Wait for the filtered row before Enter: the path index loads async, and
+  // an Enter that lands mid-refilter selects nothing.
+  await expect(page.getByRole("option", { name: /cpu_tb\.v/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("tab", { name: /cpu_tb\.v/ })).toBeVisible();
 });
@@ -765,7 +773,7 @@ test("quick open (⌘P) opens an artifact by fuzzy name", async ({ page }) => {
 test("quick switch (⌘O): current session, detail pane, empty state, esc closes", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+o");
   const qs = page.getByTestId("quick-switch");
@@ -776,11 +784,11 @@ test("quick switch (⌘O): current session, detail pane, empty state, esc closes
   await expect(row).toBeVisible();
   await expect(row.getByText("current")).toBeVisible();
 
-  // Detail pane: shell buttons (stored default = IDE) and the
-  // jump-to-chat list, hydrated lazily (debounced threadsApi.list).
+  // Detail pane: one Open (one layout) and the jump-to-chat list, hydrated
+  // lazily (debounced threadsApi.list).
   const detail = qs.getByTestId("qs-detail");
-  await expect(detail.getByRole("button", { name: "Open in IDE" })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Open in Chat" })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Open in Chat" })).toHaveCount(0);
   await expect(detail.getByText("Chat 1")).toBeVisible();
 
   // Nonsense query → honest empty state (and the detail pane goes blank).
@@ -791,86 +799,50 @@ test("quick switch (⌘O): current session, detail pane, empty state, esc closes
   await expect(qs).toHaveCount(0);
 });
 
-// Wave 8: the agent-first shell (`?view=agent`) — prompt + view only
-// (revision 3), Codex-style resting state: header + conversation. The nav
-// rail is a closed-by-default overlay (☰/⌘O); the artifact panel is an
-// animated split whose home tab is the Runs/Files Index. NO command palette
-// (⌘K falls through); the mode toggle routes back to the IDE with the dock.
-test("agent shell: header + Index panel + nav rail, no ⌘K palette, file→tab, toggle → IDE", async ({ page }) => {
+// One layout (bench-ui PR 2): the agent is a right panel, closed by default;
+// ⌘I toggles it; an old `?view=agent` bookmark opens it once and the param is
+// dropped from the URL; ⌥L lints (the run keys moved off ⌘L/⌘R/⌘Y).
+test("agent panel: ?view=agent opens it and drops view; ⌘I toggles; ⌥L lints", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo?view=agent");
 
-  await expect(page.getByTestId("workbench-agent")).toBeVisible();
-  // Center: the conversation (composer enabled for the selected session).
-  await expect(page.getByPlaceholder("Describe your RTL design requirements...")).toBeVisible();
-
-  // Header carries the chrome; the old fixed sidebar is gone. The panel
-  // rests CLOSED (resting state = header + conversation, locked decision).
-  const header = page.getByTestId("agent-header");
-  await expect(header.getByTestId("agent-session-button")).toBeVisible();
-  await expect(page.getByTestId("agent-sidebar")).toHaveCount(0);
-  const panel = page.getByTestId("agent-artifacts-panel");
-  await expect(panel).toHaveAttribute("data-open", "false");
-
-  // The chip opens the panel on the Index home = Runs + Files.
-  await page.getByTestId("agent-artifacts-chip").click();
-  await expect(panel).toHaveAttribute("data-open", "true");
-  await expect(panel.getByTestId("agent-runs-section")).toBeVisible();
-  await expect(panel.getByTestId("agent-files-section")).toBeVisible();
-  await expect(page.getByTestId("agent-file-alu.v")).toBeVisible();
-  await expect(page.getByTestId("agent-file-cpu_tb.v")).toBeVisible();
-
-  // ⌘K must NOT open a palette here (prompt + view only).
-  await page.keyboard.press("ControlOrMeta+k");
-  await expect(page.getByPlaceholder("Run a command…")).toHaveCount(0);
-
-  // Index file click → a code tab opens; "Back to index" returns home.
-  await page.getByTestId("agent-file-alu.v").click();
-  await expect(panel.getByRole("tab", { name: /alu\.v/ })).toBeVisible();
-  // String matcher: Monaco renders spaces as &nbsp; (see the file-tree test).
-  await expect(panel.getByText("real content")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("artifact-back-to-index").click();
-  await expect(panel.getByTestId("artifact-index")).toBeVisible();
-
-  // Esc dismisses the panel (width-0 keep-alive, still mounted); the chip
-  // brings it back.
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveAttribute("data-open", "false");
-  await page.getByTestId("agent-artifacts-chip").click();
-  await expect(panel).toHaveAttribute("data-open", "true");
-
-  // ☰ opens the nav rail overlay: sessions + nested chats; Esc closes it
-  // WITHOUT also closing the artifact panel (consumed Esc).
-  await page.getByTestId("agent-rail-toggle").click();
-  const rail = page.getByTestId("agent-nav-rail");
-  await expect(rail).toHaveAttribute("data-open", "true");
-  await expect(rail.getByTestId("rail-session-demo")).toBeVisible();
-  await expect(rail.getByTestId("rail-new-session")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(rail).toHaveAttribute("data-open", "false");
-  await expect(panel).toHaveAttribute("data-open", "true");
-  await page.screenshot({ path: "e2e-artifacts/wb2-agent-shell.png", fullPage: true });
-
-  // Mode toggle → ?view=ide with the full IDE chrome (dock) — same session.
-  await page.getByTestId("mode-toggle-ide").click();
-  await page.waitForURL((u) => u.searchParams.get("view") === "ide");
   await expect(page.getByTestId("workbench-v2")).toBeVisible();
+  await expect(page.getByTestId("agent-panel")).toBeVisible();
+  await expect(page.getByPlaceholder("Describe your RTL design requirements...")).toBeVisible();
+  await page.waitForURL((u) => !u.searchParams.has("view"));
+  // Same layout as always: Results home + tree + Activity dock.
+  await expect(page.getByTestId("artifact-home-tab")).toBeVisible();
   await expect(page.getByTestId("bottom-dock")).toBeVisible();
+
+  // ⌘I closes and reopens the panel — from the page and from inside the
+  // composer (navigation keys work while typing).
+  await page.getByTestId("artifact-home-tab").click();
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(page.getByTestId("agent-panel")).toBeVisible();
+  await page.getByPlaceholder("Describe your RTL design requirements...").click();
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+
+  // ⌥L lints with the manifest defaults (focus outside any text field).
+  await page.getByTestId("artifact-home-tab").click();
+  await page.keyboard.press("Alt+KeyL");
+  await expect(page.getByText(/Lint passed \(iverilog\)/)).toBeVisible();
+  await page.screenshot({ path: "e2e-artifacts/wb2-one-layout.png", fullPage: true });
 });
 
 test("command surface: browse → Metrics → live payload → invoke → inline result", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
-  await expect(page.getByText("alu.v")).toBeVisible();
+  await expect(page.getByText("alu.v", { exact: true })).toBeVisible();
 
   // The Metrics run_id param needs a synth run — dispatch Synthesize first,
   // exactly like the palette flow test does.
   await openPalette(page);
   await page.getByRole("option", { name: /^Synthesize/ }).click();
   await expect(page.getByText(/Synthesis dispatched/)).toBeVisible();
-  const dock = page.getByTestId("bottom-dock");
-  await dock.getByRole("button", { name: /Runs/ }).click();
-  await expect(dock.getByText("synth_0001")).toBeVisible();
+  await expect(page.getByTestId("runs-section").getByText("synth_0001")).toBeVisible();
 
   // ⌘K → "All commands…" opens the command surface.
   await openPalette(page);

@@ -14,10 +14,6 @@ import { performCreate } from "./createSessionAction";
 export interface CreateSessionModalProps {
   /** Pre-filled group NAME (opened from a group's "+ Add"). */
   presetGroup?: string | null;
-  /** @deprecated Ignored: there is one workbench layout, so no "Start in"
-   * choice. Kept only so the NavRail caller compiles until it is deleted with
-   * the posture split (plans/bench-ui.md PR 2). */
-  defaultStartIn?: unknown;
   onClose: () => void;
 }
 
