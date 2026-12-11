@@ -977,12 +977,10 @@ export function CommandSurface() {
     }
   };
 
-  // W5/A22: an explicit user gesture — open the dock's Runs tab (expanding a
-  // collapsed dock) and close the Surface. Never automatic (invariant 4).
+  // W5/A22: an explicit user gesture — reveal the Runs list (expanding it
+  // if collapsed) and close the Surface. Never automatic (invariant 4).
   const viewInRuns = () => {
-    const ui = useWorkbenchUiStore.getState();
-    ui.setDockTab(currentSession.id, "runs");
-    ui.setDockCollapsed(currentSession.id, false);
+    useWorkbenchUiStore.getState().revealRuns(currentSession.id);
     setOpen(false);
   };
 

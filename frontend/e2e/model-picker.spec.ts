@@ -73,6 +73,8 @@ function installMocks(page: import("@playwright/test").Page) {
 test("model picker: grouped popover, unavailable greyed, switch model", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
+  // The agent panel is closed by default (one layout): open it.
+  await page.getByTestId("topbar-agent").click();
 
   // The picker button shows the current model (the session's default thread model).
   const picker = page.getByRole("button", { name: /Change model/i });

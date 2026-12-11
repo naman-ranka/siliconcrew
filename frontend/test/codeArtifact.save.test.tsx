@@ -88,3 +88,43 @@ describe("CodeArtifact save feedback (F8)", () => {
     expect(screen.getAllByText("permission denied").length).toBeGreaterThan(0);
   });
 });
+
+describe("CodeArtifact unsaved-edit guard", () => {
+  const unloadIsBlocked = () => {
+    const ev = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+
+  it("blocks a reload only while the buffer is dirty", async () => {
+    seed(() => Promise.resolve());
+    render(<CodeArtifact path={PATH} />);
+    expect(unloadIsBlocked()).toBe(false);
+    fireEvent.change(screen.getByLabelText("Code editor"), {
+      target: { value: BODY + "\n// edit" },
+    });
+    await waitFor(() => expect(unloadIsBlocked()).toBe(true));
+  });
+});
+
+import { renderHook, act } from "@testing-library/react";
+import { useAgeTick } from "@/hooks/useAgeTick";
+
+describe("useAgeTick", () => {
+  it("re-renders on the interval so relative ages do not freeze", () => {
+    vi.useFakeTimers();
+    let renders = 0;
+    renderHook(() => {
+      renders += 1;
+      useAgeTick(1000);
+    });
+    const before = renders;
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+    expect(renders).toBeGreaterThanOrEqual(before + 3);
+    vi.useRealTimers();
+  });
+});

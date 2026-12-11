@@ -32,7 +32,9 @@ export interface FlatNode {
  */
 export function flattenTree(
   dirCache: Record<string, DirSliceLike | undefined>,
-  expandedDirs: string[]
+  expandedDirs: string[],
+  /** Entries to leave out (see isInternalFile). */
+  hide?: (entry: DirEntry) => boolean
 ): FlatNode[] {
   const expanded = new Set(expandedDirs);
   const out: FlatNode[] = [];
@@ -41,6 +43,7 @@ export function flattenTree(
     const slice = dirCache[dirPath];
     if (!slice) return;
     for (const entry of slice.entries) {
+      if (hide?.(entry)) continue;
       const isExpandedDir = entry.kind === "dir" && expanded.has(entry.path);
       if (!isExpandedDir) {
         out.push({ entry, depth, expanded: false, loading: false });
@@ -64,6 +67,31 @@ export function flattenTree(
 
   walk("", 0);
   return out;
+}
+
+/** Files the platform writes for itself at the workspace root: the event
+ *  log and its summary, the manifest file, the report notes. The explorer
+ *  hides them by default behind "N internal files hidden · show". Run dirs
+ *  (sim_runs/, synth_runs/) are NOT internal: they are the designer's
+ *  results and always show. */
+export const INTERNAL_FILES: ReadonlySet<string> = new Set([
+  "attempt_events.jsonl",
+  "attempt_log.json",
+  "manifest.json",
+  "report_notes.jsonl",
+]);
+
+/**
+ * Whether the explorer hides this entry by default: one of INTERNAL_FILES at
+ * the workspace root, and never a file the manifest lists. (Dotfiles need no
+ * rule here — the dir listing never returns them; src/api/workspace_fs.py
+ * `_excluded`.) Hidden ≠ removed: "show" lists them, and ⌘P and run/activity
+ * links open them regardless (they never read the tree).
+ */
+export function isInternalFile(entry: DirEntry, manifestPaths: ReadonlySet<string>): boolean {
+  if (entry.kind !== "file" || entry.path.includes("/")) return false;
+  if (manifestPaths.has(entry.path)) return false;
+  return INTERNAL_FILES.has(entry.name);
 }
 
 const RUN_DIR_RE = /^(sim_runs|synth_runs)\/((sim|synth)_\d+)$/;

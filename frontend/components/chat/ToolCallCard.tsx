@@ -27,6 +27,7 @@ import { parseArtifactKey } from "@/lib/artifactKeys";
 import { openArtifact } from "@/lib/openArtifact";
 import { prettifyToolName } from "@/lib/commandSurface";
 import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
+import { artifactAvailability } from "@/lib/runArtifacts";
 import type { ArtifactKind, RunReport, ToolCall, ToolResult } from "@/types";
 import { verdictMeta } from "@/components/workbench/report/format";
 
@@ -65,13 +66,31 @@ const KIND_OPEN_LABEL: Record<ArtifactKind, string> = {
 };
 
 /** "Open <kind> →" — a tool call whose result maps to an artifact gets a
- *  one-click route into the SINGLE open-artifact model (both shells): the
- *  IDE opens a center tab; the agent shell's panel wrapper auto-expands. */
+ *  one-click route into the SINGLE open-artifact model: it opens (or
+ *  focuses) a center tab. */
 export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
+  const runs = useStore((s) => s.runs);
   const parsed = parseArtifactKey(artifactKey);
   if (!parsed || !sessionId) return null;
   const Icon = KIND_ICON[parsed.kind];
+  // A run whose waveform/layout is known not to exist (no VCD recorded, an
+  // example bundle without binaries) gets a visibly disabled chip with the
+  // reason, never a button into "No waveform" / "File not found".
+  const availability = artifactAvailability(artifactKey, runs);
+  if (!availability.available) {
+    return (
+      <span
+        data-testid="tool-open-artifact-unavailable"
+        title={availability.reason}
+        aria-disabled="true"
+        className="mt-1.5 ml-5 inline-flex h-6 cursor-not-allowed items-center gap-1.5 rounded px-2 text-[11px] text-muted-foreground/50"
+      >
+        <Icon className="h-3 w-3" aria-hidden />
+        {availability.reason}
+      </span>
+    );
+  }
   return (
     <button
       type="button"

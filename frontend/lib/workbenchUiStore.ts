@@ -4,8 +4,9 @@ import { persist, createJSONStorage } from "zustand/middleware";
 
 // Workbench v2 UI-chrome store — SEPARATE from the data store (lib/store.ts) so
 // pure view state (open tabs, dock layout, expanded dirs) survives reloads via
-// localStorage without ever persisting data-layer caches. Only `perSession` is
-// persisted (partialize); everything else is ephemeral per page load.
+// localStorage without ever persisting data-layer caches. Only `perSession`,
+// `lastSessionId` and `showInternalFiles` are persisted (partialize);
+// everything else is ephemeral per page load.
 
 export interface SessionUiState {
   // Artifact keys (lib/artifactKeys.ts) open in the center tab strip.
@@ -13,19 +14,13 @@ export interface SessionUiState {
   activeTab: string | null;
   unreadRunIds: string[];
   expandedDirs: string[];
-  dockTab: "activity" | "runs";
+  /** The bottom dock (Activity) is collapsed to its header bar. */
   dockCollapsed: boolean;
+  /** The Runs list (left column, under the Explorer) is collapsed to its
+   *  header. Optional-field pattern: absent = expanded. */
+  runsCollapsed?: boolean;
+  /** The agent panel (right). Closed by default; ⌘I toggles. */
   chatOpen: boolean;
-  /** Agent-shell right panel (ArtifactCenter wrapper) open/collapsed (S4). */
-  artifactsOpen: boolean;
-  /** Agent-shell artifact panel width toggle (Wave 8): false = normal split,
-   * true = wide. Optional-field pattern (like `shell`) — absent means false,
-   * and pre-Wave-8 persisted state needs no migration. */
-  artifactsWide?: boolean;
-  /** Preferred shell posture ("Open in Chat" vs "Open in IDE") — a viewing
-   * preference, so it lives client-side. Absent = never chosen; "ide" stays
-   * the fallback everywhere ("Open in Chat" opens the agent shell, S4). */
-  shell?: "agent" | "ide";
 }
 
 // Pre-VCD-viewer tabs opened a `.vcd` as `code:<path>` (Monaco). VCDs now
@@ -39,26 +34,48 @@ function migrateVcdTabKey(key: string): string {
   return key;
 }
 
-/** persist v1 → v2: remap stale `code:*.vcd` tab keys to `wavefile:*`.
- * Defensive (never throws): a throwing migrate makes persist drop all saved
- * tabs, so every shape is guarded. Exported for direct testing. */
+/** The design report used to open as its own `report` tab; it is now the
+ *  pinned Results home tab (activeTab === null), so the key never lives in
+ *  openTabs. */
+export const RESULTS_KEY = "report";
+
+/** persist migrations, chained (never throws: a throwing migrate makes
+ * persist drop all saved tabs, so every shape is guarded):
+ *   v1 → v2: remap stale `code:*.vcd` tab keys to `wavefile:*`.
+ *   v2 → v3 (one layout): drop the posture fields (`shell`, `artifactsOpen`,
+ *     `artifactsWide`) and `dockTab`; strip the `report` key from openTabs
+ *     (Results is the home tab now); reset every session's `chatOpen` to
+ *     false so the new closed-by-default agent panel applies once to all.
+ * Exported for direct testing. */
 export function migrateWorkbenchUi(persisted: unknown, version: number): unknown {
-  const state = persisted as { perSession?: Record<string, SessionUiState> } | null;
-  if (!state || version >= 2 || !state.perSession) return state;
-  const perSession: Record<string, SessionUiState> = {};
-  for (const [sid, ui] of Object.entries(state.perSession)) {
-    if (!ui || !Array.isArray(ui.openTabs)) {
-      perSession[sid] = ui;
+  const state = persisted as { perSession?: Record<string, unknown> } | null;
+  if (!state || version >= 3 || !state.perSession || typeof state.perSession !== "object") {
+    return state;
+  }
+  const perSession: Record<string, unknown> = {};
+  for (const [sid, raw] of Object.entries(state.perSession)) {
+    if (!raw || typeof raw !== "object") {
+      perSession[sid] = raw;
       continue;
     }
-    const seen = new Set<string>();
-    const openTabs = ui.openTabs
-      .map(migrateVcdTabKey)
-      .filter((k) => (seen.has(k) ? false : (seen.add(k), true)));
+    const ui = { ...(raw as Record<string, unknown>) };
+    for (const gone of ["shell", "artifactsOpen", "artifactsWide", "dockTab"]) delete ui[gone];
+    let openTabs = Array.isArray(ui.openTabs) ? (ui.openTabs as string[]) : null;
+    let activeTab = (ui.activeTab ?? null) as string | null;
+    if (openTabs && version < 2) {
+      const seen = new Set<string>();
+      openTabs = openTabs
+        .map(migrateVcdTabKey)
+        .filter((k) => (seen.has(k) ? false : (seen.add(k), true)));
+      activeTab = activeTab ? migrateVcdTabKey(activeTab) : activeTab;
+    }
+    if (openTabs) openTabs = openTabs.filter((k) => k !== RESULTS_KEY);
+    if (activeTab === RESULTS_KEY) activeTab = null;
     perSession[sid] = {
       ...ui,
-      openTabs,
-      activeTab: ui.activeTab ? migrateVcdTabKey(ui.activeTab) : ui.activeTab,
+      ...(openTabs ? { openTabs } : {}),
+      activeTab,
+      chatOpen: false,
     };
   }
   return { ...state, perSession };
@@ -70,12 +87,10 @@ export function emptySessionUi(): SessionUiState {
     activeTab: null,
     unreadRunIds: [],
     expandedDirs: [],
-    dockTab: "activity",
     dockCollapsed: false,
-    chatOpen: true,
-    // Wave 8: the agent shell's resting state is header + conversation —
-    // the artifact panel opens on demand (chip, ⌘P, openArtifact reveal).
-    artifactsOpen: false,
+    // One layout: the agent is a right panel, closed until ⌘I / the top-bar
+    // button / a `?chat=` link opens it.
+    chatOpen: false,
   };
 }
 
@@ -94,14 +109,16 @@ interface WorkbenchUiState {
   // page when a session loads successfully; the legacy /workbench shim
   // redirects here (S1).
   lastSessionId: string | null;
+  // Persisted (partialize), global — a preference about the explorer, not
+  // about one workspace: show the platform's internal files
+  // (lib/fileTree.ts INTERNAL_FILES) in the tree.
+  showInternalFiles: boolean;
 
   // Ephemeral (never persisted).
   paletteOpen: boolean;
   quickOpenOpen: boolean;
   /** ⌘O session quick-switch overlay (S3). */
   quickSwitchOpen: boolean;
-  /** Agent-shell left nav rail overlay (Wave 8; ⌘O in the agent posture). */
-  navRailOpen: boolean;
   commandModal: string | null;
   commandSurfaceOpen: boolean;
   // Tab key to flash (attention pulse) — set by openTab, cleared by clearFlash.
@@ -125,17 +142,19 @@ interface WorkbenchUiState {
   markUnread: (sessionId: string, runId: string) => void;
   clearUnread: (sessionId: string, runId: string) => void;
   toggleDir: (sessionId: string, path: string) => void;
-  setDockTab: (sessionId: string, tab: "activity" | "runs") => void;
   setDockCollapsed: (sessionId: string, collapsed: boolean) => void;
+  setRunsCollapsed: (sessionId: string, collapsed: boolean) => void;
+  /** Expand the Runs list (left column) — the one way any surface "goes to
+   *  the runs" (palette, live pill, Command Surface). */
+  revealRuns: (sessionId: string) => void;
+  /** Expand the Activity dock — the one way any surface "goes to activity". */
+  revealActivity: (sessionId: string) => void;
   setChatOpen: (sessionId: string, open: boolean) => void;
-  setArtifactsOpen: (sessionId: string, open: boolean) => void;
-  setArtifactsWide: (sessionId: string, wide: boolean) => void;
-  setShell: (sessionId: string, shell: "agent" | "ide") => void;
+  setShowInternalFiles: (show: boolean) => void;
   setLastSessionId: (sessionId: string | null) => void;
   setPaletteOpen: (open: boolean) => void;
   setQuickOpenOpen: (open: boolean) => void;
   setQuickSwitchOpen: (open: boolean) => void;
-  setNavRailOpen: (open: boolean) => void;
   setCommandModal: (id: string | null) => void;
   setCommandSurfaceOpen: (open: boolean) => void;
   setContextMenu: (menu: ContextMenuState | null) => void;
@@ -162,12 +181,12 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
       return {
         perSession: {},
         lastSessionId: null,
+        showInternalFiles: false,
 
         paletteOpen: false,
         commandSurfaceOpen: false,
         quickOpenOpen: false,
         quickSwitchOpen: false,
-        navRailOpen: false,
         commandModal: null,
         flashKey: null,
         contextMenu: null,
@@ -176,6 +195,14 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
         uploadRequestDir: null,
 
         openTab: (sessionId, key) => {
+          // The design report IS the pinned Results home tab: opening it
+          // focuses home (activeTab null) instead of a duplicate tab, and the
+          // attention flash targets home (ArtifactCenter reads RESULTS_KEY).
+          if (key === RESULTS_KEY) {
+            updateSession(sessionId, (ui) => ({ ...ui, activeTab: null }));
+            set({ flashKey: RESULTS_KEY });
+            return;
+          }
           updateSession(sessionId, (ui) => ({
             ...ui,
             // Focus if already open, else append.
@@ -229,29 +256,27 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
           }));
         },
 
-        setDockTab: (sessionId, tab) => {
-          updateSession(sessionId, (ui) => ({ ...ui, dockTab: tab }));
-        },
-
         setDockCollapsed: (sessionId, collapsed) => {
           updateSession(sessionId, (ui) => ({ ...ui, dockCollapsed: collapsed }));
+        },
+
+        setRunsCollapsed: (sessionId, collapsed) => {
+          updateSession(sessionId, (ui) => ({ ...ui, runsCollapsed: collapsed }));
+        },
+
+        revealRuns: (sessionId) => {
+          updateSession(sessionId, (ui) => ({ ...ui, runsCollapsed: false }));
+        },
+
+        revealActivity: (sessionId) => {
+          updateSession(sessionId, (ui) => ({ ...ui, dockCollapsed: false }));
         },
 
         setChatOpen: (sessionId, open) => {
           updateSession(sessionId, (ui) => ({ ...ui, chatOpen: open }));
         },
 
-        setArtifactsOpen: (sessionId, open) => {
-          updateSession(sessionId, (ui) => ({ ...ui, artifactsOpen: open }));
-        },
-
-        setArtifactsWide: (sessionId, wide) => {
-          updateSession(sessionId, (ui) => ({ ...ui, artifactsWide: wide }));
-        },
-
-        setShell: (sessionId, shell) => {
-          updateSession(sessionId, (ui) => ({ ...ui, shell }));
-        },
+        setShowInternalFiles: (show) => set({ showInternalFiles: show }),
 
         setLastSessionId: (sessionId) => set({ lastSessionId: sessionId }),
 
@@ -259,7 +284,6 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
         setCommandSurfaceOpen: (open) => set({ commandSurfaceOpen: open }),
         setQuickOpenOpen: (open) => set({ quickOpenOpen: open }),
         setQuickSwitchOpen: (open) => set({ quickSwitchOpen: open }),
-        setNavRailOpen: (open) => set({ navRailOpen: open }),
         setCommandModal: (id) => set({ commandModal: id }),
         setContextMenu: (menu) => set({ contextMenu: menu }),
         setNewFilePrefix: (prefix, kind) =>
@@ -270,17 +294,20 @@ export const useWorkbenchUiStore = create<WorkbenchUiState>()(
     },
     {
       name: "sc-workbench-ui",
-      version: 2,
-      // v1 → v2: remap stale `code:*.vcd` tab keys to `wavefile:*` (see
-      // migrateWorkbenchUi) so an old session no longer shows a .vcd in both
-      // Monaco and the waveform viewer.
+      version: 3,
+      // v1 → v2 (.vcd tab keys) → v3 (one layout); see migrateWorkbenchUi.
       migrate: migrateWorkbenchUi,
       // SSR-safe: on the server `localStorage` doesn't exist — createJSONStorage
       // catches the getter throwing and persist quietly skips hydration.
       storage: createJSONStorage(() => localStorage),
-      // Persist ONLY the per-session chrome + last-opened session id;
-      // palette/menus/flash are ephemeral.
-      partialize: (s) => ({ perSession: s.perSession, lastSessionId: s.lastSessionId }),
+      // Persist ONLY the per-session chrome, the last-opened session id and
+      // the explorer's internal-files preference; palette/menus/flash are
+      // ephemeral.
+      partialize: (s) => ({
+        perSession: s.perSession,
+        lastSessionId: s.lastSessionId,
+        showInternalFiles: s.showInternalFiles,
+      }),
     }
   )
 );
@@ -297,23 +324,20 @@ export function useSessionUi(sessionId: string | null | undefined) {
     const ui = session ?? emptySessionUi();
     return {
       ...ui,
-      // Migration default: sessions persisted before S4 lack artifactsOpen.
-      // Wave 8 flipped the default to CLOSED (resting state = header +
-      // conversation); explicit persisted choices are respected either way.
-      artifactsOpen: ui.artifactsOpen ?? false,
-      artifactsWide: ui.artifactsWide ?? false,
+      runsCollapsed: ui.runsCollapsed ?? false,
       openTab: (key: string) => (sid ? a.openTab(sid, key) : undefined),
       closeTab: (key: string) => (sid ? a.closeTab(sid, key) : undefined),
       setActiveTab: (key: string | null) => (sid ? a.setActiveTab(sid, key) : undefined),
       markUnread: (runId: string) => (sid ? a.markUnread(sid, runId) : undefined),
       clearUnread: (runId: string) => (sid ? a.clearUnread(sid, runId) : undefined),
       toggleDir: (path: string) => (sid ? a.toggleDir(sid, path) : undefined),
-      setDockTab: (tab: "activity" | "runs") => (sid ? a.setDockTab(sid, tab) : undefined),
       setDockCollapsed: (collapsed: boolean) =>
         sid ? a.setDockCollapsed(sid, collapsed) : undefined,
+      setRunsCollapsed: (collapsed: boolean) =>
+        sid ? a.setRunsCollapsed(sid, collapsed) : undefined,
+      revealRuns: () => (sid ? a.revealRuns(sid) : undefined),
+      revealActivity: () => (sid ? a.revealActivity(sid) : undefined),
       setChatOpen: (open: boolean) => (sid ? a.setChatOpen(sid, open) : undefined),
-      setArtifactsOpen: (open: boolean) => (sid ? a.setArtifactsOpen(sid, open) : undefined),
-      setArtifactsWide: (wide: boolean) => (sid ? a.setArtifactsWide(sid, wide) : undefined),
     };
   }, [session, sessionId]);
 }

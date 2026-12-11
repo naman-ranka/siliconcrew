@@ -40,6 +40,7 @@ from src.model_catalog import (
     DEFAULT_MODEL,
     PRICING,
     codex_catalog_entries,
+    configured_default_model,
     normalize_model_name,
     model_catalog_entries,
 )
@@ -67,7 +68,7 @@ from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.actor_context import set_actor
 from src.tools.synthesis_manager import get_run_dir, list_synthesis_runs
 from src.tools import manifest as manifest_mod
-from src.api.actions import build_actions_router
+from src.api.actions import build_actions_router, is_gds_path
 from src.api import workspace_fs
 from src.utils import skills as skills_mod
 from src.utils import templates as templates_mod
@@ -774,6 +775,48 @@ async def list_sessions(identity: Identity = Depends(get_identity)):
     return result
 
 
+@app.get("/api/run-facts")
+async def get_run_facts(identity: Identity = Depends(get_identity)):
+    """Home-page facts for each of the caller's workspaces: design top + clock,
+    newest sim run and newest synth run (``src/api/run_facts.py``).
+
+    Owner-scoped (same row query as ``GET /api/sessions``) and STRICTLY
+    read-only: raw file reads only — no reconcile, no manifest write-back, no
+    row materialization. Single path segment, outside ``/api/sessions/``, so it
+    can neither be shadowed by nor shadow a session literally named
+    "run-facts". Cloud workspaces return ``{}`` (reading would mean hydrating
+    every workspace from object storage; the UI shows "—").
+    """
+    if get_settings().is_cloud_workspace:
+        return {}
+    uid = _uid(identity)
+    rows = session_manager.list_session_rows(user_id=uid)
+    from src.api.run_facts import run_facts_for_workspace
+    from src.utils.attached import check_resolved_root
+
+    null_facts = {"top": None, "clockNs": None, "lastSim": None, "lastSynth": None}
+
+    def _collect() -> Dict[str, Any]:
+        now = time.time()
+        out: Dict[str, Any] = {}
+        for row in rows:
+            sid = row["session_id"]
+            ws = session_manager.workspace_path_for_row(sid, row)
+            if row.get("attached_root") and ws == row.get("attached_root"):
+                # Same fail-closed re-check every tool runs (L6): a missing
+                # folder, a symlink swap or a narrowed allow-list means we
+                # read nothing from it, never follow it.
+                try:
+                    ws = check_resolved_root(ws, session_manager.base_dir)
+                except Exception:
+                    out[sid] = dict(null_facts)
+                    continue
+            out[sid] = run_facts_for_workspace(ws, now=now)
+        return out
+
+    return await asyncio.to_thread(_collect)
+
+
 @app.post("/api/sessions", response_model=SessionResponse)
 async def create_session(data: SessionCreate, identity: Identity = Depends(require_signed_in)):
     """Create (save) a new session. Requires sign-in (anonymous → use /trial-session)."""
@@ -887,9 +930,17 @@ async def fork_template(template_id: str, identity: Identity = Depends(require_s
     """
     uid = _uid(identity)
     try:
-        session_id = await asyncio.to_thread(
-            templates_mod.fork_from_template, session_manager, template_id, user_id=uid
-        )
+        # The fork's chat starts on a model this user can actually run (the
+        # same default /api/models advertises), not a needs-key literal. The
+        # default is resolved inside the worker thread: on hosted it reads the
+        # key vault synchronously, which must not block the event loop.
+        def work() -> str:
+            return templates_mod.fork_from_template(
+                session_manager, template_id, user_id=uid,
+                model_name=_default_model_for(identity),
+            )
+
+        session_id = await asyncio.to_thread(work)
     except templates_mod.TemplateNotFound:
         raise HTTPException(status_code=404, detail="Template not found")
     except template_source_mod.TemplateStoreUnavailable:
@@ -1305,6 +1356,42 @@ def _free_tier_models() -> set:
     }
 
 
+def _models_with_availability(usable: set) -> list:
+    """The native catalog with per-request availability. Availability is
+    per-MODEL: a provider key (BYOK/env) unlocks the whole provider; the
+    platform key unlocks only the allowlisted free models — never offer a
+    model that would fail at send time."""
+    free = _free_tier_models()
+    return [
+        {
+            **e,
+            "available": e["provider"] in usable or e["id"] in free,
+            "free": e["id"] in free,
+        }
+        for e in model_catalog_entries()
+    ]
+
+
+def _pick_default_model(models: list) -> str:
+    """The default a NEW chat starts on: the configured default when this
+    request can run it; else the first runnable everyday ("balanced") model in
+    catalog order; else the first runnable model. With nothing runnable it
+    stays the configured default (the picker already says no key is set)."""
+    configured = configured_default_model()  # DEFAULT_MODEL env, catalog-checked
+    available = [m for m in models if m.get("available")]
+    if any(m["id"] == configured for m in available):
+        return configured
+    for m in available:
+        if m.get("tier") == "balanced":
+            return m["id"]
+    return available[0]["id"] if available else configured
+
+
+def _default_model_for(identity: Identity) -> str:
+    """``_pick_default_model`` for this caller — what /api/models advertises."""
+    return _pick_default_model(_models_with_availability(_usable_providers(identity)))
+
+
 @app.get("/api/models")
 async def list_models(identity: Identity = Depends(get_identity)):
     """Model registry for the pickers, with per-request availability.
@@ -1316,25 +1403,14 @@ async def list_models(identity: Identity = Depends(get_identity)):
     (the account state lives in the Codex auth endpoints, not here).
     """
     usable = _usable_providers(identity)
-    free = _free_tier_models()
-    # Availability is per-MODEL: a provider key (BYOK/env) unlocks the whole
-    # provider; the platform key unlocks only the allowlisted free models —
-    # never offer a model that would fail at send time.
-    models = [
-        {
-            **e,
-            "available": e["provider"] in usable or e["id"] in free,
-            "free": e["id"] in free,
-        }
-        for e in model_catalog_entries()
-    ]
+    models = _models_with_availability(usable)
     codex_models = [
         {**e, "available": e["provider"] in usable}
         for e in codex_catalog_entries()
     ]
     return {
         "models": models,
-        "default": DEFAULT_MODEL,
+        "default": _pick_default_model(models),
         "codex_models": codex_models,
         "codex_default": CODEX_DEFAULT_MODEL,
     }
@@ -2926,7 +3002,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
             dirs[:] = [d for d in dirs
                        if d not in ("__pycache__", "node_modules") and not d.startswith(".")]
             for f in files:
-                if f.endswith(".gds"):
+                if is_gds_path(f):
                     rel_path = os.path.relpath(os.path.join(root, f), workspace)
                     gds_files.append(rel_path)
 
@@ -2939,7 +3015,7 @@ async def list_layout_files(session_id: str, _acl: Optional[str] = Depends(verif
                     manifest = json.load(mf)
                 for entry in (manifest.get("files") or []):
                     rel = entry.get("path") or ""
-                    if not rel.lower().endswith(".gds"):
+                    if not is_gds_path(rel):
                         continue
                     if not os.path.isfile(os.path.join(workspace, rel.replace("/", os.sep))):
                         missing_binaries.append(rel)

@@ -6,6 +6,32 @@ export interface Project {
 }
 
 // Session types
+/** `GET /api/run-facts` — per-RUN facts for one workspace on the home page.
+ * Read-only raw file reads server-side; null = missing/unreadable. There is
+ * deliberately no workspace-level verdict (invariant 4). */
+export interface WorkspaceRunFacts {
+  /** Design top: newest synth run's top_module, else manifest synthTop. */
+  top: string | null;
+  clockNs: number | null;
+  lastSim: {
+    runId: string;
+    /** Stored status ("passed" | "failed" | "running" | …). */
+    status: string;
+    mode: string | null;
+    createdAt: string | null;
+  } | null;
+  lastSynth: {
+    runId: string;
+    /** Stored status; "unknown" when unreadable or past its ceiling. */
+    status: string;
+    createdAt: string | null;
+    worstSlackNs: number | null;
+    cells: number | null;
+    areaUm2: number | null;
+    powerMw: number | null;
+  } | null;
+}
+
 export interface Session {
   id: string;
   name: string | null;
@@ -488,6 +514,24 @@ export interface RunSummary {
   currentStage?: string | null;
   /** One-line failure/summary reason from the run's auto-checks. */
   checkNotes?: string | null;
+  /** Whether the run's waveform (sim) / layout (synth) exists on disk now —
+   *  computed on read by GET /runs. Absent = unknown (older backend). */
+  waveform?: ArtifactAvailability;
+  layout?: ArtifactAvailability;
+}
+
+/** Why a run's artifact can't be opened (see src/api/actions.py
+ *  `_waveform_availability` / `_layout_availability`). */
+export type ArtifactUnavailableReason =
+  | "not_recorded"
+  | "not_included"
+  | "missing"
+  | "not_fetched"
+  | "not_produced";
+
+export interface ArtifactAvailability {
+  available: boolean;
+  reason: ArtifactUnavailableReason | null;
 }
 
 export interface PpaMetrics {

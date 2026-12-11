@@ -1,7 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { openSession, sessionUrl } from "@/lib/nav";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { openSession, replaceThreadUrl, sessionUrl } from "@/lib/nav";
 
-// S1 URL contract: /w/{sessionId}?chat={threadId}&view=agent|ide, with each
+// S1 URL contract: /w/{sessionId}?chat={threadId} (one layout — no `?view=`), with each
 // path segment encoded individually so project-scoped ids (containing `/`)
 // keep their segment structure.
 describe("sessionUrl", () => {
@@ -13,14 +13,12 @@ describe("sessionUrl", () => {
     expect(sessionUrl("proj a/blk#1")).toBe("/w/proj%20a/blk%231");
   });
 
-  it("appends chat and view query params when given", () => {
-    expect(sessionUrl("demo", { chat: "t2", view: "ide" })).toBe("/w/demo?chat=t2&view=ide");
+  it("appends the chat query param when given", () => {
     expect(sessionUrl("demo", { chat: "t2" })).toBe("/w/demo?chat=t2");
-    expect(sessionUrl("demo", { view: "agent" })).toBe("/w/demo?view=agent");
   });
 
   it("omits empty/null opts entirely", () => {
-    expect(sessionUrl("demo", { chat: null, view: null })).toBe("/w/demo");
+    expect(sessionUrl("demo", { chat: null })).toBe("/w/demo");
   });
 });
 
@@ -29,5 +27,18 @@ describe("openSession", () => {
     const pushed: string[] = [];
     openSession({ push: (href) => void pushed.push(href) }, "demo", { chat: "t1" });
     expect(pushed).toEqual(["/w/demo?chat=t1"]);
+  });
+});
+
+describe("replaceThreadUrl", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("never carries the legacy ?view= param (one layout)", () => {
+    window.history.replaceState(null, "", "/w/demo?view=agent&chat=t1");
+    const replace = vi.fn();
+    replaceThreadUrl({ replace }, "demo", "t2");
+    expect(replace).toHaveBeenCalledWith("/w/demo?chat=t2", { scroll: false });
   });
 });

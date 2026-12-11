@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Clock,
-  Columns2,
   CornerDownRight,
   Folder,
   FolderOpen,
@@ -16,7 +15,7 @@ import {
 import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { threadsApi } from "@/lib/api";
-import { openSession, type ViewMode } from "@/lib/nav";
+import { openSession } from "@/lib/nav";
 import {
   filterSessions,
   flattenSections,
@@ -48,7 +47,6 @@ export function QuickSwitch() {
   const router = useRouter();
   const open = useWorkbenchUiStore((s) => s.quickSwitchOpen);
   const setOpen = useWorkbenchUiStore((s) => s.setQuickSwitchOpen);
-  const perSession = useWorkbenchUiStore((s) => s.perSession);
   const sessions = useStore((s) => s.sessions);
   const projects = useStore((s) => s.projects);
   const currentId = useStore((s) => s.currentSession?.id ?? null);
@@ -103,16 +101,11 @@ export function QuickSwitch() {
     return () => clearTimeout(timer);
   }, [open, highlightedId]);
 
-  // Navigate with the same shell semantics as the Launcher: explicit view
-  // persists the preference; absent view falls back to the stored shell.
-  // S4 resolved: "Open in Chat" genuinely opens the agent shell now; "ide"
-  // stays the fallback when no shell preference is stored.
-  const navigate = (sessionId: string, opts?: { chat?: string | null; view?: ViewMode }) => {
-    const ui = useWorkbenchUiStore.getState();
-    if (opts?.view) ui.setShell(sessionId, opts.view);
-    const view = opts?.view ?? ui.perSession[sessionId]?.shell ?? "ide";
+  // One layout: navigating just opens the workspace; a chat (`?chat=`)
+  // opens the agent panel on it.
+  const navigate = (sessionId: string, opts?: { chat?: string | null }) => {
     setOpen(false);
-    openSession(router, sessionId, { chat: opts?.chat ?? null, view });
+    openSession(router, sessionId, { chat: opts?.chat ?? null });
   };
 
   const newChat = async (sessionId: string) => {
@@ -154,9 +147,6 @@ export function QuickSwitch() {
     groupSwatch(projects.findIndex((p) => p.id === projectId));
   const indexOf = new Map(flat.map((s, i) => [s.id, i]));
   const detailThreads = highlightedId ? threadMap[highlightedId] : undefined;
-  const detailShell: ViewMode = highlighted
-    ? perSession[highlighted.id]?.shell ?? "ide"
-    : "ide";
   const detailGroup = highlighted?.project_id
     ? projects.find((p) => p.id === highlighted.project_id) ?? null
     : null;
@@ -314,31 +304,13 @@ export function QuickSwitch() {
                   </div>
                 </div>
 
-                {/* Shell choice — the stored preference is highlighted. */}
                 <div className="flex gap-2 px-3 pt-2.5">
                   <button
                     type="button"
-                    onClick={() => navigate(highlighted.id, { view: "agent" })}
-                    className={cn(
-                      "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] font-medium",
-                      detailShell === "agent"
-                        ? "border border-primary/30 bg-primary/15 text-primary"
-                        : "bg-surface-2 text-foreground/85 hover:bg-surface-3"
-                    )}
+                    onClick={() => navigate(highlighted.id)}
+                    className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border border-primary/30 bg-primary/15 text-[12px] font-medium text-primary"
                   >
-                    <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Open in Chat
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(highlighted.id, { view: "ide" })}
-                    className={cn(
-                      "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] font-medium",
-                      detailShell === "ide"
-                        ? "border border-primary/30 bg-primary/15 text-primary"
-                        : "bg-surface-2 text-foreground/85 hover:bg-surface-3"
-                    )}
-                  >
-                    <Columns2 className="h-3.5 w-3.5" aria-hidden /> Open in IDE
+                    Open
                   </button>
                 </div>
 
