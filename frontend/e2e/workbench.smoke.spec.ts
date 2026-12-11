@@ -845,7 +845,9 @@ test("agent panel: ?view=agent opens it and drops view; ⌘I toggles; ⌥L lints
   await expect(page.getByTestId("agent-panel")).not.toBeVisible();
   await page.keyboard.press("ControlOrMeta+i");
   await expect(page.getByTestId("agent-panel")).toBeVisible();
-  await composer.click();
+  // Opening hands focus to the composer: typing right after ⌘I lands in the
+  // agent box, never in whatever the editor or dock held before.
+  await expect(composer).toBeFocused();
   await page.keyboard.type("make the fifo 32 deep");
   await page.keyboard.press("ControlOrMeta+i");
   await expect(page.getByTestId("agent-panel")).toHaveAttribute("data-state", "closed");
@@ -859,6 +861,7 @@ test("agent panel: ?view=agent opens it and drops view; ⌘I toggles; ⌥L lints
   await page.keyboard.press("ControlOrMeta+i");
   await expect(page.getByTestId("agent-panel")).toBeVisible();
   await expect(composer).toHaveValue("make the fifo 32 deep");
+  await expect(composer).toBeFocused();
   await page.keyboard.press("ControlOrMeta+i");
   await expect(page.getByTestId("agent-panel")).not.toBeVisible();
 

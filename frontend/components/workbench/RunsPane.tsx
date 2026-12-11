@@ -25,6 +25,7 @@ import type { PpaMetrics, RunSummary } from "@/types";
 import { staleReasonsByRun, formatQuantity } from "./report/format";
 import { RunStaleChip } from "./report/DesignReportView";
 import { CompareDialog } from "./CompareDialog";
+import { useAgeTick } from "@/hooks/useAgeTick";
 
 type KindFilter = "all" | "sim" | "synth";
 const NEXT_KIND: Record<KindFilter, KindFilter> = { all: "sim", sim: "synth", synth: "all" };
@@ -155,6 +156,7 @@ function runFact(r: RunSummary, liveStage: string | null): string {
  * glyphs and pinning on hover. Opening a row opens its primary artifact.
  */
 export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
+  useAgeTick(); // the age column must not freeze at the age it first printed
   const currentSession = useStore((s) => s.currentSession);
   const runs = useStore((s) => s.runs);
   const runsLoading = useStore((s) => s.runsLoading);

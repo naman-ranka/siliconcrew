@@ -157,7 +157,15 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
     if (!panel) return;
     if (chatOpen) {
       if (panel.isCollapsed()) panel.resize(agentSizeRef.current);
-      return;
+      // Opening hands focus to the composer: ⌘I then typing must land in the
+      // agent box, never in the RTL file the editor still held, and a stray
+      // ⌥S must not launch a sim. Next frame: `inert` is lifted by the render
+      // this effect follows, but focus() on a just-uninerted node can no-op.
+      const raf = requestAnimationFrame(() => {
+        const composer = agentBodyRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+        if (composer && !composer.disabled) composer.focus();
+      });
+      return () => cancelAnimationFrame(raf);
     }
     // Closing while the composer (or anything in the panel) has focus: hand
     // focus to the Agent toggle so keyboard input never lands in, or gets
