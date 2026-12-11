@@ -1,0 +1,363 @@
+[
+ {
+  "run": "rtlr_case1",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case1/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case1/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case1/vectors.dat"
+  },
+  "params": {
+   "top": "example",
+   "kind": "sequential, clock `clk`, no reset",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence (there is no reset: outputs must match once the pipeline has been filled).",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": "",
+   "session": "rtlr_case1"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8820
+ },
+ {
+  "run": "rtlr_case2",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case2/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case2/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case2/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case2/base/wrap.v"
+  },
+  "params": {
+   "top": "arithmetic_operations",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "arithmetic_operations_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `arithmetic_operations_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case2"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8821
+ },
+ {
+  "run": "rtlr_case3",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case3/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case3/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case3/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case3/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case3"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8822
+ },
+ {
+  "run": "rtlr_case4",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case4/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case4/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case4/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case4/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case4"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8823
+ },
+ {
+  "run": "rtlr_case7",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case7/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case7/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case7/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case7/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case7"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8824
+ },
+ {
+  "run": "rtlr_case10",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case10/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case10/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case10/vectors.dat"
+  },
+  "params": {
+   "top": "example",
+   "kind": "sequential, clock `clk`, reset `reset`",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (the reset may be asserted at any time, so keep its behaviour, including whether it is synchronous or asynchronous).",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": "",
+   "session": "rtlr_case10"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8825
+ },
+ {
+  "run": "rtlr_case13",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case13/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case13/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case13/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case13/base/wrap.v"
+  },
+  "params": {
+   "top": "mux_tree",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "mux_tree_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `mux_tree_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case13"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8826
+ },
+ {
+  "run": "rtlr_case9",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case9/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case9/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case9/vectors.dat"
+  },
+  "params": {
+   "top": "example",
+   "kind": "sequential, clock `clk`, reset `reset`",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (the reset may be asserted at any time, so keep its behaviour, including whether it is synchronous or asynchronous).",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": "",
+   "session": "rtlr_case9"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8827
+ },
+ {
+  "run": "rtlr_case6",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case6/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case6/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case6/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case6/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case6"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8828
+ },
+ {
+  "run": "rtlr_case11",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case11/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case11/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case11/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case11/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case11"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8829
+ },
+ {
+  "run": "rtlr_case14",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case14/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case14/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case14/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case14/base/wrap.v"
+  },
+  "params": {
+   "top": "mux_tree",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "mux_tree_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `mux_tree_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case14"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8830
+ },
+ {
+  "run": "rtlr_case5",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case5/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case5/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case5/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case5/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case5"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8831
+ },
+ {
+  "run": "rtlr_case8",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case8/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case8/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case8/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case8/base/wrap.v"
+  },
+  "params": {
+   "top": "inefficient_multiplier",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "inefficient_multiplier_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `inefficient_multiplier_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case8"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8832
+ },
+ {
+  "run": "rtlr_case12",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlr/case12/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case12/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/rtl_rewriter/case12/vectors.dat",
+   "wrap.v": "/home/user/research/designs/rtlr/case12/base/wrap.v"
+  },
+  "params": {
+   "top": "example",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with stimulus captured from the original; it must still pass.\n",
+   "objective": "Minimize the post-route standard-cell area of the logic. This is the case's published metric (RTLRewriter and RTLScout reduce Yosys cell count on it). Do not let the critical path grow by more than 10%.",
+   "platform": "asap7",
+   "synth_top": "example_reg",
+   "clock": "3.0",
+   "margin": 4,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `example_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlr_case12"
+  },
+  "budget": 4,
+  "maxturns": 150,
+  "port": 8833
+ }
+]

@@ -1,0 +1,3 @@
+{"design": "fpmul_rtlscout_v21", "exhaustive": "{\"mismatches\": 0, \"first_mismatch\": -1, \"proof\": \"combinational, exhaustive simulation of all 2^32 input pairs (complete)\", \"seconds\": 245.5, \"verdict\": \"equivalent\"}"}
+{"design": "fpmul_sc_agent_area", "exhaustive": "{\"mismatches\": 0, \"first_mismatch\": -1, \"proof\": \"combinational, exhaustive simulation of all 2^32 input pairs (complete)\", \"seconds\": 250.5, \"verdict\": \"equivalent\"}"}
+{"design": "fpmul_sc_agent_delay", "exhaustive": "{\"mismatches\": 0, \"first_mismatch\": -1, \"proof\": \"combinational, exhaustive simulation of all 2^32 input pairs (complete)\", \"seconds\": 198.7, \"verdict\": \"equivalent\"}"}

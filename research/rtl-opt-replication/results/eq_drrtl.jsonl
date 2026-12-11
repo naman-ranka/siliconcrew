@@ -1,0 +1,2 @@
+{"top": "uart_top_design", "design_kind": "sequential", "verdict": "not_equivalent", "proof": "sequential-unbounded (PDR/IC3) from reset", "seconds": 2.0, "log": "/home/user/research/runs/eq2/drrtl_uart_sc_agent/pdr.log", "note": "counterexample trace in pdr"}
+{"design":"uart","variant":"sc_agent","result":{"verdict":"unsupported_formal; random co-simulation 6 seeds x 400k cycles, 0 mismatches on tx and read_data, ~480 tx toggles per seed","proof":"bounded random co-simulation (Icarus), not a proof","self_check":"not_equivalent (latches make SBY model nondeterministic)"}}

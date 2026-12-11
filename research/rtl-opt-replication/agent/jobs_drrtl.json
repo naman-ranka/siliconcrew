@@ -1,0 +1,52 @@
+[
+ {
+  "run": "drrtl_uart",
+  "inputs": {
+   "original.v": "designs/drrtl/uart/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/dr_rtl/uart/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/dr_rtl/uart/vectors.dat"
+  },
+  "params": {
+   "top": "uart_top_design",
+   "kind": "sequential, clock `clk`, reset `rst` (active high)",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (keep the reset behaviour, synchronous or asynchronous, and the latency).",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with random stimulus captured from the original; it must still pass.\n",
+   "objective": "Improve timing at a 0.35 ns clock: make WNS and TNS less negative. This block is from the Dr. RTL benchmark, whose agent scores a rewrite as 0.5 x WNS + 0.35 x TNS + 0.15 x area (each normalized to the original), so timing matters most, but area should not grow much. Keep pipeline depth and latency unchanged (no added registers on input-to-output paths).",
+   "platform": "nangate45",
+   "synth_top": "uart_top_design",
+   "clock": "0.35",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "drrtl_uart"
+  },
+  "budget": 2.0,
+  "maxturns": 80,
+  "port": 8870
+ },
+ {
+  "run": "drrtl_controller",
+  "inputs": {
+   "original.v": "designs/drrtl/controller/base/design.v",
+   "tb.sv": "/tmp/ext/rtlscout/benchmarks/dr_rtl/controller/tb.sv",
+   "vectors.dat": "/tmp/ext/rtlscout/benchmarks/dr_rtl/controller/vectors.dat"
+  },
+  "params": {
+   "top": "control_unit",
+   "kind": "sequential, clock `clk`, reset `rst_n` (active low)",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (keep the reset behaviour, synchronous or asynchronous, and the latency).",
+   "extra_inputs": "- `inputs/tb.sv` + `inputs/vectors.dat`: a self-checking testbench (module `tb`) with random stimulus captured from the original; it must still pass.\n",
+   "objective": "Improve timing at a 0.36 ns clock: make WNS and TNS less negative. This block is from the Dr. RTL benchmark, whose agent scores a rewrite as 0.5 x WNS + 0.35 x TNS + 0.15 x area (each normalized to the original), so timing matters most, but area should not grow much. Keep pipeline depth and latency unchanged (no added registers on input-to-output paths).",
+   "platform": "nangate45",
+   "synth_top": "control_unit",
+   "clock": "0.36",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "drrtl_controller"
+  },
+  "budget": 2.0,
+  "maxturns": 80,
+  "port": 8871
+ }
+]

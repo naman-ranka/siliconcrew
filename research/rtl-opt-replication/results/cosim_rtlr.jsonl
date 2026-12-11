@@ -1,0 +1,7 @@
+{"case":"case2","variant":"rtlrewriter","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case2","variant":"rtlscout_v","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case2","variant":"sc_agent","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case12","variant":"rtlrewriter","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case12","variant":"rtlscout_v","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case2","variant":"rtlscout_s","cosim":{"vectors": 20000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
+{"case":"case2","variant":"rtlscout_s","cosim":{"vectors": 200000, "mismatches": 0, "proof": "random co-simulation (Icarus), not a proof"}}
