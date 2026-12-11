@@ -77,6 +77,11 @@ function chatTurnResetFields() {
 // the heavy hydration runs ONCE even when several fire together (e.g. the
 // double-open, or focus + activity-observer overlapping). Cleared on settle.
 const _inflight = new Map<string, Promise<unknown>>();
+// The in-flight load of the session selectSession is opening (threads →
+// history → workbench). selectSessionById's "already selected" fast path
+// awaits it so no caller proceeds on a half-loaded session.
+let _sessionLoad: { sessionId: string; promise: Promise<void> } | null = null;
+
 function singleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const existing = _inflight.get(key) as Promise<T> | undefined;
   if (existing) return existing;
@@ -964,9 +969,17 @@ export const useStore = create<AppState>((set, get) => ({
       // workbench (manifest + runs + workspace) in ONE snapshot hydration. This
       // is the single load on open — callers no longer follow with loadWorkbench
       // (F4: was a double refresh).
-      await get().loadThreads();
-      await get().loadChatHistory();
-      await get().loadWorkbench();
+      const load = (async () => {
+        await get().loadThreads();
+        await get().loadChatHistory();
+        await get().loadWorkbench();
+      })();
+      _sessionLoad = { sessionId: session.id, promise: load };
+      try {
+        await load;
+      } finally {
+        if (_sessionLoad?.promise === load) _sessionLoad = null;
+      }
     }
   },
 
@@ -1002,7 +1015,14 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
     // Back/forward no-op: already on this session — compare before dispatch.
-    if (get().currentSession?.id === sessionId) return { ok: true as const };
+    // currentSession is set synchronously at the START of selectSession, so a
+    // second caller can land here while the first is still loading; it must
+    // wait for that load, or it would act on an empty runs/threads slice
+    // (e.g. two overlapping Workbench load effects across an auth change).
+    if (get().currentSession?.id === sessionId) {
+      if (_sessionLoad?.sessionId === sessionId) await _sessionLoad.promise.catch(() => {});
+      return { ok: true as const };
+    }
     await get().selectSession(target);
     return { ok: true as const };
   },

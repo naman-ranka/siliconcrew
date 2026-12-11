@@ -23,6 +23,7 @@ import type {
   TemplateDetail,
   SkillsIndex,
   SkillDetail,
+  WorkspaceRunFacts,
 } from "@/types";
 import { authHeader, getAuthToken, recoverAuthExpired } from "./authToken";
 
@@ -226,6 +227,10 @@ export const sessionsApi = {
     apiFetch<{ status: string }>(`/api/sessions/${encodeSessionId(sessionId)}`, {
       method: "DELETE",
     }),
+
+  /** Home-page run facts for every owned workspace, keyed by session id.
+   *  `{}` on cloud workspaces (the UI then shows "—"). */
+  runFacts: () => apiFetch<Record<string, WorkspaceRunFacts>>("/api/run-facts"),
 };
 
 // Templates API (Wave 11) — repo-owned example bundles you can FORK into a
