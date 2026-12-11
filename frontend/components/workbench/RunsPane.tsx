@@ -390,6 +390,16 @@ export function RunsSection() {
   const { runsCollapsed, setRunsCollapsed } = useSessionUi(sid);
   const [kind, setKind] = useState<KindFilter>("all");
   const [compareOpen, setCompareOpen] = useState(false);
+  // Filter + Compare are per-session view state: a session switch resets
+  // them (run ids collide across sessions). Adjusted during render — React's
+  // "state from a changed prop" pattern — so the new session never paints
+  // one frame with the old filter.
+  const [stateSid, setStateSid] = useState(sid);
+  if (stateSid !== sid) {
+    setStateSid(sid);
+    setKind("all");
+    setCompareOpen(false);
+  }
 
   const anyRunning = runs.some((r) => !isTerminal(r.status));
   const comparableCount = runs.filter((r) => r.kind === "synth" && r.ppa).length;

@@ -606,6 +606,21 @@ test("one layout boots from the snapshot — tree + runs, Results home, Activity
   await expect(page.getByRole("tree").getByText("alu.v")).toBeVisible();
   await expect(page.getByRole("tree").getByText("cpu_tb.v")).toBeVisible();
   await expect(page.getByTestId("runs-section")).toBeVisible();
+  // Runs collapse to their header row and back WITHOUT remounting: the kind
+  // filter survives, and the header stays fully visible while collapsed.
+  const runs = page.getByTestId("runs-section");
+  await runs.getByTestId("runs-kind-filter").click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("sim");
+  await runs.getByRole("button", { name: "Collapse runs" }).click();
+  await expect(runs.getByRole("button", { name: "Expand runs" })).toBeVisible();
+  const box = await runs.boundingBox();
+  expect(box && box.height).toBeGreaterThanOrEqual(31);
+  expect(box && box.height).toBeLessThanOrEqual(36);
+  await runs.getByRole("button", { name: "Expand runs" }).click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("sim");
+  await runs.getByTestId("runs-kind-filter").click();
+  await runs.getByTestId("runs-kind-filter").click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("all");
   // Center: the workspace opens on its pinned Results tab (the design report).
   await expect(page.getByTestId("artifact-home-tab")).toHaveText("Results");
   await expect(page.getByTestId("artifact-home-tab")).toHaveAttribute("aria-selected", "true");

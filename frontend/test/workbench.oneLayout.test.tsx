@@ -48,7 +48,19 @@ vi.mock("@/components/chat/ChatArea", async () => {
   };
 });
 vi.mock("@/components/workbench/FileExplorer", () => ({ FileExplorer: stub("explorer") }));
-vi.mock("@/components/workbench/RunsPane", () => ({ RunsSection: stub("runs"), RunsPane: stub("runs") }));
+// RunsSection stub counts its mounts: collapse/expand must not remount it
+// (that resets the kind filter and closes an open Compare dialog).
+const { runsMounts } = vi.hoisted(() => ({ runsMounts: { n: 0 } }));
+vi.mock("@/components/workbench/RunsPane", async () => {
+  const React = await import("react");
+  const RunsSection = () => {
+    React.useEffect(() => {
+      runsMounts.n += 1;
+    }, []);
+    return <div data-testid="stub-runs" />;
+  };
+  return { RunsSection, RunsPane: RunsSection };
+});
 vi.mock("@/components/workbench/ArtifactCenter", () => ({ ArtifactCenter: stub("center") }));
 vi.mock("@/components/workbench/BottomDock", () => ({ BottomDock: stub("dock") }));
 vi.mock("@/components/workbench/CommandSurface", () => ({ CommandSurface: stub("surface") }));
@@ -245,5 +257,56 @@ describe("Top bar: the run commands with their keys", () => {
     expect(screen.getByTestId("topbar-commands")).toHaveTextContent("⌘K");
     fireEvent.click(screen.getByTestId("topbar-sim"));
     expect(runCommand).toHaveBeenCalledWith("sim");
+  });
+});
+
+describe("Workbench: Runs section in the left column", () => {
+  const panelGrow = (id: string) =>
+    Number((document.querySelector(`[data-panel-id="${id}"]`) as HTMLElement).style.flexGrow);
+
+  it("collapse/expand keeps ONE RunsSection mounted and a valid layout in both states", async () => {
+    const warn = vi.spyOn(console, "warn");
+    const error = vi.spyOn(console, "error");
+    try {
+      seed();
+      runsMounts.n = 0;
+      render(<Workbench sessionId="s1" />);
+      await waitFor(() => expect(useStore.getState().currentSession?.id).toBe("s1"));
+      expect(screen.getAllByTestId("stub-runs")).toHaveLength(1);
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(panelGrow("runs")).toBeCloseTo(38, 1);
+
+      act(() => useWorkbenchUiStore.getState().setRunsCollapsed("s1", true));
+      await waitFor(() => expect(panelGrow("runs")).toBeLessThan(12));
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(screen.getAllByTestId("stub-runs")).toHaveLength(1);
+
+      act(() => useWorkbenchUiStore.getState().setRunsCollapsed("s1", false));
+      await waitFor(() => expect(panelGrow("runs")).toBeCloseTo(38, 1));
+      expect(runsMounts.n).toBe(1);
+
+      const layoutComplaints = [...warn.mock.calls, ...error.mock.calls]
+        .map((c) => String(c[0]))
+        .filter((m) => /layout|resize handle|Panel/i.test(m));
+      expect(layoutComplaints).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it("a session that rests collapsed opens with a valid layout", async () => {
+    const warn = vi.spyOn(console, "warn");
+    try {
+      seed();
+      useWorkbenchUiStore.getState().setRunsCollapsed("s1", true);
+      useStore.setState({ currentSession: { id: "s1", name: "s1" } as never });
+      render(<Workbench sessionId="s1" />);
+      await waitFor(() => expect(panelGrow("runs")).toBeLessThan(12));
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(warn.mock.calls.map((c) => String(c[0])).filter((m) => /Invalid layout/.test(m))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -18,6 +18,7 @@ import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { TopBar } from "./TopBar";
@@ -34,6 +35,12 @@ import { QuickOpen } from "./QuickOpen";
 import { QuickSwitch } from "./QuickSwitch";
 import { Toaster } from "./Toaster";
 
+/** Runs list's expanded share of the left column (%). */
+const RUNS_DEFAULT_SIZE = 38;
+/** The collapsed Runs section: its h-8 header row plus the 1px top border. */
+const RUNS_HEADER_PX = 33;
+/** Collapsed share before the column has been measured. */
+const RUNS_HEADER_FALLBACK_PCT = 5;
 /** The agent panel's first-open width (% of the row). */
 const AGENT_DEFAULT_SIZE = 26;
 
@@ -68,7 +75,7 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
   const { status: authStatus, enabled: authEnabled, signIn } = useAuth();
   // The agent panel (right): closed by default, ⌘I / the top-bar "Agent"
   // button toggle it, a `?chat=` link opens it. Per-session, persisted.
-  const { chatOpen, setChatOpen, runsCollapsed } = useSessionUi(currentSession?.id);
+  const { chatOpen, setChatOpen, runsCollapsed, setRunsCollapsed } = useSessionUi(currentSession?.id);
   // Honest failure for a dead deep link — never an empty-looking workbench,
   // and never "not found" for a backend that simply did not answer (#93).
   // Carries the id it is about: the QuickSwitch mounted on the failure screen
@@ -84,6 +91,57 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
   // (session → threads → ?chat= sync), not just the session fetch.
   const [retryNonce, setRetryNonce] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  // One workbench refresh per mount when the session was already selected
+  // (client-side remount); thread-only URL changes must not re-hydrate.
+  const booted = useRef(false);
+
+  // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
+  // user's AI app via MCP): revalidate on focus + poll while a run is active.
+  useWorkbenchSync();
+  // The failure screen below mounts QuickSwitch and nothing else, so it gets
+  // the "recovery" scope: ⌘O works there, and every other key falls through
+  // to the browser (adversarial review — the full scope would have let a run
+  // shortcut simulate the previously-loaded session from an error page).
+  const showingFailure = loadFailure?.sessionId === sessionId;
+  useWorkbenchShortcuts(showingFailure ? "recovery" : "workbench");
+
+  // Runs panel: collapsed = exactly its header row. The group sizes panels in
+  // percent, so the header's pixel height is converted from the measured
+  // column height (until measured, a small fallback).
+  const leftColumnRef = useRef<HTMLDivElement>(null);
+  const runsPanelRef = useRef<ImperativePanelHandle>(null);
+  const runsSizeRef = useRef(RUNS_DEFAULT_SIZE);
+  const [leftColumnPx, setLeftColumnPx] = useState(0);
+  useEffect(() => {
+    const el = leftColumnRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height ?? 0;
+      if (h > 0) setLeftColumnPx(h);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // The column only exists while the layout (not the failure screen) shows.
+  }, [showingFailure]);
+  const runsHeaderPct =
+    leftColumnPx > 0
+      ? Math.min(30, Math.round((RUNS_HEADER_PX / leftColumnPx) * 100 * 100) / 100)
+      : RUNS_HEADER_FALLBACK_PCT;
+  const runsMinSize = Math.max(12, runsHeaderPct + 4);
+  const prevRunsCollapsed = useRef(runsCollapsed);
+  useEffect(() => {
+    if (prevRunsCollapsed.current === runsCollapsed) return;
+    prevRunsCollapsed.current = runsCollapsed;
+    const panel = runsPanelRef.current;
+    if (!panel) return;
+    if (runsCollapsed) {
+      if (!panel.isCollapsed()) panel.collapse();
+    } else if (panel.isCollapsed()) {
+      panel.resize(Math.max(runsSizeRef.current, runsMinSize));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runsCollapsed]);
+
   // Agent panel keep-alive: the layout follows `chatOpen` through the panel's
   // imperative handle; reopening restores the width the user last had.
   const agentPanelRef = useRef<ImperativePanelHandle>(null);
@@ -113,19 +171,6 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
     }
     if (!panel.isCollapsed()) panel.collapse();
   }, [chatOpen]);
-  // One workbench refresh per mount when the session was already selected
-  // (client-side remount); thread-only URL changes must not re-hydrate.
-  const booted = useRef(false);
-
-  // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
-  // user's AI app via MCP): revalidate on focus + poll while a run is active.
-  useWorkbenchSync();
-  // The failure screen below mounts QuickSwitch and nothing else, so it gets
-  // the "recovery" scope: ⌘O works there, and every other key falls through
-  // to the browser (adversarial review — the full scope would have let a run
-  // shortcut simulate the previously-loaded session from an error page).
-  const showingFailure = loadFailure?.sessionId === sessionId;
-  useWorkbenchShortcuts(showingFailure ? "recovery" : "workbench");
 
   // Store follows the URL: session + thread from props, re-run on back/forward
   // (prop changes). Compares before dispatching so URL-sync writes from the
@@ -308,24 +353,54 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
       {/* Content row */}
       <div className="flex flex-1 min-h-0">
         <PanelGroup direction="horizontal" className="flex-1 min-w-0">
-          {/* Left — file explorer over the Runs list (collapsible; collapsed it
-              is just its "Runs N" header under the explorer). */}
+          {/* Left — file explorer over the Runs list. ONE RunsSection mount
+              (collapse/expand must not remount it: that would reset its kind
+              filter and close an open Compare dialog). Collapsed, the runs
+              panel shrinks to just its "Runs N" header — a size measured in
+              pixels and expressed as the percentage the panel group needs —
+              and the split handle is disabled. */}
           <Panel id="left" order={1} defaultSize={19} minSize={14} maxSize={26}>
-            <div className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0">
+            <div
+              ref={leftColumnRef}
+              className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0"
+            >
               <PanelGroup direction="vertical" className="min-h-0 flex-1">
-                <Panel id="explorer" order={1} defaultSize={62} minSize={20}>
+                <Panel
+                  id="explorer"
+                  order={1}
+                  defaultSize={100 - (runsCollapsed ? runsHeaderPct : RUNS_DEFAULT_SIZE)}
+                  minSize={20}
+                >
                   <FileExplorer />
                 </Panel>
-                {!runsCollapsed && (
-                  <>
-                    <PanelResizeHandle className="h-1 bg-border hover:bg-primary transition-colors" />
-                    <Panel id="runs" order={2} defaultSize={38} minSize={12}>
-                      <RunsSection />
-                    </Panel>
-                  </>
-                )}
+                <PanelResizeHandle
+                  disabled={runsCollapsed}
+                  tabIndex={runsCollapsed ? -1 : 0}
+                  className={cn(
+                    "transition-colors",
+                    // Zero-height while collapsed: the header % is of the full column.
+                    runsCollapsed ? "h-0 pointer-events-none" : "h-1 bg-border hover:bg-primary"
+                  )}
+                />
+                <Panel
+                  id="runs"
+                  order={2}
+                  ref={runsPanelRef}
+                  collapsible
+                  collapsedSize={runsHeaderPct}
+                  defaultSize={runsCollapsed ? runsHeaderPct : RUNS_DEFAULT_SIZE}
+                  minSize={runsMinSize}
+                  onResize={(size) => {
+                    if (size > runsHeaderPct + 0.5) runsSizeRef.current = size;
+                  }}
+                  onCollapse={() => {
+                    // Dragged shut: the store follows the layout.
+                    if (!runsCollapsed) setRunsCollapsed(true);
+                  }}
+                >
+                  <RunsSection />
+                </Panel>
               </PanelGroup>
-              {runsCollapsed && <RunsSection />}
             </div>
           </Panel>
 
