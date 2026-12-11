@@ -191,6 +191,8 @@ describe("Workbench: one layout, agent panel", () => {
     const panel = screen.getByTestId("agent-panel");
     expect(panel).toHaveAttribute("inert");
     expect(panel).toHaveAttribute("aria-hidden", "true");
+    // No border while closed: it would leave a visible 1px sliver.
+    expect(panel.className).not.toContain("border-l");
     // The panel is collapsed to zero width (flex-grow 0) in the layout.
     expect((panel.parentElement as HTMLElement).style.flexGrow).toBe("0");
     const handles = container.querySelectorAll<HTMLElement>("[data-panel-resize-handle-id]");

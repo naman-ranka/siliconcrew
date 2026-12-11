@@ -449,7 +449,9 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
             }}
           >
             <div
-              className="flex h-full min-h-0 flex-col border-l border-border"
+              // The border only while open: a 1px border would give the
+              // collapsed panel a 1px sliver (and a non-empty box).
+              className={cn("flex h-full min-h-0 flex-col", chatOpen && "border-l border-border")}
               data-testid="agent-panel"
               data-state={chatOpen ? "open" : "closed"}
               aria-hidden={chatOpen ? undefined : true}
