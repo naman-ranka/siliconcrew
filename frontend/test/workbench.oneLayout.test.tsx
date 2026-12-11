@@ -34,9 +34,33 @@ vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ enabled: false, status: "anonymous", user: null, signIn: vi.fn(), signOut: vi.fn() }),
 }));
 // Surfaces are stubbed: the layout and its wiring are under test.
-vi.mock("@/components/chat/ChatArea", () => ({ ChatArea: stub("chat") }));
+// The chat stub keeps its draft in LOCAL state, exactly like ChatInput: if
+// the panel unmounts, the draft is gone.
+vi.mock("@/components/chat/ChatArea", async () => {
+  const React = await import("react");
+  return {
+    ChatArea: () => {
+      const [draft, setDraft] = React.useState("");
+      return (
+        <textarea data-testid="stub-composer" value={draft} onChange={(e) => setDraft(e.target.value)} />
+      );
+    },
+  };
+});
 vi.mock("@/components/workbench/FileExplorer", () => ({ FileExplorer: stub("explorer") }));
-vi.mock("@/components/workbench/RunsPane", () => ({ RunsSection: stub("runs"), RunsPane: stub("runs") }));
+// RunsSection stub counts its mounts: collapse/expand must not remount it
+// (that resets the kind filter and closes an open Compare dialog).
+const { runsMounts } = vi.hoisted(() => ({ runsMounts: { n: 0 } }));
+vi.mock("@/components/workbench/RunsPane", async () => {
+  const React = await import("react");
+  const RunsSection = () => {
+    React.useEffect(() => {
+      runsMounts.n += 1;
+    }, []);
+    return <div data-testid="stub-runs" />;
+  };
+  return { RunsSection, RunsPane: RunsSection };
+});
 vi.mock("@/components/workbench/ArtifactCenter", () => ({ ArtifactCenter: stub("center") }));
 vi.mock("@/components/workbench/BottomDock", () => ({ BottomDock: stub("dock") }));
 vi.mock("@/components/workbench/CommandSurface", () => ({ CommandSurface: stub("surface") }));
@@ -80,6 +104,18 @@ function seed(threads: { id: string }[] = []) {
   } as never);
 }
 
+// Keep-alive: the agent panel is ALWAYS mounted; closed = width 0 + inert.
+const expectAgentClosed = () => {
+  const panel = screen.getByTestId("agent-panel");
+  expect(panel).toHaveAttribute("data-state", "closed");
+  expect(panel).toHaveAttribute("inert");
+};
+const expectAgentOpen = () => {
+  const panel = screen.getByTestId("agent-panel");
+  expect(panel).toHaveAttribute("data-state", "open");
+  expect(panel).not.toHaveAttribute("inert");
+};
+
 beforeEach(() => {
   localStorage.clear();
   replace.mockClear();
@@ -92,7 +128,7 @@ describe("Workbench: one layout, agent panel", () => {
     render(<Workbench sessionId="s1" />);
     const agent = await screen.findByTestId("topbar-agent");
     await waitFor(() => expect(agent).not.toBeDisabled());
-    expect(screen.queryByTestId("agent-panel")).toBeNull();
+    expectAgentClosed();
     expect(agent).toHaveAttribute("aria-pressed", "false");
     expect(agent).toHaveTextContent("⌘I");
     // The vertical "Assistant" rail is gone.
@@ -101,7 +137,7 @@ describe("Workbench: one layout, agent panel", () => {
     expect(replace).not.toHaveBeenCalled();
 
     fireEvent.click(agent);
-    expect(await screen.findByTestId("agent-panel")).toBeInTheDocument();
+    await waitFor(() => expectAgentOpen());
     expect(agent).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -112,17 +148,67 @@ describe("Workbench: one layout, agent panel", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", metaKey: true, bubbles: true }));
     });
-    expect(await screen.findByTestId("agent-panel")).toBeInTheDocument();
+    await waitFor(() => expectAgentOpen());
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", metaKey: true, bubbles: true }));
     });
-    await waitFor(() => expect(screen.queryByTestId("agent-panel")).toBeNull());
+    await waitFor(() => expectAgentClosed());
+  });
+
+  it("keep-alive: an unsent draft survives ⌘I from the composer, and the X", async () => {
+    seed();
+    render(<Workbench sessionId="s1" />);
+    await waitFor(() => expect(useStore.getState().currentSession?.id).toBe("s1"));
+    fireEvent.click(screen.getByTestId("topbar-agent"));
+    await waitFor(() => expectAgentOpen());
+    const composer = screen.getByTestId("stub-composer") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "make the fifo 32 deep" } });
+    composer.focus();
+    // ⌘I fired from INSIDE the composer (capture phase on window).
+    act(() => {
+      composer.dispatchEvent(new KeyboardEvent("keydown", { key: "i", metaKey: true, bubbles: true }));
+    });
+    await waitFor(() => expectAgentClosed());
+    // Focus left the inert panel for the Agent toggle: keys keep working.
+    expect(document.activeElement).toBe(screen.getByTestId("topbar-agent"));
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", metaKey: true, bubbles: true }));
+    });
+    await waitFor(() => expectAgentOpen());
+    expect((screen.getByTestId("stub-composer") as HTMLTextAreaElement).value).toBe("make the fifo 32 deep");
+    // The panel's own X closes it the same way.
+    fireEvent.click(screen.getByRole("button", { name: "Close agent" }));
+    await waitFor(() => expectAgentClosed());
+    fireEvent.click(screen.getByTestId("topbar-agent"));
+    await waitFor(() => expectAgentOpen());
+    expect((screen.getByTestId("stub-composer") as HTMLTextAreaElement).value).toBe("make the fifo 32 deep");
+  });
+
+  it("closed panel: inert, hidden from AT, and its resize handle is out of the Tab order", async () => {
+    seed();
+    const { container } = render(<Workbench sessionId="s1" />);
+    await waitFor(() => expect(useStore.getState().currentSession?.id).toBe("s1"));
+    const panel = screen.getByTestId("agent-panel");
+    expect(panel).toHaveAttribute("inert");
+    expect(panel).toHaveAttribute("aria-hidden", "true");
+    // No border while closed: it would leave a visible 1px sliver.
+    expect(panel.className).not.toContain("border-l");
+    // The panel is collapsed to zero width (flex-grow 0) in the layout.
+    expect((panel.parentElement as HTMLElement).style.flexGrow).toBe("0");
+    const handles = container.querySelectorAll<HTMLElement>("[data-panel-resize-handle-id]");
+    const agentHandle = handles[handles.length - 1];
+    expect(agentHandle).toHaveAttribute("tabindex", "-1");
+    fireEvent.click(screen.getByTestId("topbar-agent"));
+    await waitFor(() => expectAgentOpen());
+    expect(panel).not.toHaveAttribute("aria-hidden");
+    expect(Number((panel.parentElement as HTMLElement).style.flexGrow)).toBeGreaterThan(0);
+    expect(agentHandle).toHaveAttribute("tabindex", "0");
   });
 
   it("legacy ?view=agent opens the panel once, then drops `view` from the URL", async () => {
     seed();
     render(<Workbench sessionId="s1" legacyView="agent" />);
-    expect(await screen.findByTestId("agent-panel")).toBeInTheDocument();
+    await waitFor(() => expectAgentOpen());
     expect(replace).toHaveBeenCalledWith("/w/s1", { scroll: false });
     expect(useWorkbenchUiStore.getState().perSession.s1.chatOpen).toBe(true);
   });
@@ -131,13 +217,13 @@ describe("Workbench: one layout, agent panel", () => {
     seed();
     render(<Workbench sessionId="s1" legacyView="ide" threadId={null} />);
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/w/s1", { scroll: false }));
-    expect(screen.queryByTestId("agent-panel")).toBeNull();
+    expectAgentClosed();
   });
 
   it("a ?chat= link opens the panel on that chat", async () => {
     seed([{ id: "t1" }]);
     render(<Workbench sessionId="s1" threadId="t1" />);
-    expect(await screen.findByTestId("agent-panel")).toBeInTheDocument();
+    await waitFor(() => expectAgentOpen());
     await waitFor(() => expect(useStore.getState().activeThreadId).toBe("t1"));
   });
 
@@ -173,5 +259,56 @@ describe("Top bar: the run commands with their keys", () => {
     expect(screen.getByTestId("topbar-commands")).toHaveTextContent("⌘K");
     fireEvent.click(screen.getByTestId("topbar-sim"));
     expect(runCommand).toHaveBeenCalledWith("sim");
+  });
+});
+
+describe("Workbench: Runs section in the left column", () => {
+  const panelGrow = (id: string) =>
+    Number((document.querySelector(`[data-panel-id="${id}"]`) as HTMLElement).style.flexGrow);
+
+  it("collapse/expand keeps ONE RunsSection mounted and a valid layout in both states", async () => {
+    const warn = vi.spyOn(console, "warn");
+    const error = vi.spyOn(console, "error");
+    try {
+      seed();
+      runsMounts.n = 0;
+      render(<Workbench sessionId="s1" />);
+      await waitFor(() => expect(useStore.getState().currentSession?.id).toBe("s1"));
+      expect(screen.getAllByTestId("stub-runs")).toHaveLength(1);
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(panelGrow("runs")).toBeCloseTo(38, 1);
+
+      act(() => useWorkbenchUiStore.getState().setRunsCollapsed("s1", true));
+      await waitFor(() => expect(panelGrow("runs")).toBeLessThan(12));
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(screen.getAllByTestId("stub-runs")).toHaveLength(1);
+
+      act(() => useWorkbenchUiStore.getState().setRunsCollapsed("s1", false));
+      await waitFor(() => expect(panelGrow("runs")).toBeCloseTo(38, 1));
+      expect(runsMounts.n).toBe(1);
+
+      const layoutComplaints = [...warn.mock.calls, ...error.mock.calls]
+        .map((c) => String(c[0]))
+        .filter((m) => /layout|resize handle|Panel/i.test(m));
+      expect(layoutComplaints).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it("a session that rests collapsed opens with a valid layout", async () => {
+    const warn = vi.spyOn(console, "warn");
+    try {
+      seed();
+      useWorkbenchUiStore.getState().setRunsCollapsed("s1", true);
+      useStore.setState({ currentSession: { id: "s1", name: "s1" } as never });
+      render(<Workbench sessionId="s1" />);
+      await waitFor(() => expect(panelGrow("runs")).toBeLessThan(12));
+      expect(panelGrow("explorer") + panelGrow("runs")).toBeCloseTo(100, 1);
+      expect(warn.mock.calls.map((c) => String(c[0])).filter((m) => /Invalid layout/.test(m))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

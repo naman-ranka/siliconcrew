@@ -606,6 +606,21 @@ test("one layout boots from the snapshot — tree + runs, Results home, Activity
   await expect(page.getByRole("tree").getByText("alu.v")).toBeVisible();
   await expect(page.getByRole("tree").getByText("cpu_tb.v")).toBeVisible();
   await expect(page.getByTestId("runs-section")).toBeVisible();
+  // Runs collapse to their header row and back WITHOUT remounting: the kind
+  // filter survives, and the header stays fully visible while collapsed.
+  const runs = page.getByTestId("runs-section");
+  await runs.getByTestId("runs-kind-filter").click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("sim");
+  await runs.getByRole("button", { name: "Collapse runs" }).click();
+  await expect(runs.getByRole("button", { name: "Expand runs" })).toBeVisible();
+  const box = await runs.boundingBox();
+  expect(box && box.height).toBeGreaterThanOrEqual(31);
+  expect(box && box.height).toBeLessThanOrEqual(36);
+  await runs.getByRole("button", { name: "Expand runs" }).click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("sim");
+  await runs.getByTestId("runs-kind-filter").click();
+  await runs.getByTestId("runs-kind-filter").click();
+  await expect(runs.getByTestId("runs-kind-filter")).toHaveText("all");
   // Center: the workspace opens on its pinned Results tab (the design report).
   await expect(page.getByTestId("artifact-home-tab")).toHaveText("Results");
   await expect(page.getByTestId("artifact-home-tab")).toHaveAttribute("aria-selected", "true");
@@ -615,8 +630,10 @@ test("one layout boots from the snapshot — tree + runs, Results home, Activity
   const dock = page.getByTestId("bottom-dock");
   await expect(dock.getByRole("button", { name: /Activity/ })).toBeVisible();
   await expect(dock.getByRole("button", { name: /^Runs/ })).toHaveCount(0);
-  // The agent panel rests closed; the top bar offers it.
-  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+  // The agent panel rests closed (kept mounted, zero width, inert); the top
+  // bar offers it.
+  await expect(page.getByTestId("agent-panel")).toHaveAttribute("data-state", "closed");
+  await expect(page.getByTestId("agent-panel")).not.toBeVisible();
   await expect(page.getByTestId("topbar-agent")).toContainText("⌘I");
   // The v1 pipeline spine is gone.
   await expect(page.locator("[data-stage]")).toHaveCount(0);
@@ -820,14 +837,30 @@ test("agent panel: ?view=agent opens it and drops view; ⌘I toggles; ⌥L lints
 
   // ⌘I closes and reopens the panel — from the page and from inside the
   // composer (navigation keys work while typing).
+  // The panel is keep-alive: an unsent draft survives the toggle.
+  const composer = page.getByPlaceholder("Describe your RTL design requirements...");
   await page.getByTestId("artifact-home-tab").click();
   await page.keyboard.press("ControlOrMeta+i");
-  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+  await expect(page.getByTestId("agent-panel")).toHaveAttribute("data-state", "closed");
+  await expect(page.getByTestId("agent-panel")).not.toBeVisible();
   await page.keyboard.press("ControlOrMeta+i");
   await expect(page.getByTestId("agent-panel")).toBeVisible();
-  await page.getByPlaceholder("Describe your RTL design requirements...").click();
+  await composer.click();
+  await page.keyboard.type("make the fifo 32 deep");
   await page.keyboard.press("ControlOrMeta+i");
-  await expect(page.getByTestId("agent-panel")).toHaveCount(0);
+  await expect(page.getByTestId("agent-panel")).toHaveAttribute("data-state", "closed");
+  await expect(page.getByTestId("agent-panel")).not.toBeVisible();
+  // Focus left the inert panel: the next ⌘I still works, and Tab never
+  // lands inside the closed panel.
+  await page.keyboard.press("Tab");
+  expect(
+    await page.evaluate(() => !!document.activeElement?.closest('[data-testid="agent-panel"]'))
+  ).toBe(false);
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(page.getByTestId("agent-panel")).toBeVisible();
+  await expect(composer).toHaveValue("make the fifo 32 deep");
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(page.getByTestId("agent-panel")).not.toBeVisible();
 
   // ⌥L lints with the manifest defaults (focus outside any text field).
   await page.getByTestId("artifact-home-tab").click();

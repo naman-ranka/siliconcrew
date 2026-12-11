@@ -277,3 +277,60 @@ def test_session_routes_unaffected(client, sm):
     assert client.get(f"/api/sessions/{sid}").status_code == 200
     assert client.get("/api/sessions").status_code == 200
     assert sid in client.get("/api/run-facts").json()
+
+
+# ------------------------------------------------- attached folders (fail closed)
+
+
+def _attached_setup(tmp_path, monkeypatch, sm):
+    projects = tmp_path / "projects"
+    repo = projects / "uart"
+    repo.mkdir(parents=True)
+    _seed_workspace(str(repo))
+    monkeypatch.setenv("SILICONCREW_ATTACH_ROOTS", str(projects))
+    sid = sm.create_session("attached_ws")
+    sm.set_attached_root(sid, os.path.realpath(str(repo)))
+    return sid, repo
+
+
+_NULL_FACTS = {"top": None, "clockNs": None, "lastSim": None, "lastSynth": None}
+
+
+def test_endpoint_reads_a_valid_attached_folder(client, sm, tmp_path, monkeypatch):
+    sid, _ = _attached_setup(tmp_path, monkeypatch, sm)
+    r = client.get("/api/run-facts")
+    assert r.status_code == 200, r.text
+    assert r.json()[sid]["lastSynth"]["runId"] == "synth_0002"
+
+
+def test_endpoint_refuses_attached_folder_outside_allow_list(client, sm, tmp_path, monkeypatch):
+    sid, _ = _attached_setup(tmp_path, monkeypatch, sm)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.setenv("SILICONCREW_ATTACH_ROOTS", str(other))  # allow-list narrowed
+    r = client.get("/api/run-facts")
+    assert r.status_code == 200, r.text
+    assert r.json()[sid] == _NULL_FACTS
+
+
+def test_endpoint_refuses_attached_folder_swapped_for_symlink(client, sm, tmp_path, monkeypatch):
+    sid, repo = _attached_setup(tmp_path, monkeypatch, sm)
+    decoy = tmp_path / "projects" / "decoy"
+    decoy.mkdir()
+    _seed_workspace(str(decoy))
+    import shutil
+    shutil.rmtree(repo)
+    os.symlink(str(decoy), str(repo))
+    r = client.get("/api/run-facts")
+    assert r.status_code == 200, r.text
+    assert r.json()[sid] == _NULL_FACTS
+
+
+def test_endpoint_refuses_missing_attached_folder(client, sm, tmp_path, monkeypatch):
+    sid, repo = _attached_setup(tmp_path, monkeypatch, sm)
+    import shutil
+    shutil.rmtree(repo)
+    r = client.get("/api/run-facts")
+    assert r.status_code == 200, r.text
+    assert r.json()[sid] == _NULL_FACTS
+    assert not repo.exists()  # never created

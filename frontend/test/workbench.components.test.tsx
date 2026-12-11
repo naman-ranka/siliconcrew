@@ -301,4 +301,22 @@ describe("RunsSection: collapsible, compact, revealable (bench-ui A8)", () => {
     expect(screen.queryByText("sim_0007")).toBeNull();
     expect(screen.getByText("synth_0003")).toBeInTheDocument();
   });
+
+  it("a session switch resets the kind filter (it never leaks into another session)", async () => {
+    const { act } = await import("@testing-library/react");
+    useStore.setState({
+      currentSession: { id: "s1", name: "s1" } as any,
+      runs: [synthPassed, { id: "sim_0007", kind: "sim", status: "passed", mode: "post_synth", createdAt: null, top: "tb", pinned: false }] as any,
+      synthJob: null,
+    });
+    render(<RunsSection />);
+    fireEvent.click(screen.getByTestId("runs-kind-filter")); // → sim
+    expect(screen.getByTestId("runs-kind-filter")).toHaveTextContent("sim");
+    act(() => useStore.setState({ currentSession: { id: "s2", name: "s2" } as any }));
+    expect(screen.getByTestId("runs-kind-filter")).toHaveTextContent("all");
+    expect(screen.getByText("synth_0003")).toBeInTheDocument();
+    // …and coming back starts clean too.
+    act(() => useStore.setState({ currentSession: { id: "s1", name: "s1" } as any }));
+    expect(screen.getByTestId("runs-kind-filter")).toHaveTextContent("all");
+  });
 });
