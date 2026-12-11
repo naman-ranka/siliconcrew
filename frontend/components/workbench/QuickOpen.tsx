@@ -19,6 +19,7 @@ import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { parseArtifactKey } from "@/lib/artifactKeys";
 import { artifactKeyForFile, artifactLabel, openArtifact } from "@/lib/openArtifact";
+import { artifactAvailability } from "@/lib/runArtifacts";
 import type { ArtifactKind } from "@/types";
 
 const KIND_ICON: Record<ArtifactKind, React.ComponentType<{ className?: string }>> = {
@@ -93,12 +94,13 @@ export function QuickOpen() {
     add("report", artifactLabel("report"));
     // (b) run artifacts — every run has a report; sims a waveform, synth a layout
     for (const r of runs) {
+      // …only when it exists (lib/runArtifacts): no entry that opens "not found".
       if (r.kind === "sim") {
-        add(`wave:${r.id}`, artifactLabel(`wave:${r.id}`));
+        if (artifactAvailability(`wave:${r.id}`, [r]).available) add(`wave:${r.id}`, artifactLabel(`wave:${r.id}`));
         add(`report:${r.id}`, artifactLabel(`report:${r.id}`));
       } else {
         add(`report:${r.id}`, artifactLabel(`report:${r.id}`));
-        add(`layout:${r.id}`, artifactLabel(`layout:${r.id}`));
+        if (artifactAvailability(`layout:${r.id}`, [r]).available) add(`layout:${r.id}`, artifactLabel(`layout:${r.id}`));
       }
     }
     // (a) every workspace file, routed through the type-aware key mapping

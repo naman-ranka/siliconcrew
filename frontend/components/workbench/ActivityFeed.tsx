@@ -1,23 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Bot,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  RotateCcw,
-  Search,
-  User,
-  X,
-  XCircle,
-} from "lucide-react";
+import { AlertTriangle, Bot, Loader2, Search, User, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { selectActivity, useStore } from "@/lib/store";
 import { openArtifact } from "@/lib/openArtifact";
-import { commandForTool, runCommand } from "@/lib/commands";
 import { TOOL } from "@/lib/toolNames";
 import {
   filterActivity,
@@ -25,10 +12,9 @@ import {
   type ActivityActorFilter,
   type ActivityKindFilter,
 } from "@/lib/activityFilters";
-import { relativeTime } from "./runStatus";
-import { recordIdFromText } from "@/lib/toolArtifacts";
+import { artifactKeyForActivity, recordIdFromText } from "@/lib/toolArtifacts";
+import { ToolCallLine } from "./ToolCallLine";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ActivityEvent } from "@/types";
 
 const KIND_PILLS: { id: ActivityKindFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -48,21 +34,6 @@ const ACTOR_NEXT: Record<ActivityActorFilter, ActivityActorFilter> = {
   agent: "you",
   you: "both",
 };
-
-/** 890ms / 1.4s / 2m 10s */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.round((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
-}
-
-function StatusMark({ status }: { status: ActivityEvent["status"] }) {
-  if (status === "ok") return <Check className="h-3.5 w-3.5 shrink-0 text-status-pass" />;
-  if (status === "error") return <X className="h-3.5 w-3.5 shrink-0 text-status-fail" />;
-  return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-status-running" />;
-}
 
 /**
  * The unified Activity feed (BottomDock "Activity" tab): every tool invocation
@@ -118,12 +89,6 @@ export function ActivityFeed() {
     () => events.find((e) => e.tool === TOOL.linter)?.id ?? null,
     [events]
   );
-
-  const artifactKeyForRunId = (runId: string): string => {
-    const run = runs.find((r) => r.id === runId);
-    const isSim = run ? run.kind === "sim" : runId.startsWith("sim");
-    return isSim ? `wave:${runId}` : `report:${runId}`;
-  };
 
   const toggle = (id: string) => setExpanded((s) => ({ ...s, [id]: !s[id] }));
 
@@ -215,107 +180,31 @@ export function ActivityFeed() {
         <div>
           {filtered.map((e) => {
             const isOpen = !!expanded[e.id];
-            const cmd = commandForTool(e.tool);
             const run = e.runId ? runs.find((r) => r.id === e.runId) : undefined;
             // A tool with no run dir (lint, formal, cocotb, plugins) cites the
             // report record it left in its own reply.
             const recordId = run ? null : e.recordId ?? recordIdFromText(e.resultSummary);
-            // A delegated child is the agent working, not the human. Without
-            // "subagent" here its rows were attributed to "You".
-            const isAgent =
-              e.source === "agent" || e.source === "mcp" || e.source === "subagent";
             const showLintDiags =
               isOpen && e.tool === TOOL.linter && !!lintResult && e.id === latestLintId;
             return (
               <div key={e.id} className="border-b border-border/50">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={isOpen}
-                  onClick={() => toggle(e.id)}
-                  onKeyDown={(ev) => {
-                    if (ev.key === "Enter" || ev.key === " ") {
-                      ev.preventDefault();
-                      toggle(e.id);
-                    }
-                  }}
-                  className="flex min-h-8 cursor-pointer items-center gap-2 px-2 outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
-                >
-                  <StatusMark status={e.status} />
-                  <span className="shrink-0 font-mono text-xs">{e.tool}</span>
-                  {e.runId ? (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        if (sid && e.runId) openArtifact(sid, artifactKeyForRunId(e.runId));
-                      }}
-                      className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 font-mono text-[10px] text-primary outline-none hover:bg-primary/20 focus-visible:ring-1 focus-visible:ring-primary/60"
-                      title={`Open ${e.runId}`}
-                    >
-                      {e.runId}
-                    </button>
-                  ) : null}
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate text-[11px]",
-                      e.status === "error" ? "text-status-fail" : "text-muted-foreground"
-                    )}
-                  >
-                    {e.resultSummary}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2 text-[10px] text-muted-foreground">
-                    {isAgent ? (
-                      <span
-                        className="flex items-center gap-1"
-                        title={
-                          e.source === "mcp"
-                            ? "MCP"
-                            : e.source === "subagent"
-                            ? `Subagent${e.role ? `: ${e.role}` : ""}`
-                            : "Agent"
-                        }
-                      >
-                        <Bot className="h-3 w-3" />
-                        {/* Which child did this. Without it a pd-sweep row and
-                            a verify-tb row are the same generic agent icon. */}
-                        {e.source === "subagent" && e.role ? (
-                          <span className="font-mono text-[10px]">{e.role}</span>
-                        ) : null}
-                      </span>
-                    ) : (
-                      <span title="You">
-                        <User className="h-3 w-3" />
-                      </span>
-                    )}
-                    {e.durationMs != null ? <span>{formatDuration(e.durationMs)}</span> : null}
-                    <span>{relativeTime(e.ts)}</span>
-                    {isOpen ? (
-                      <ChevronDown className="h-3 w-3" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3" />
-                    )}
-                  </span>
-                </div>
-
-                {isOpen && (
-                  <div className="space-y-2 px-8 pb-2 pt-1">
-                    <pre className="max-h-40 overflow-auto thin-scrollbar rounded bg-surface-2 p-2 font-mono text-[11px]">
-                      {JSON.stringify(e.args, null, 2)}
-                    </pre>
-                    {e.resultSummary ? (
-                      <div
-                        className={cn(
-                          "whitespace-pre-wrap text-[11px]",
-                          e.status === "error" ? "text-status-fail" : "text-muted-foreground"
-                        )}
-                      >
-                        {e.resultSummary}
-                      </div>
-                    ) : null}
-
-                    {showLintDiags && lintResult ? (
-                      <div className="space-y-0.5">
+                <ToolCallLine
+                  tool={e.tool}
+                  args={e.args}
+                  status={e.status}
+                  actor={e.source}
+                  role={e.role}
+                  ts={e.ts}
+                  durationMs={e.durationMs}
+                  runId={e.runId}
+                  recordId={recordId}
+                  summary={e.resultSummary}
+                  artifactKey={artifactKeyForActivity(e)}
+                  expanded={isOpen}
+                  onToggle={() => toggle(e.id)}
+                  details={
+                    showLintDiags && lintResult ? (
+                      <div className="space-y-0.5" data-testid="tool-call-lint">
                         {[...lintResult.errors, ...lintResult.warnings].map((d, i) => (
                           <div key={i} className="flex items-start gap-1.5 text-[11px]">
                             {d.severity === "error" ? (
@@ -344,45 +233,9 @@ export function ActivityFeed() {
                           </div>
                         ))}
                       </div>
-                    ) : null}
-
-                    <div className="flex items-center gap-2">
-                      {run ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (sid && e.runId) openArtifact(sid, artifactKeyForRunId(e.runId));
-                          }}
-                          className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
-                        >
-                          Open {run.kind === "sim" ? "waveform" : "report"}
-                        </button>
-                      ) : null}
-                      {recordId ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (sid) openArtifact(sid, `report:${recordId}`);
-                          }}
-                          className="rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60"
-                        >
-                          Open report
-                        </button>
-                      ) : null}
-                      {cmd ? (
-                        <button
-                          type="button"
-                          disabled={e.status === "running"}
-                          onClick={() => void runCommand(cmd)}
-                          className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-foreground outline-none hover:bg-surface-2 focus-visible:ring-1 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <RotateCcw className="h-2.5 w-2.5" />
-                          Re-run
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )}
+                    ) : null
+                  }
+                />
               </div>
             );
           })}

@@ -27,7 +27,7 @@ vi.mock("@/lib/api", () => {
 });
 
 import { useStore } from "@/lib/store";
-import { sessionsApi } from "@/lib/api";
+import { sessionsApi, workbenchApi } from "@/lib/api";
 
 const session = (id: string) => ({
   id,
@@ -126,5 +126,39 @@ describe("selectSessionById (S1 URL-driven selection)", () => {
     expect(res).toEqual({ ok: true });
     // Compare-before-dispatch: no re-select, conversation state untouched.
     expect(useStore.getState().messages).toHaveLength(1);
+  });
+});
+
+describe("selectSessionById while the same session is still loading", () => {
+  // Two overlapping callers (e.g. the Workbench load effect re-running across
+  // an auth-status change): currentSession is set synchronously at the start
+  // of selectSession, so the second caller hits the "already selected" fast
+  // path. It must wait for the first load, not return with an empty runs slice.
+  it("the fast path resolves only after the in-flight load has hydrated runs", async () => {
+    (sessionsApi.list as any).mockResolvedValue([session("a")]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    (workbenchApi.getWorkbench as any).mockImplementationOnce(async () => {
+      await gate;
+      return {
+        ok: true, manifest: null, files: [], spec: null, code: [], synthesisRuns: [],
+        runs: [{ id: "synth_0001", kind: "synth", status: "done", createdAt: null, top: "x", pinned: false }],
+      };
+    });
+    const first = useStore.getState().selectSessionById("a");
+    // Let the first caller get past the list load and into selectSession.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(useStore.getState().currentSession?.id).toBe("a");
+    let secondDone = false;
+    const second = useStore.getState().selectSessionById("a").then((r) => {
+      secondDone = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(secondDone).toBe(false);
+    release();
+    expect(await second).toEqual({ ok: true });
+    expect(useStore.getState().runs.map((r) => r.id)).toEqual(["synth_0001"]);
+    await first;
   });
 });

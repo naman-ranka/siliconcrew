@@ -7,23 +7,27 @@ import { useSessionUi } from "@/lib/workbenchUiStore";
 import { isTerminal } from "@/lib/useWorkbenchSync";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "./runStatus";
+import { prettifyToolName } from "@/lib/commandSurface";
 
 /**
  * The honest status indicators in the top chrome (replaces v1's stage dots):
  *   1. The latest activity event, tinted by its real status. Clicking it
- *      opens the bottom dock on the Activity tab so the pill is always a
- *      doorway to the full story, never a dead end.
+ *      opens the Activity dock so the pill is always a doorway to the full
+ *      story, never a dead end.
  *   2. When any run is non-terminal, a chip with its LAST-KNOWN state
  *      ("<run_id> · <stage or status> · last known") — explicitly labeled,
- *      no fake liveness: the UI never polls run status. Clicking it opens
- *      the dock on the Runs tab (where the Refresh gesture lives).
+ *      no fake liveness: the UI never polls run status. Clicking it reveals
+ *      the Runs list (where the Refresh gesture lives).
  */
 
 // Short labels for the pill's cramped line. Deliberately NOT the catalog's
 // description or a prettified name: "P&R" and "Sim" are abbreviations no
-// derivation can produce. Anything without an entry falls back to the raw tool
-// name, so an omission is honest rather than wrong — but every key here must
-// still name a live tool (test/toolRegistry.coverage.test.ts).
+// derivation can produce. Anything without an entry gets the SAME label the
+// ⌘K palette / Command Surface derive from the tool name (prettifyToolName),
+// so the pill never shows a raw function name — including tools from an old
+// event log that no longer exist (a forked example's `generate_report_tool`
+// reads "Generate Report"). Every key here must still name a live tool
+// (test/toolRegistry.coverage.test.ts).
 export const TOOL_LABELS: Record<string, string> = {
   linter_tool: "Lint",
   run_simulation: "Sim",
@@ -36,7 +40,7 @@ export const TOOL_LABELS: Record<string, string> = {
 };
 
 export function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool] ?? tool;
+  return TOOL_LABELS[tool] ?? (prettifyToolName(tool) || tool);
 }
 
 /**
@@ -60,7 +64,7 @@ export function LivePill() {
   const currentSession = useStore((s) => s.currentSession);
   const runs = useStore((s) => s.runs);
   const synthJob = useStore((s) => s.synthJob);
-  const { setDockCollapsed, setDockTab } = useSessionUi(currentSession?.id);
+  const { revealRuns, revealActivity } = useSessionUi(currentSession?.id);
 
   // Re-render on an interval so "3m ago" stays honest without any event churn.
   const [, setTick] = useState(0);
@@ -80,10 +84,7 @@ export function LivePill() {
       type="button"
       data-testid="live-pill-run"
       title="Last-known state — the UI does not poll. Refresh from the Runs panel."
-      onClick={() => {
-        setDockCollapsed(false);
-        setDockTab("runs");
-      }}
+      onClick={revealRuns}
       className={cn(
         "hidden md:flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px]",
         "border-status-running/40 text-status-running transition-colors hover:bg-surface-2",
@@ -134,10 +135,7 @@ export function LivePill() {
         type="button"
         data-testid="live-pill"
         title={latest.resultSummary || undefined}
-        onClick={() => {
-          setDockCollapsed(false);
-          setDockTab("activity");
-        }}
+        onClick={revealActivity}
         className={cn(
           "hidden md:flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px]",
           "transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",

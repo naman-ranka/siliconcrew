@@ -3,24 +3,31 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import {
+  Panel,
+  PanelGroup,
+  PanelResizeHandle,
+  type ImperativePanelHandle,
+} from "react-resizable-panels";
+import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { replaceThreadUrl } from "@/lib/nav";
+import { replaceThreadUrl, sessionUrl } from "@/lib/nav";
 import { peekAuthIntent, takeAuthIntent } from "@/lib/authIntent";
 import { useWorkbenchSync } from "@/lib/useWorkbenchSync";
 import { useSessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
 import { useWorkbenchShortcuts } from "@/hooks/useWorkbenchShortcuts";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { ChatArea } from "@/components/chat/ChatArea";
 import { SettingsModal } from "@/components/settings/SettingsModal";
-import { AgentShell } from "./AgentShell";
 import { TopBar } from "./TopBar";
 import { FileExplorer } from "./FileExplorer";
 import { FileContextMenu } from "./FileContextMenu";
 import { ArtifactCenter } from "./ArtifactCenter";
+import { DesignReportArtifact } from "./viewers/ReportArtifact";
 import { BottomDock } from "./BottomDock";
+import { RunsSection } from "./RunsPane";
 import { CommandPalette } from "./CommandPalette";
 import { CommandModal } from "./CommandModal";
 import { CommandSurface } from "./CommandSurface";
@@ -28,36 +35,47 @@ import { QuickOpen } from "./QuickOpen";
 import { QuickSwitch } from "./QuickSwitch";
 import { Toaster } from "./Toaster";
 
+/** Runs list's expanded share of the left column (%). */
+const RUNS_DEFAULT_SIZE = 38;
+/** The collapsed Runs section: its h-8 header row plus the 1px top border. */
+const RUNS_HEADER_PX = 33;
+/** Collapsed share before the column has been measured. */
+const RUNS_HEADER_FALLBACK_PCT = 5;
+/** The agent panel's first-open width (% of the row). */
+const AGENT_DEFAULT_SIZE = 26;
+
 export interface WorkbenchProps {
   /** Session id from the URL (`/w/[...sid]`) — the source of truth (S1). */
   sessionId: string;
   /** Thread id from the `?chat=` param, if any. */
   threadId?: string | null;
-  /** `?view=` posture (S4): "agent" mounts the prompt+view AgentShell,
-   * "ide" (default) the full IDE layout. Same stores either way. */
-  view?: "agent" | "ide";
+  /** The legacy `?view=` param, if present (two-posture era bookmarks).
+   * There is one layout: "agent" opens the agent panel once; any value is
+   * then dropped from the URL (router.replace). */
+  legacyView?: string | null;
 }
 
 /**
  * SiliconCrew Workbench v2 — a pure layout shell.
  *
- * Top bar, then three columns: the file explorer (left), the artifact center
- * over the Activity/Runs dock (center), and the collapsible assistant rail
- * (right). Every surface is prop-less and reads the stores itself; ephemeral
+ * ONE layout. Top bar, then three columns: the file explorer over the Runs
+ * list (left), the artifact center — pinned Results home tab — over the
+ * Activity dock (center), and the agent panel (right, closed by default,
+ * ⌘I). Every surface is prop-less and reads the stores itself; ephemeral
  * overlays (⌘K palette, param modal, quick-open, context menu) mount once at
  * the bottom and render from workbenchUiStore state.
  *
  * Selection is URL-driven (S1): the store follows the sessionId/threadId
  * props, never the other way — refresh, share, and back/forward just work.
  */
-export function Workbench({ sessionId, threadId = null, view = "ide" }: WorkbenchProps) {
+export function Workbench({ sessionId, threadId = null, legacyView = null }: WorkbenchProps) {
   const { currentSession, selectSessionById, selectThread, loadWorkbench, workspaceError } =
     useStore();
   const router = useRouter();
   const { status: authStatus, enabled: authEnabled, signIn } = useAuth();
-  // The assistant rail is collapsible (per-session, persisted) so the artifact
-  // center gets full width when the user is driving the pipeline themselves.
-  const { chatOpen, setChatOpen } = useSessionUi(currentSession?.id);
+  // The agent panel (right): closed by default, ⌘I / the top-bar "Agent"
+  // button toggle it, a `?chat=` link opens it. Per-session, persisted.
+  const { chatOpen, setChatOpen, runsCollapsed, setRunsCollapsed } = useSessionUi(currentSession?.id);
   // Honest failure for a dead deep link — never an empty-looking workbench,
   // and never "not found" for a backend that simply did not answer (#93).
   // Carries the id it is about: the QuickSwitch mounted on the failure screen
@@ -80,14 +98,87 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
   // Keep the workbench fresh w.r.t. changes made by other clients (e.g. the
   // user's AI app via MCP): revalidate on focus + poll while a run is active.
   useWorkbenchSync();
-  // Agent posture claims only ⌘P/⌘O (viewing); the IDE gets the full set —
-  // ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J must NOT fire in the agent shell (revision 3).
   // The failure screen below mounts QuickSwitch and nothing else, so it gets
   // the "recovery" scope: ⌘O works there, and every other key falls through
-  // to the browser (adversarial review — the IDE scope would have let ⌘R run
-  // a simulation on the previously-loaded session from an error page).
+  // to the browser (adversarial review — the full scope would have let a run
+  // shortcut simulate the previously-loaded session from an error page).
   const showingFailure = loadFailure?.sessionId === sessionId;
-  useWorkbenchShortcuts(showingFailure ? "recovery" : view === "agent" ? "agent" : "ide");
+  useWorkbenchShortcuts(showingFailure ? "recovery" : "workbench");
+
+  // Runs panel: collapsed = exactly its header row. The group sizes panels in
+  // percent, so the header's pixel height is converted from the measured
+  // column height (until measured, a small fallback).
+  const leftColumnRef = useRef<HTMLDivElement>(null);
+  const runsPanelRef = useRef<ImperativePanelHandle>(null);
+  const runsSizeRef = useRef(RUNS_DEFAULT_SIZE);
+  const [leftColumnPx, setLeftColumnPx] = useState(0);
+  useEffect(() => {
+    const el = leftColumnRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height ?? 0;
+      if (h > 0) setLeftColumnPx(h);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // The column only exists while the layout (not the failure screen) shows.
+  }, [showingFailure]);
+  const runsHeaderPct =
+    leftColumnPx > 0
+      ? Math.min(30, Math.round((RUNS_HEADER_PX / leftColumnPx) * 100 * 100) / 100)
+      : RUNS_HEADER_FALLBACK_PCT;
+  const runsMinSize = Math.max(12, runsHeaderPct + 4);
+  const prevRunsCollapsed = useRef(runsCollapsed);
+  useEffect(() => {
+    if (prevRunsCollapsed.current === runsCollapsed) return;
+    prevRunsCollapsed.current = runsCollapsed;
+    const panel = runsPanelRef.current;
+    if (!panel) return;
+    if (runsCollapsed) {
+      if (!panel.isCollapsed()) panel.collapse();
+    } else if (panel.isCollapsed()) {
+      panel.resize(Math.max(runsSizeRef.current, runsMinSize));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runsCollapsed]);
+
+  // Agent panel keep-alive: the layout follows `chatOpen` through the panel's
+  // imperative handle; reopening restores the width the user last had.
+  const agentPanelRef = useRef<ImperativePanelHandle>(null);
+  const agentBodyRef = useRef<HTMLDivElement>(null);
+  const agentSizeRef = useRef(AGENT_DEFAULT_SIZE);
+  const prevChatOpen = useRef(chatOpen);
+  useEffect(() => {
+    // Act on CHANGES only: a (re)mounted panel already starts from
+    // `defaultSize`, and its group has no layout yet on the mount pass.
+    if (prevChatOpen.current === chatOpen) return;
+    prevChatOpen.current = chatOpen;
+    const panel = agentPanelRef.current;
+    if (!panel) return;
+    if (chatOpen) {
+      if (panel.isCollapsed()) panel.resize(agentSizeRef.current);
+      // Opening hands focus to the composer: ⌘I then typing must land in the
+      // agent box, never in the RTL file the editor still held, and a stray
+      // ⌥S must not launch a sim. Next frame: `inert` is lifted by the render
+      // this effect follows, but focus() on a just-uninerted node can no-op.
+      const raf = requestAnimationFrame(() => {
+        const composer = agentBodyRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+        if (composer && !composer.disabled) composer.focus();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    // Closing while the composer (or anything in the panel) has focus: hand
+    // focus to the Agent toggle so keyboard input never lands in, or gets
+    // stuck on, an inert subtree (⌘I fires from inside the composer).
+    const body = agentBodyRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (body && active && body.contains(active)) {
+      const toggle = document.querySelector<HTMLElement>('[data-testid="topbar-agent"]');
+      if (toggle) toggle.focus();
+      else active.blur();
+    }
+    if (!panel.isCollapsed()) panel.collapse();
+  }, [chatOpen]);
 
   // Store follows the URL: session + thread from props, re-run on back/forward
   // (prop changes). Compares before dispatching so URL-sync writes from the
@@ -129,7 +220,15 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       }
       booted.current = true;
       if (!cancelled) setRetrying(false);
-      useWorkbenchUiStore.getState().setLastSessionId(sessionId);
+      const ui = useWorkbenchUiStore.getState();
+      ui.setLastSessionId(sessionId);
+      // A link that names a chat (`?chat=`) or an old `?view=agent` bookmark
+      // asks for the agent panel: open it. The legacy param is then dropped
+      // (replace, not push) so the URL stays the one-layout contract.
+      if (threadId || legacyView === "agent") ui.setChatOpen(sessionId, true);
+      if (legacyView !== null && !cancelled) {
+        router.replace(sessionUrl(sessionId, { chat: threadId }), { scroll: false });
+      }
       // Thread follows the ?chat= param (compare first) — VALIDATED against
       // the loaded list: a stale/crafted id must not be selected (the WS
       // would reject it anyway; F2). Before declaring an id unknown, refresh
@@ -156,7 +255,7 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authStatus, sessionId, threadId, retryNonce]);
+  }, [authStatus, sessionId, threadId, legacyView, retryNonce]);
 
   // Only ever shown for the id it was recorded against (see the state decl).
   if (loadFailure && loadFailure.sessionId === sessionId) {
@@ -231,7 +330,7 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     );
   }
 
-  // Workspace-load failure — surfaced (in BOTH shells) so a transient or
+  // Workspace-load failure — surfaced so a transient or
   // unavailable workspace never silently reads as an empty new session.
   const workspaceErrorBanner = workspaceError ? (
     <div
@@ -250,27 +349,6 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
     </div>
   ) : null;
 
-  if (view === "agent") {
-    // Agent-first shell (S4/Wave 8) — prompt + view ONLY (revision 3):
-    // QuickOpen (⌘P, viewing) stays; ⌘O opens the shell's own NavRail (the
-    // rail replaces the QuickSwitch modal in this posture). CommandPalette,
-    // CommandModal, CommandSurface and the file context menu do NOT mount.
-    return (
-      <main
-        data-testid="workbench-agent"
-        className="h-screen w-screen overflow-hidden flex flex-col bg-surface-0"
-      >
-        {workspaceErrorBanner}
-        <AgentShell />
-
-        {/* Shared overlays only — no command invocation surfaces. */}
-        <QuickOpen />
-        <Toaster />
-        <SettingsModal />
-      </main>
-    );
-  }
-
   return (
     <main
       data-testid="workbench-v2"
@@ -283,70 +361,132 @@ export function Workbench({ sessionId, threadId = null, view = "ide" }: Workbenc
       {/* Content row */}
       <div className="flex flex-1 min-h-0">
         <PanelGroup direction="horizontal" className="flex-1 min-w-0">
-          {/* Left — file explorer */}
-          <Panel defaultSize={19} minSize={14} maxSize={26}>
-            <div className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0">
-              <FileExplorer />
+          {/* Left — file explorer over the Runs list. ONE RunsSection mount
+              (collapse/expand must not remount it: that would reset its kind
+              filter and close an open Compare dialog). Collapsed, the runs
+              panel shrinks to just its "Runs N" header — a size measured in
+              pixels and expressed as the percentage the panel group needs —
+              and the split handle is disabled. */}
+          <Panel id="left" order={1} defaultSize={19} minSize={14} maxSize={26}>
+            <div
+              ref={leftColumnRef}
+              className="flex h-full min-h-0 flex-col border-r border-border bg-surface-0"
+            >
+              <PanelGroup direction="vertical" className="min-h-0 flex-1">
+                <Panel
+                  id="explorer"
+                  order={1}
+                  defaultSize={100 - (runsCollapsed ? runsHeaderPct : RUNS_DEFAULT_SIZE)}
+                  minSize={20}
+                >
+                  <FileExplorer />
+                </Panel>
+                <PanelResizeHandle
+                  disabled={runsCollapsed}
+                  tabIndex={runsCollapsed ? -1 : 0}
+                  className={cn(
+                    "transition-colors",
+                    // Zero-height while collapsed: the header % is of the full column.
+                    runsCollapsed ? "h-0 pointer-events-none" : "h-1 bg-border hover:bg-primary"
+                  )}
+                />
+                <Panel
+                  id="runs"
+                  order={2}
+                  ref={runsPanelRef}
+                  collapsible
+                  collapsedSize={runsHeaderPct}
+                  defaultSize={runsCollapsed ? runsHeaderPct : RUNS_DEFAULT_SIZE}
+                  minSize={runsMinSize}
+                  onResize={(size) => {
+                    if (size > runsHeaderPct + 0.5) runsSizeRef.current = size;
+                  }}
+                  onCollapse={() => {
+                    // Dragged shut: the store follows the layout.
+                    if (!runsCollapsed) setRunsCollapsed(true);
+                  }}
+                >
+                  <RunsSection />
+                </Panel>
+              </PanelGroup>
             </div>
           </Panel>
 
           <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
 
-          {/* Center — artifact center over the Activity/Runs dock */}
-          <Panel defaultSize={55} minSize={30}>
+          {/* Center — artifact center (Results home) over the Activity dock */}
+          {/* No defaultSize: the center takes what the side panels leave. */}
+          <Panel id="center" order={2} minSize={30}>
             <div className="flex h-full min-h-0 flex-col">
               <div className="flex-1 min-h-0">
-                <ArtifactCenter />
+                <ArtifactCenter homeSlot={<DesignReportArtifact />} homeLabel="Results" />
               </div>
               <BottomDock />
             </div>
           </Panel>
 
-          {/* Right — assistant rail (ChatArea brings its own header). */}
-          {chatOpen && (
-            <>
-              <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
-              <Panel defaultSize={26} minSize={20} maxSize={36}>
-                <div className="flex h-full min-h-0 flex-col border-l border-border">
-                  {/* Slim rail strip: just the collapse control (ChatArea's own
-                      header already shows session name + thread switcher). */}
-                  <div className="flex h-7 shrink-0 items-center justify-end border-b border-border bg-surface-1 px-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6"
-                      title="Collapse assistant"
-                      aria-label="Collapse assistant"
-                      onClick={() => setChatOpen(false)}
-                    >
-                      <PanelRightClose className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                  <div className="flex-1 min-h-0">
-                    <ChatArea />
-                  </div>
-                </div>
-              </Panel>
-            </>
-          )}
-        </PanelGroup>
-
-        {/* Collapsed rail — a slim vertical strip that reopens the assistant. */}
-        {!chatOpen && (
-          <button
-            type="button"
-            onClick={() => setChatOpen(true)}
-            title="Open assistant"
-            aria-label="Open assistant"
-            data-testid="assistant-rail-open"
-            className="flex w-9 shrink-0 flex-col items-center gap-2 border-l border-border bg-surface-1 pt-3 text-muted-foreground outline-none transition-colors hover:bg-surface-2 hover:text-primary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/60"
+          {/* Right — the agent panel (ChatArea brings its own header).
+              KEEP-ALIVE: always mounted; closed = collapsed to width 0 and
+              `inert` (untabbable, unclickable, hidden from AT), so ⌘I or the X
+              never throws away an unsent draft or the scroll position. The
+              group needs a handle between every pair of panels, so the handle
+              stays too: zero-width, disabled and untabbable while closed. */}
+          <PanelResizeHandle
+            disabled={!chatOpen}
+            tabIndex={chatOpen ? 0 : -1}
+            aria-hidden={chatOpen ? undefined : true}
+            className={
+              chatOpen ? "w-1 bg-border hover:bg-primary transition-colors" : "w-0 pointer-events-none"
+            }
+          />
+          <Panel
+            id="agent"
+            order={3}
+            ref={agentPanelRef}
+            collapsible
+            collapsedSize={0}
+            defaultSize={chatOpen ? AGENT_DEFAULT_SIZE : 0}
+            minSize={20}
+            maxSize={36}
+            onResize={(size) => {
+              if (size > 0) agentSizeRef.current = size;
+            }}
+            onCollapse={() => {
+              // Dragged shut: the store follows the layout, same as the X.
+              if (chatOpen) setChatOpen(false);
+            }}
           >
-            <PanelRightOpen className="h-4 w-4" />
-            <span className="text-[10px] uppercase tracking-wide [writing-mode:vertical-rl]">
-              Assistant
-            </span>
-          </button>
-        )}
+            <div
+              // The border only while open: a 1px border would give the
+              // collapsed panel a 1px sliver (and a non-empty box).
+              className={cn("flex h-full min-h-0 flex-col", chatOpen && "border-l border-border")}
+              data-testid="agent-panel"
+              data-state={chatOpen ? "open" : "closed"}
+              aria-hidden={chatOpen ? undefined : true}
+              // React 18 drops a boolean `inert`; the empty string sets the
+              // attribute (the types say boolean, hence the cast).
+              {...((chatOpen ? {} : { inert: "" }) as Record<string, unknown>)}
+              ref={agentBodyRef}
+            >
+              <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border bg-surface-1 pl-3 pr-1">
+                <span className="text-xs font-medium">Agent</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="ml-auto h-6 w-6"
+                  title="Close agent (⌘I)"
+                  aria-label="Close agent"
+                  onClick={() => setChatOpen(false)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <div className="flex-1 min-h-0">
+                <ChatArea />
+              </div>
+            </div>
+          </Panel>
+        </PanelGroup>
       </div>
 
       {/* Global overlays — mounted once, driven by workbenchUiStore state. */}

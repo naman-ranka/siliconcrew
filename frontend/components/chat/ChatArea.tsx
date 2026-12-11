@@ -6,6 +6,7 @@ import { ChatInput } from "./ChatInput";
 import { ThreadSwitcher } from "./ThreadSwitcher";
 import { CHAT_COMPACT_MAX_W, ChatDensityProvider } from "./density";
 import { useStore } from "@/lib/store";
+import { useSessionUi } from "@/lib/workbenchUiStore";
 import { cn, formatTokens, formatCost } from "@/lib/utils";
 import { Cpu, Zap, Coins, Hash, AlertCircle, X, KeyRound, Loader2, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,23 +17,9 @@ const API_KEY_NOTICE_DISMISSED = "sc-apikey-notice-dismissed";
 // you can add" — we turn these into an actionable CTA, not a dead error.
 const KEY_ERROR_CODES = new Set(["no_key", "hosted_tier_exhausted"]);
 
-export function ChatArea({
-  tailSlot,
-  footerSlot,
-  hideHeader = false,
-}: {
-  /** Rendered between the messages and the composer — the agent shell injects
-   * its inline manual-action cards here (S5-2); the IDE rail passes nothing. */
-  tailSlot?: React.ReactNode;
-  /** Rendered under the composer — the agent shell's context strip (manifest
-   * facts + session totals, Wave 8); the IDE rail passes nothing. */
-  footerSlot?: React.ReactNode;
-  /** Wave 8: the agent shell owns session/thread chrome in ITS header, so it
-   * hides this one. Error banners below always render — they are chat state,
-   * not chrome. */
-  hideHeader?: boolean;
-}) {
+export function ChatArea() {
   const { currentSession, chatError, chatErrorCode, agentRuntime, activeThreadId, codexSetup, isStreaming } = useStore();
+  const { chatOpen } = useSessionUi(currentSession?.id);
   // The API-key note competes with toasts as a second notification channel, so
   // make its dismissal sticky (localStorage) — once waved off it stays gone.
   const [apiNoticeDismissed, setApiNoticeDismissed] = useState(false);
@@ -50,12 +37,17 @@ export function ChatArea({
   // native threads; stale watches are superseded internally on every change.
   // A short settle window prevents URL/session hydration from warming each
   // transiently selected thread and churning the bounded pool on refresh.
+  //
+  // The panel stays mounted while closed (keep-alive, so an unsent draft
+  // survives ⌘I): "on screen" means the panel is OPEN, so a closed panel
+  // never spawns a worker nobody asked for.
   useEffect(() => {
+    if (!chatOpen) return;
     const timer = setTimeout(() => {
       void useStore.getState().prewarmAgentRuntime();
     }, 150);
     return () => clearTimeout(timer);
-  }, [agentRuntime, activeThreadId, currentSession?.id]);
+  }, [chatOpen, agentRuntime, activeThreadId, currentSession?.id]);
 
   // Container-driven density: the same ChatArea is a ~350px IDE rail and the
   // centered agent conversation. Measure OUR width (not the viewport) and
@@ -100,7 +92,6 @@ export function ChatArea({
       data-density={compact ? "compact" : "comfortable"}
     >
       {/* Header */}
-      {!hideHeader && (
       <div className={cn(
         "flex items-center justify-between border-b border-border bg-surface-0",
         compact ? "min-h-12 px-3 py-1.5" : "h-14 px-4"
@@ -154,7 +145,6 @@ export function ChatArea({
           </div>
         )}
       </div>
-      )}
 
       {/* Error banner. A missing-API-key is a config note, not a failure — the
           lint/sim/synth tools work without the LLM — so render it calmly rather
@@ -247,7 +237,6 @@ export function ChatArea({
       {/* Messages */}
       <MessageList />
 
-      {tailSlot}
 
       {/* TTFT 3C: honest Codex worker setup state. "Setting up" while the
           pre-warmed worker spawns (a send during this window is queued
@@ -277,7 +266,6 @@ export function ChatArea({
       {/* Input */}
       <ChatInput />
 
-      {footerSlot}
     </div>
     </ChatDensityProvider>
   );
