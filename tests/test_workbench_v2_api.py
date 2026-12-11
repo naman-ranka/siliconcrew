@@ -678,3 +678,16 @@ def test_shared_policy_single_source():
     assert "get_stage_status" not in flat
     assert "get_synthesis_job" not in flat
     assert "run_synthesis_and_wait" not in flat
+
+
+def test_put_manifest_saves_pass_marker(client):
+    # Found by the Dec 2026 persona test: the UI's Update Manifest answered
+    # "updated" while the request model dropped passMarker on the floor.
+    c, ws = client
+    with open(os.path.join(ws, "counter.v"), "w") as f:
+        f.write(DUT)
+    r = c.put(f"/api/workspace/{SID}/manifest", json={"passMarker": "PASS:"})
+    assert r.status_code == 200
+    assert r.json()["manifest"]["passMarker"] == "PASS:"
+    with open(os.path.join(ws, "manifest.json")) as f:
+        assert json.load(f)["passMarker"] == "PASS:"

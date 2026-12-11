@@ -2289,6 +2289,15 @@ def _first_orfs_error(run_dir: str) -> Optional[Dict[str, str]]:
     return None
 
 
+def _last_error_line(stderr: str) -> str:
+    """The last non-blank stderr line, trimmed (that is where docker says why)."""
+    for raw in reversed(stderr.splitlines()):
+        line = raw.strip()
+        if line:
+            return line[:300]
+    return ""
+
+
 def _signoff_guardrail(run_dir: str, top_module: str, docker_result: Dict[str, Any]) -> Dict[str, str]:
     artifacts = _collect_artifacts(run_dir)
     if artifacts["reports"] == 0:
@@ -2297,6 +2306,13 @@ def _signoff_guardrail(run_dir: str, top_module: str, docker_result: Dict[str, A
         first = _first_orfs_error(run_dir) if not docker_result.get("success") else None
         if first:
             return {"status": "fail", "note": f"ORFS failed in {first['log']}: {first['line']}"}
+        # ORFS never ran at all (Docker down, image missing): the only honest
+        # reason is the runner's own error. "No ORFS reports found" alone read
+        # as a design failure while run_meta held the real cause.
+        if not docker_result.get("success"):
+            line = _last_error_line(docker_result.get("stderr") or "")
+            if line:
+                return {"status": "fail", "note": f"ORFS did not run: {line}"}
         return {"status": "fail", "note": "No ORFS reports found"}
 
     recovered = False
