@@ -641,7 +641,8 @@ export interface ActivityEvent {
   ts: string;
   // "subagent" is a delegated child's work. The backend has always been able
   // to tell it apart; until this existed the dock rendered it as the human's.
-  source: "agent" | "user" | "mcp" | "subagent";
+  // "system" is the orchestrator itself (a run's completion record): no actor called it.
+  source: "agent" | "user" | "mcp" | "subagent" | "system";
   /** Which delegated role produced this row, when source is "subagent". */
   role?: string | null;
   tool: string;

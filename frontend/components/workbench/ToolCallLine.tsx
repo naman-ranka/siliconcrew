@@ -11,6 +11,7 @@ import { activityNoun, activitySummary } from "@/lib/activitySummary";
 import { COMMANDS, commandForTool, runCommand } from "@/lib/commands";
 import { formatToolCall } from "@/lib/toolCallFormat";
 import { relativeTime } from "./runStatus";
+import { useAgeTick } from "@/hooks/useAgeTick";
 import type { ActivityEvent, ArtifactKind } from "@/types";
 
 // ONE row for a tool call, wherever it shows: the Activity dock (event log)
@@ -86,6 +87,12 @@ export function formatDuration(ms: number): string {
   const m = Math.floor(ms / 60_000);
   const s = Math.round((ms % 60_000) / 1000);
   return `${m}m ${s}s`;
+}
+
+/** The row's age, kept honest: it re-renders itself, not the whole row. */
+function Age({ ts }: { ts: string }) {
+  useAgeTick();
+  return <>{relativeTime(ts)}</>;
 }
 
 function StatusMark({ status, failed }: { status: ToolCallStatus; failed: boolean }) {
@@ -182,7 +189,7 @@ export function ToolCallLine(props: ToolCallLineProps) {
         <StatusMark status={status} failed={line.failed} />
         {ts ? (
           <span className="w-14 shrink-0 font-mono text-[10px] text-muted-foreground" title={ts}>
-            {relativeTime(ts)}
+            <Age ts={ts} />
           </span>
         ) : null}
         <span
