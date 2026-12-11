@@ -54,8 +54,12 @@ export async function performCreate({ name, group }: CreateSessionInput): Promis
     }
   }
 
-  // Model: the real catalog default (loaded by the modal / launcher);
-  // sessionsApi falls back to its own default when the registry hasn't landed.
+  // Model: the real catalog default. Await the registry first: the Launcher's
+  // Upload Verilog and the sign-in replay call this without the modal having
+  // loaded it, and a null default silently fell back to the hardcoded model
+  // below (wrong provider when only one key is set). loadModels is a no-op
+  // once loaded and never throws.
+  await useStore.getState().loadModels();
   const { defaultModel, models } = useStore.getState();
   const model = defaultModel ?? models[0]?.id ?? "gemini-3.1-flash-lite";
   const session = await createSession(slug, model, projectId);
