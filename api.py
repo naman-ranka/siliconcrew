@@ -791,6 +791,9 @@ async def get_run_facts(identity: Identity = Depends(get_identity)):
     uid = _uid(identity)
     rows = session_manager.list_session_rows(user_id=uid)
     from src.api.run_facts import run_facts_for_workspace
+    from src.utils.attached import check_resolved_root
+
+    null_facts = {"top": None, "clockNs": None, "lastSim": None, "lastSynth": None}
 
     def _collect() -> Dict[str, Any]:
         now = time.time()
@@ -798,6 +801,15 @@ async def get_run_facts(identity: Identity = Depends(get_identity)):
         for row in rows:
             sid = row["session_id"]
             ws = session_manager.workspace_path_for_row(sid, row)
+            if row.get("attached_root") and ws == row.get("attached_root"):
+                # Same fail-closed re-check every tool runs (L6): a missing
+                # folder, a symlink swap or a narrowed allow-list means we
+                # read nothing from it, never follow it.
+                try:
+                    ws = check_resolved_root(ws, session_manager.base_dir)
+                except Exception:
+                    out[sid] = dict(null_facts)
+                    continue
             out[sid] = run_facts_for_workspace(ws, now=now)
         return out
 
