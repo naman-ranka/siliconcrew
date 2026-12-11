@@ -63,3 +63,13 @@ def test_no_error_line_keeps_the_old_note(tmp_path):
     (tmp_path / "orfs_reports" / "a.rpt").write_text("x\n")
     out = sm._signoff_guardrail(str(tmp_path), "counter4", {"success": False})
     assert out["status"] == "fail" and out["note"].startswith("ORFS command failed; ")
+
+
+def test_orfs_that_never_ran_says_why(tmp_path):
+    # Found by the Dec 2026 persona test: Docker was down, run_meta held the
+    # cause, and every surface said only "No ORFS reports found".
+    stderr = ("docker: failed to connect to the docker API at unix:///var/run/docker.sock; "
+              "check if the path is correct and if the daemon is running\n\n")
+    out = sm._signoff_guardrail(str(tmp_path), "top", {"success": False, "stderr": stderr})
+    assert out["status"] == "fail"
+    assert out["note"].startswith("ORFS did not run: docker: failed to connect to the docker API")
