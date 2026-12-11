@@ -320,7 +320,7 @@ describe("Home — Upload Verilog", () => {
     uploadFiles.mockReset().mockResolvedValue({});
     createSession = vi.fn();
     pushToast = vi.fn();
-    storeState = { ...BASE, createSession, pushToast, defaultModel: "m", models: [] };
+    storeState = { ...BASE, createSession, pushToast, defaultModel: "m", models: [], loadModels: vi.fn().mockResolvedValue(undefined) };
   });
 
   it("retries a taken name with -2, -3 … and opens the new workspace", async () => {
