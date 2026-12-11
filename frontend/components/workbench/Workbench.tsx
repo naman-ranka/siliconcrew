@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import {
+  Panel,
+  PanelGroup,
+  PanelResizeHandle,
+  type ImperativePanelHandle,
+} from "react-resizable-panels";
 import { X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
@@ -28,6 +33,9 @@ import { CommandSurface } from "./CommandSurface";
 import { QuickOpen } from "./QuickOpen";
 import { QuickSwitch } from "./QuickSwitch";
 import { Toaster } from "./Toaster";
+
+/** The agent panel's first-open width (% of the row). */
+const AGENT_DEFAULT_SIZE = 26;
 
 export interface WorkbenchProps {
   /** Session id from the URL (`/w/[...sid]`) — the source of truth (S1). */
@@ -76,6 +84,35 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
   // (session → threads → ?chat= sync), not just the session fetch.
   const [retryNonce, setRetryNonce] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  // Agent panel keep-alive: the layout follows `chatOpen` through the panel's
+  // imperative handle; reopening restores the width the user last had.
+  const agentPanelRef = useRef<ImperativePanelHandle>(null);
+  const agentBodyRef = useRef<HTMLDivElement>(null);
+  const agentSizeRef = useRef(AGENT_DEFAULT_SIZE);
+  const prevChatOpen = useRef(chatOpen);
+  useEffect(() => {
+    // Act on CHANGES only: a (re)mounted panel already starts from
+    // `defaultSize`, and its group has no layout yet on the mount pass.
+    if (prevChatOpen.current === chatOpen) return;
+    prevChatOpen.current = chatOpen;
+    const panel = agentPanelRef.current;
+    if (!panel) return;
+    if (chatOpen) {
+      if (panel.isCollapsed()) panel.resize(agentSizeRef.current);
+      return;
+    }
+    // Closing while the composer (or anything in the panel) has focus: hand
+    // focus to the Agent toggle so keyboard input never lands in, or gets
+    // stuck on, an inert subtree (⌘I fires from inside the composer).
+    const body = agentBodyRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (body && active && body.contains(active)) {
+      const toggle = document.querySelector<HTMLElement>('[data-testid="topbar-agent"]');
+      if (toggle) toggle.focus();
+      else active.blur();
+    }
+    if (!panel.isCollapsed()) panel.collapse();
+  }, [chatOpen]);
   // One workbench refresh per mount when the session was already selected
   // (client-side remount); thread-only URL changes must not re-hydrate.
   const booted = useRef(false);
@@ -305,35 +342,65 @@ export function Workbench({ sessionId, threadId = null, legacyView = null }: Wor
             </div>
           </Panel>
 
-          {/* Right — the agent panel (ChatArea brings its own header). */}
-          {chatOpen && (
-            <>
-              <PanelResizeHandle className="w-1 bg-border hover:bg-primary transition-colors" />
-              <Panel id="agent" order={3} defaultSize={26} minSize={20} maxSize={36}>
-                <div
-                  className="flex h-full min-h-0 flex-col border-l border-border"
-                  data-testid="agent-panel"
+          {/* Right — the agent panel (ChatArea brings its own header).
+              KEEP-ALIVE: always mounted; closed = collapsed to width 0 and
+              `inert` (untabbable, unclickable, hidden from AT), so ⌘I or the X
+              never throws away an unsent draft or the scroll position. The
+              group needs a handle between every pair of panels, so the handle
+              stays too: zero-width, disabled and untabbable while closed. */}
+          <PanelResizeHandle
+            disabled={!chatOpen}
+            tabIndex={chatOpen ? 0 : -1}
+            aria-hidden={chatOpen ? undefined : true}
+            className={
+              chatOpen ? "w-1 bg-border hover:bg-primary transition-colors" : "w-0 pointer-events-none"
+            }
+          />
+          <Panel
+            id="agent"
+            order={3}
+            ref={agentPanelRef}
+            collapsible
+            collapsedSize={0}
+            defaultSize={chatOpen ? AGENT_DEFAULT_SIZE : 0}
+            minSize={20}
+            maxSize={36}
+            onResize={(size) => {
+              if (size > 0) agentSizeRef.current = size;
+            }}
+            onCollapse={() => {
+              // Dragged shut: the store follows the layout, same as the X.
+              if (chatOpen) setChatOpen(false);
+            }}
+          >
+            <div
+              className="flex h-full min-h-0 flex-col border-l border-border"
+              data-testid="agent-panel"
+              data-state={chatOpen ? "open" : "closed"}
+              aria-hidden={chatOpen ? undefined : true}
+              // React 18 drops a boolean `inert`; the empty string sets the
+              // attribute (the types say boolean, hence the cast).
+              {...((chatOpen ? {} : { inert: "" }) as Record<string, unknown>)}
+              ref={agentBodyRef}
+            >
+              <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border bg-surface-1 pl-3 pr-1">
+                <span className="text-xs font-medium">Agent</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="ml-auto h-6 w-6"
+                  title="Close agent (⌘I)"
+                  aria-label="Close agent"
+                  onClick={() => setChatOpen(false)}
                 >
-                  <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border bg-surface-1 pl-3 pr-1">
-                    <span className="text-xs font-medium">Agent</span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="ml-auto h-6 w-6"
-                      title="Close agent (⌘I)"
-                      aria-label="Close agent"
-                      onClick={() => setChatOpen(false)}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                  <div className="flex-1 min-h-0">
-                    <ChatArea />
-                  </div>
-                </div>
-              </Panel>
-            </>
-          )}
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <div className="flex-1 min-h-0">
+                <ChatArea />
+              </div>
+            </div>
+          </Panel>
         </PanelGroup>
       </div>
 
