@@ -100,6 +100,18 @@ export function CodeArtifact({ path }: { path: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content]);
 
+  // Unsaved edits live only in this buffer: warn before a reload or tab close
+  // drops them (the legacy CodeViewer did; this editor had lost the guard).
+  useEffect(() => {
+    if (!dirty || readOnly) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty, readOnly]);
+
   const language = LANG_BY_EXT[ext(path)] ?? "plaintext";
   const segments = path.split("/");
   const fileName = segments[segments.length - 1];
