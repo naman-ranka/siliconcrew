@@ -313,3 +313,22 @@ describe("ToolCallLine standalone", () => {
     expect(screen.getByTestId("tool-call-actor")).toHaveTextContent("subagent · pd-sweep");
   });
 });
+
+describe("keyboard on the run chip", () => {
+  it("Enter on the run chip is left to the chip (no row toggle, default kept)", () => {
+    setFeed([ev({ id: "b", tool: "run_simulation", runId: "sim_0003", resultSummary: "sim_0003 passed" })], [SIM_PASSED]);
+    render(<ActivityFeed />);
+    const chip = screen.getByTitle("Open sim_0003");
+    const notPrevented = fireEvent.keyDown(chip, { key: "Enter" });
+    expect(notPrevented).toBe(true);
+    expect(screen.queryByTestId("tool-call-details")).toBeNull();
+  });
+
+  it("Enter on the row itself still expands it", () => {
+    setFeed([ev({ id: "b", tool: "run_simulation", runId: "sim_0003", resultSummary: "sim_0003 passed" })], [SIM_PASSED]);
+    render(<ActivityFeed />);
+    const row = screen.getByTitle("Open sim_0003").closest('[role="button"]') as HTMLElement;
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(screen.getByTestId("tool-call-details")).toBeInTheDocument();
+  });
+});

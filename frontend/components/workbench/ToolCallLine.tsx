@@ -169,6 +169,9 @@ export function ToolCallLine(props: ToolCallLineProps) {
         aria-expanded={open}
         onClick={toggle}
         onKeyDown={(ev) => {
+          // Only the row's own keys: Enter/Space on the nested run chip must
+          // reach the chip's native click (opening the run), not toggle here.
+          if (ev.target !== ev.currentTarget) return;
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
             toggle();
