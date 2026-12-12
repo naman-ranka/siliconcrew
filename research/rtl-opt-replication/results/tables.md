@@ -43,7 +43,7 @@ Same four designs scored by **RTLScout's own evaluation flow** (their Docker ima
 | case9 | 5.4 / 0.106 | -26% / -4% ✓ | -7% / +1% ✓ | -53% / +13% ✗ (reset) | -46% / +2% ✓ | 2.03 |
 | case10 | 4.5 / 0.092 | -13% / +1% ✓ | -39% / +23% ✓ | -65% / +6% ✗ (reset) | -63% / +4% ✓ | 1.65 |
 | case11 | 4.3 / 0.093 | n/a | +0% / -4% ✓x | +0% / -3% ✓x | +0% / -4% ✓x | 0.73 |
-| case12 | 1109.0 / 1.789 | -1% / +2% ~ | -3% / +5% ~ | -5% / +15% ? | -9% / +4% ? | 2.82 |
+| case12 | 1109.0 / 1.789 | -1% / +2% ~ | -3% / +5% ~ | -5% / +15% ~ | -9% / +4% ~ | 2.82 |
 | case13 | 0.5 / 0.061 | +0% / +3% ✓ | +0% / +3% ✓ | +0% / +3% ✓ | +0% / +0% ✓ | 0.42 |
 | case14 | 1.2 / 0.091 | +0% / +1% ✓ | +0% / +0% ✓ | +0% / +0% ✓ | +0% / +0% ✓ | 0.73 |
 
@@ -51,8 +51,8 @@ Same four designs scored by **RTLScout's own evaluation flow** (their Docker ima
 |---|---|---|---|---|---|---|
 | RTLRewriter (pub.) | 13 | -7.8% | -2.5% | -1.2% | 0 | 11 ✓, 2 ~, 0 ✗ |
 | RTLScout Verilog (pub.) | 14 | -12.7% | -3.8% | +21.2% | 5 | 12 ✓, 2 ~, 0 ✗ |
-| RTLScout Spire (pub.) | 14 | -20.2% | -13.0% | +41.8% | 9 | 10 ✓, 1 ~, 2 ✗ |
-| Silicon Crew agent | 14 | -20.6% | -13.2% | -2.9% | 0 | 12 ✓, 1 ~, 0 ✗ |
+| RTLScout Spire (pub.) | 14 | -20.2% | -13.0% | +41.8% | 9 | 10 ✓, 2 ~, 2 ✗ |
+| Silicon Crew agent | 14 | -20.6% | -13.2% | -2.9% | 0 | 12 ✓, 2 ~, 0 ✗ |
 
 ## RTL-OPT (Nangate45 @1 ns): human reference and Silicon Crew agent vs the suboptimal original
 
