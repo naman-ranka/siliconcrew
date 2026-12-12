@@ -176,7 +176,7 @@ Same four designs scored by **RTLScout's own evaluation flow** (their Docker ima
 | case9 | 5.4 / 0.106 | -26% / -4% ✓ | -7% / +1% ✓ | -53% / +13% ✗ (reset) | -46% / +2% ✓ | 2.03 |
 | case10 | 4.5 / 0.092 | -13% / +1% ✓ | -39% / +23% ✓ | -65% / +6% ✗ (reset) | -63% / +4% ✓ | 1.65 |
 | case11 | 4.3 / 0.093 | n/a | +0% / -4% ✓x | +0% / -3% ✓x | +0% / -4% ✓x | 0.73 |
-| case12 | 1109.0 / 1.789 | -1% / +2% ~ | -3% / +5% ~ | -5% / +15% ? | -9% / +4% pending | 2.82 |
+| case12 | 1109.0 / 1.789 | -1% / +2% ~ | -3% / +5% ~ | -5% / +15% ? | -9% / +4% ? | 2.82 |
 | case13 | 0.5 / 0.061 | +0% / +3% ✓ | +0% / +3% ✓ | +0% / +3% ✓ | +0% / +0% ✓ | 0.42 |
 | case14 | 1.2 / 0.091 | +0% / +1% ✓ | +0% / +0% ✓ | +0% / +0% ✓ | +0% / +0% ✓ | 0.73 |
 
@@ -193,49 +193,49 @@ Same four designs scored by **RTLScout's own evaluation flow** (their Docker ima
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | add_sub | 269.5 | -20% | +40% | +17% | +30% | ✓ |  |  |  |  |  |
 | adder | 733.6 | -7% | -17% | -10% | -9% | ✓ | -40% | -13% | -35% | ✓ | 0.26 |
-| adder_carry | PnR failed/pending | -45% | +21% | n/a | n/a | ✓ | | | | | |
+| adder_carry | 54.8 | -45% | +21% | +0% | +0% | ✓ |  |  |  |  |  |
 | adder_select | 903.3 | -36% | -38% | -18% | -29% | ✓ |  |  |  |  |  |
 | addr_calcu | 239.7 | -45% | +0% | +0% | +0% | ✓ |  |  |  |  |  |
 | alu_64bit | 3246.3 | -42% | -21% | -24% | -36% | ✓ |  |  |  |  |  |
-| alu_8bit | 296.9 | -34% | -14% | n/a | n/a | ✓ | -13% | -11% | +2% | ✓ | 0.64 |
+| alu_8bit | 296.9 | -34% | -14% | -15% | -20% | ✓ | -13% | -11% | +2% | ✓ | 0.64 |
 | calculation | 1871.8 | -24% | -26% | -16% | -10% | ✓ |  |  |  |  |  |
-| comparator | PnR failed/pending | -18% | +0% | n/a | n/a | ✓x | | | | | |
-| comparator_16bit | PnR failed/pending | -31% | +26% | n/a | n/a | ✓ | | | | | |
-| comparator_2bit | 20.5 | -9% | +18% | n/a | n/a | ✓ |  |  |  |  |  |
-| comparator_4bit | PnR failed/pending | -10% | -17% | n/a | n/a | ✓ | | | | | |
-| comparator_8bit | PnR failed/pending | -6% | -21% | n/a | n/a | ✓ | | | | | |
+| comparator | 80.1 | -18% | +0% | +1% | +3% | ✓x |  |  |  |  |  |
+| comparator_16bit | 118.1 | -31% | +26% | +23% | +49% | ✓ | +1% | -3% | -3% | ✓ | 0.52 |
+| comparator_2bit | 20.5 | -9% | +18% | -2% | -4% | ✓ |  |  |  |  |  |
+| comparator_4bit | 41.2 | -10% | -17% | -14% | -28% | ✓ |  |  |  |  |  |
+| comparator_8bit | 81.9 | -6% | -21% | -16% | -29% | ✓ |  |  |  |  |  |
 | decoder_6bit | 235.7 | -49% | -26% | -5% | -19% | ✓ |  |  |  |  |  |
 | decoder_8bit | 516.6 | -56% | -40% | +43% | +63% | ✓ |  |  |  |  |  |
 | divider_16bit | 3701.9 | -52% | +13% | +177% | +196% | ✓÷ | -5% | -43% | -3% | ✓ | 0.67 |
 | divider_32bit | n/a |||||||||
-| divider_4bit | PnR failed/pending | -34% | -20% | n/a | n/a | ✓÷ | | | | | |
+| divider_4bit | 121.6 | -34% | -20% | +124% | +309% | ✓÷ |  |  |  |  |  |
 | divider_8bit | 792.1 | -27% | -13% | +153% | +176% | ✓÷ |  |  |  |  |  |
-| fsm | PnR failed/pending | -33% | +0% | n/a | n/a | ✓ | | | | | |
+| fsm | 151.4 | -33% | +0% | +0% | +0% | ✓ |  |  |  |  |  |
 | fsm_encode | 392.4 | -13% | +0% | +0% | +0% | ✓ | -67% |  |  |  |  |
-| gray | PnR failed/pending | -13% | +6% | n/a | n/a | ✓ | | | | | |
+| gray | 111.5 | -13% | +6% | +9% | +5% | ✓ | -16% | -13% | -16% | ✓ | 0.62 |
 | mac | 934.2 | -20% | -2% | -20% | -19% | ? |  |  |  |  |  |
 | mul | 513.4 | -6% | +1% | +11% | +9% | ✓ |  |  |  |  |  |
-| mul_const | PnR failed/pending | -7% | -15% | n/a | n/a | ✓ | | | | | |
+| mul_const | 117.0 | -7% | -15% | -2% | -5% | ✓ | -19% | -30% | +39% | ✓ | 0.46 |
 | mul_subexpression | 404.6 | -3% | +0% | +20% | +48% | ✓ | +7% | -4% | -0% | ✓ | 0.68 |
-| mult_if | PnR failed/pending | -7% | +0% | n/a | n/a | ✓x | | | | | |
+| mult_if | 25.8 | -7% | +0% | -5% | -14% | ✓x |  |  |  |  |  |
 | mux_4to1_16bit | 147.1 | -5% | +0% | +2% | +6% | ✓x |  |  |  |  |  |
 | mux_4to1_64bit | 591.6 | -1% | +0% | +1% | +6% | ✓x |  |  |  |  |  |
-| mux_dead | PnR failed/pending | -17% | +9% | n/a | n/a | ✓x | | | | | |
+| mux_dead | 56.9 | -17% | +9% | +0% | +0% | ✓x | -6% | -21% | -17% | ✓ | 0.33 |
 | mux_encode | n/a |||||||||
 | mux_large | 222.4 | -35% | +20% | +10% | +25% | ✓x |  |  |  |  |  |
 | register | 9916.2 | -2% | -0% | -0% | +1% | ✓ |  |  |  |  |  |
-| saturating_add | PnR failed/pending | -20% | +0% | n/a | n/a | ✓ | | | | | |
-| selector | PnR failed/pending | -12% | -15% | n/a | n/a | ✓ | | | | | |
-| sub_16bit | 198.4 | -15% | +13% | n/a | n/a | ✓ |  |  |  |  |  |
+| saturating_add | 160.7 | -20% | +0% | -6% | -7% | ✓ | +0% | -29% | -14% | ✓ | 0.37 |
+| selector | 65.4 | -12% | -15% | -20% | -25% | ✓ |  |  |  |  |  |
+| sub_16bit | 198.4 | -15% | +13% | -24% | -38% | ✓ |  |  |  |  |  |
 | sub_32bit | 234.1 | -10% | -10% | +51% | +114% | ✓ |  |  |  |  |  |
-| sub_4bit | PnR failed/pending | -19% | -9% | n/a | n/a | ✓ | | | | | |
-| sub_8bit | PnR failed/pending | -9% | -12% | n/a | n/a | ✓ | | | | | |
-| ticket_machine | PnR failed/pending | -31% | +0% | n/a | n/a | ✓ | | | | | |
+| sub_4bit | 30.1 | -19% | -9% | +14% | +37% | ✓ |  |  |  |  |  |
+| sub_8bit | 58.8 | -9% | -12% | +24% | +59% | ✓ |  |  |  |  |  |
+| ticket_machine | 55.6 | -31% | +0% | +1% | +2% | ✓ |  |  |  |  |  |
 
-Human references, our flow: mean Δarea +29.1% over 19 designs (Yosys synthesis area: +20.6%; paper's DC numbers for the same designs: -23.8%). Median post-route: +5.8%.
+Human references, our flow: mean Δarea +22.3% over 38 designs (Yosys synthesis area: +12.7%; paper's DC numbers for the same designs: -21.6%). Median post-route: +0.2%.
 Gate count (clock-independent), human references: mean -4.0% over 38 designs vs paper DC -21.6% on the same designs; 18 of 38 references are smaller.
 Agent vs human reference by gate count on the agent's 10 designs: agent -15.8%, human +0.8%; agent smaller or equal on 8: adder -40/-17, alu_8bit -13/-14, comparator_16bit +1/+26, divider_16bit -5/+13, fsm_encode -67/+0, gray -16/+6, mul_const -19/-15, mul_subexpression +7/+0, mux_dead -6/+9, saturating_add +0/+0
-Agent on its 3 designs: mean Δarea -20.0% vs human reference +78.4% on the same designs; agent beats or ties the human reference on 3.
+Agent on its 9 designs: mean Δarea -18.5% vs human reference +28.6% on the same designs; agent beats or ties the human reference on 8.
 
 ### Dr. RTL (Nangate45)
 
