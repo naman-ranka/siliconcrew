@@ -13,7 +13,7 @@ def pct(a, b): return 100 * (a - b) / b
 def ok(m): return m and m.get("area_logic_um2") is not None
 
 # ---------- equivalence verdicts, best evidence wins ----------
-SYM = {"equivalent": "✓", "not_equivalent": "✗", "unknown": "?", "unsupported": "?", "vacuous_or_error": "?", "error": "?"}
+SYM = {"equivalent": "✓", "bounded_equivalent": "≈b", "not_equivalent": "✗", "unknown": "?", "unsupported": "?", "vacuous_or_error": "?", "error": "?"}
 def verdict_map(main, extra):
     """main/extra: lists of (key, result, tag). A later 'equivalent' with a qualifier overrides an inconclusive main."""
     out = {}
@@ -28,7 +28,8 @@ eq_rtlr = verdict_map([((d["case"], d["variant"]), d["result"], "") for d in jl(
                       [((d["case"], d["variant"]), d["result"], "x") for d in jl("eq_rtlr_gx.jsonl")])
 for d in jl("cosim_rtlr.jsonl"):
     k = (d["case"], d["variant"])
-    if eq_rtlr.get(k, ("?",))[0] not in ("✓",) and d["cosim"]["mismatches"] == 0:
+    # simulation only fills in where formal was inconclusive or missing; never over a counterexample or a proof
+    if eq_rtlr.get(k, ("?",))[0] == "?" and d["cosim"]["mismatches"] == 0:
         eq_rtlr[k] = ("~", f"random co-sim {d['cosim']['vectors']} vectors, 0 mismatches", None)
 eq_opt = verdict_map([((d["design"], d["variant"]), d["result"], "") for d in jl("eq_rtlopt.jsonl")],
                      [((d["design"], d["variant"]), d["result"], "x") for d in jl("eq_rtlopt_xfree.jsonl")] +
@@ -36,7 +37,7 @@ eq_opt = verdict_map([((d["design"], d["variant"]), d["result"], "") for d in jl
 
 print("Legend: ✓ proven equivalent (and a planted bug was caught by the same check); ✓x proven with x/undriven bits handled "
       "(see report); ✓÷ proven for every input except divide-by-zero; ~ random co-simulation only, no proof; "
-      "✗ counterexample found; ? checker could not decide.\n")
+      "≈b bounded check passed (no counterexample within N cycles, not a proof); ✗ counterexample found; ? checker could not decide.\n")
 
 # ---------- FP16 multiplier ----------
 print("## FP16 multiplier (ASAP7, register-wrapped, wrapper flops excluded)\n")

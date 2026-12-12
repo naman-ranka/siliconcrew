@@ -113,7 +113,7 @@ write_verilog -noattr miter.v
         open(out + f"/{name}.sby", "w").write(sby)
         rc, log, dt = docker(f"timeout {a.timeout} sby -f {name}.sby > {name}.log 2>&1; echo rc=$?; tail -15 {name}.log", a.timeout + 60)
         if "DONE (PASS" in log:
-            res.update(verdict="equivalent", proof=kind, seconds=dt, log=out + f"/{name}.log"); break
+            res.update(verdict="equivalent" if eng == "abc pdr" else "bounded_equivalent", proof=kind, seconds=dt, log=out + f"/{name}.log"); break
         if "DONE (FAIL" in log:
             res.update(verdict="not_equivalent", proof=kind, seconds=dt, log=out + f"/{name}.log", note="counterexample trace in " + name); break
         res.update(verdict="unknown", proof=kind + " inconclusive", seconds=dt, log=out + f"/{name}.log")
@@ -130,7 +130,7 @@ if mode == "seq" and not a.no_selfcheck and not a.no_sanity and res.get("verdict
     res["self_check"] = sv
     if sv != "equivalent":
         res["verdict"] = "unsupported"; res["note"] = "the original is not equivalent to itself under this formal model (latches / nondeterminism); counterexample is meaningless"
-if not a.no_sanity and res.get("verdict") == "equivalent":
+if not a.no_sanity and res.get("verdict") in ("equivalent", "bounded_equivalent"):
     mfiles = make_mutant()
     cmd = [sys.executable, os.path.abspath(__file__), "--gold", a.gold, "--gate", ",".join(mfiles), "--top", a.top, "--gate-top", gate_top,
            "--mode", mode, "--depth", str(a.depth), "--warmup", str(a.warmup), "--out", out + "_sanity", "--timeout", str(a.timeout), "--no-sanity"]

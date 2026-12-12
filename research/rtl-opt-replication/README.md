@@ -131,7 +131,7 @@ Special cases:
 
 ## Full results
 
-Legend: ✓ proven equivalent (and a planted bug was caught by the same check); ✓x proven with x/undriven bits handled (see report); ✓÷ proven for every input except divide-by-zero; ~ random co-simulation only, no proof; ✗ counterexample found; ? checker could not decide.
+Legend: ✓ proven equivalent (and a planted bug was caught by the same check); ✓x proven with x/undriven bits handled (see report); ✓÷ proven for every input except divide-by-zero; ~ random co-simulation only, no proof; ≈b bounded check passed (no counterexample within N cycles, not a proof); ✗ counterexample found; ? checker could not decide.
 
 ### FP16 multiplier (ASAP7, register-wrapped, wrapper flops excluded)
 
