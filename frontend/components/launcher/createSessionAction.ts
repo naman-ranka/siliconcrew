@@ -5,25 +5,22 @@
 // modal and the Launcher's replay effect can call it.
 
 import { useStore } from "@/lib/store";
-import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
-import type { ViewMode } from "@/lib/nav";
 import { slugify } from "./util";
 
 export interface CreateSessionInput {
   /** Raw user-typed name (slugified here, same as the modal preview). */
   name: string;
-  posture: ViewMode;
   /** Raw group name; empty string = no group. */
   group: string;
 }
 
 /**
  * Resolve the group (existing by display name OR immutable slug-id; create on
- * the fly; on a 409 reload-and-re-match), create the session on the catalog
- * default model, and persist the chosen shell. Throws on failure — callers
- * own the error surface. Returns the new session id for navigation.
+ * the fly; on a 409 reload-and-re-match) and create the session on the
+ * catalog default model. One workbench layout: no posture is chosen or
+ * stored. Throws on failure — callers own the error surface. Returns the new session id for navigation.
  */
-export async function performCreate({ name, posture, group }: CreateSessionInput): Promise<string> {
+export async function performCreate({ name, group }: CreateSessionInput): Promise<string> {
   const slug = slugify(name) || "untitled";
   const { createSession, createProject } = useStore.getState();
 
@@ -57,11 +54,14 @@ export async function performCreate({ name, posture, group }: CreateSessionInput
     }
   }
 
-  // Model: the real catalog default (loaded by the modal / launcher);
-  // sessionsApi falls back to its own default when the registry hasn't landed.
+  // Model: the real catalog default. Await the registry first: the Launcher's
+  // Upload Verilog and the sign-in replay call this without the modal having
+  // loaded it, and a null default silently fell back to the hardcoded model
+  // below (wrong provider when only one key is set). loadModels is a no-op
+  // once loaded and never throws.
+  await useStore.getState().loadModels();
   const { defaultModel, models } = useStore.getState();
   const model = defaultModel ?? models[0]?.id ?? "gemini-3.1-flash-lite";
   const session = await createSession(slug, model, projectId);
-  useWorkbenchUiStore.getState().setShell(session.id, posture);
   return session.id;
 }

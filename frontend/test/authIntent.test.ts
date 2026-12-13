@@ -8,9 +8,24 @@ describe("authIntent", () => {
   beforeEach(() => sessionStorage.clear());
 
   it("round-trips a create intent and clears on take", () => {
-    stashAuthIntent({ kind: "create", name: "my fifo", posture: "ide", group: "demos" });
-    expect(takeAuthIntent()).toEqual({ kind: "create", name: "my fifo", posture: "ide", group: "demos" });
+    stashAuthIntent({ kind: "create", name: "my fifo", group: "demos" });
+    expect(takeAuthIntent()).toEqual({ kind: "create", name: "my fifo", group: "demos" });
     expect(takeAuthIntent()).toBeNull(); // read-and-clear: second take is empty
+  });
+
+  it("still parses a create intent stashed by an older build with a posture", () => {
+    // One workbench layout (bench-ui): `posture` is no longer written, but a
+    // sign-in round trip that straddles a deploy must still replay.
+    sessionStorage.setItem(
+      "sc-auth-intent",
+      JSON.stringify({
+        intent: { kind: "create", name: "fifo", posture: "agent", group: "" },
+        at: Date.now(),
+      })
+    );
+    const intent = takeAuthIntent("create");
+    expect(intent?.kind).toBe("create");
+    expect(intent && "name" in intent && intent.name).toBe("fifo");
   });
 
   it("round-trips fork and createGroup intents", () => {

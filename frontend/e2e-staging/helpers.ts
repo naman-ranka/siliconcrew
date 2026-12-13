@@ -77,7 +77,7 @@ export async function signIn(page: Page) {
 
 export async function newSession(page: Page, name: string): Promise<string> {
   await page.goto("/");
-  await page.getByRole("button", { name: "New session" }).first().click();
+  await page.getByRole("button", { name: "New workspace" }).first().click();
   const nameInput = page.getByPlaceholder("Workspace name — e.g. sync_fifo");
   await expect(nameInput).toBeVisible();
   await nameInput.fill(name);

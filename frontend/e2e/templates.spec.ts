@@ -3,8 +3,8 @@ import { test, expect, Route, Page } from "@playwright/test";
 /**
  * Wave 11 — templates (bundles) & forks.
  *
- * Drives the real frontend against a stateful mock: the Launcher Examples
- * gallery → preview slide-over ("what's inside") → Fork → lands in /w/{fork}
+ * Drives the real frontend against a stateful mock: the empty home's example
+ * chips (and the /examples table) → preview slide-over ("what's inside") → Fork → lands in /w/{fork}
  * with the file tree, the Activity dock showing the bundle's tool trajectory,
  * and the "forked from" provenance chip. The fork backend (copy + rewrites) is
  * pytest-covered; what's under test here is the wiring.
@@ -65,8 +65,8 @@ function installMocks(page: Page) {
     const p = url.pathname;
     const m = route.request().method();
 
-    // Launcher boot — no existing sessions, so the Examples gallery is the
-    // primary content for a fresh user.
+    // Home boot — no existing sessions, so the empty state offers example
+    // chips (the full list lives at /examples).
     if (p === "/api/sessions" && m === "GET") return json(route, []);
     if (p === "/api/projects" && m === "GET") return json(route, []);
     if (p === "/api/models" && m === "GET")
@@ -117,20 +117,17 @@ function installMocks(page: Page) {
   });
 }
 
-test("examples → preview → fork → lands in the forked workbench with the trajectory", async ({ page }) => {
+test("empty home → example chip → preview → fork → lands in the forked workbench with the trajectory", async ({ page }) => {
   await installMocks(page);
   await page.goto("/");
 
-  // The Examples gallery renders the bundle card with its highlights.
-  const section = page.getByTestId("examples-section");
-  await expect(section).toBeVisible();
-  const card = page.getByTestId("example-card-sync_fifo");
-  await expect(card).toBeVisible();
-  await expect(card.getByText("Synchronous FIFO")).toBeVisible();
-  await expect(card.getByText("Lint clean (iverilog)")).toBeVisible();
+  // The quiet empty state: one line + New workspace / Upload Verilog + chips.
+  await expect(page.getByTestId("empty-home")).toContainText("No workspaces yet.");
+  const chip = page.getByTestId("example-chip-sync_fifo");
+  await expect(chip).toHaveText("Synchronous FIFO");
 
-  // Card → the preview slide-over shows "what's inside".
-  await card.click();
+  // Chip → the preview slide-over shows "what's inside".
+  await chip.click();
   const preview = page.getByTestId("template-preview");
   await expect(preview).toBeVisible();
   await expect(preview.getByText("sync_fifo.v")).toBeVisible();
@@ -143,6 +140,7 @@ test("examples → preview → fork → lands in the forked workbench with the t
   ]);
   expect(req.method()).toBe("POST");
   await page.waitForURL((u) => u.pathname === `/w/${FORK_SESSION.id}`);
+  expect(new URL(page.url()).search).toBe(""); // one layout: no ?view=
 
   // The forked workbench boots: file tree from the copied workspace…
   await expect(page.getByText("sync_fifo.v")).toBeVisible();
@@ -153,6 +151,18 @@ test("examples → preview → fork → lands in the forked workbench with the t
   // …and the breadcrumb carries the "forked from" provenance chip.
   await expect(page.getByTestId("forked-from-chip")).toContainText("forked from Synchronous FIFO");
   await page.screenshot({ path: "e2e-artifacts/templates-fork.png", fullPage: true });
+});
+
+test("top-bar Examples link → /examples table → row opens the preview", async ({ page }) => {
+  await installMocks(page);
+  await page.goto("/");
+  await page.getByTestId("examples-link").click();
+  await page.waitForURL((u) => u.pathname === "/examples");
+  const row = page.getByTestId("example-row-sync_fifo");
+  await expect(row).toContainText("Synchronous FIFO");
+  await expect(row).toContainText("Lint clean (iverilog)");
+  await row.click();
+  await expect(page.getByTestId("template-preview")).toBeVisible();
 });
 
 test("gallery unreachable → honest 'unable to connect' panel with Retry", async ({ page }) => {
@@ -174,6 +184,6 @@ test("gallery unreachable → honest 'unable to connect' panel with Retry", asyn
   const panel = page.getByTestId("examples-unavailable");
   await expect(panel).toBeVisible();
   await expect(page.getByTestId("retry-templates")).toBeVisible();
-  // The populated gallery is NOT shown in its place.
-  await expect(page.getByTestId("examples-section")).toHaveCount(0);
+  // No example chips are shown in its place.
+  await expect(page.getByTestId("example-chips")).toHaveCount(0);
 });

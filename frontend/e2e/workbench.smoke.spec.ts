@@ -11,10 +11,10 @@ import { test, expect, Route, Page } from "@playwright/test";
  * and the open-artifact tab model.
  */
 
-// ---- Launcher (S2) ----------------------------------------------------------
-// `/` is the Launcher: recency-first cards (name · thread count · updated ·
-// group tag), search, the lazy thread drawer (manifest + threads fetched only
-// for the selected card) and the create modal → /w/{id}.
+// ---- Home (bench-ui PR 1) -----------------------------------------------------
+// `/` is the home: a focused search over a table of workspaces with per-run
+// facts (GET /api/run-facts), Enter / one click opens /w/{id}, the chats drawer
+// behind a row's "…" menu, and the create modal → /w/{id}.
 
 const LAUNCHER_SESSIONS = [
   {
@@ -45,6 +45,18 @@ function installLauncherMocks(page: Page) {
     const m = route.request().method();
 
     if (p === "/api/sessions" && m === "GET") return json(route, LAUNCHER_SESSIONS);
+    if (p === "/api/run-facts" && m === "GET")
+      return json(route, {
+        sync_fifo: {
+          top: "sync_fifo", clockNs: 10,
+          lastSim: { runId: "sim_0002", status: "passed", mode: "rtl", createdAt: "2026-07-03T08:00:00Z" },
+          lastSynth: {
+            runId: "synth_0001", status: "completed", createdAt: "2026-07-03T08:30:00Z",
+            worstSlackNs: 9.19, cells: 237, areaUm2: 1800.5, powerMw: 0.2,
+          },
+        },
+        uart_tx: { top: "uart_tx", clockNs: 20, lastSim: null, lastSynth: null },
+      });
     if (p === "/api/sessions" && m === "POST") return json(route, NEW_SESSION);
     if (p === "/api/projects" && m === "GET")
       return json(route, [{ id: "g1", name: "asu_hackathon", created_at: null }]);
@@ -92,53 +104,63 @@ function installLauncherMocks(page: Page) {
   });
 }
 
-test("launcher boot: cards render, search filters, drawer hydrates, modal opens", async ({ page }) => {
+test("home boot: table rows with run facts, search + Enter opens, chats behind the … menu", async ({ page }) => {
   await installLauncherMocks(page);
   await page.goto("/");
 
-  // Cards lead with recency truth: mono name + thread count (no run verdicts,
-  // no file chips at this level — revision 1).
-  const fifo = page.getByTestId("session-card-sync_fifo");
-  const uart = page.getByTestId("session-card-uart_tx");
+  // Search is focused on load.
+  const search = page.getByTestId("workspace-search");
+  await expect(search).toBeFocused();
+
+  const fifo = page.getByTestId("workspace-row-sync_fifo");
+  const uart = page.getByTestId("workspace-row-uart_tx");
   await expect(fifo).toBeVisible();
-  await expect(fifo.getByTitle("3 chats")).toBeVisible();
-  await expect(uart.getByTitle("2 chats")).toBeVisible();
+  // Per-RUN facts: design top + clock, last sim, last synth (slack + cells).
+  await expect(page.getByTestId("design-sync_fifo")).toHaveText("sync_fifo · 10 ns");
+  await expect(page.getByTestId("last-sim-sync_fifo")).toContainText("rtl passed");
+  await expect(page.getByTestId("last-synth-sync_fifo")).toContainText("+9.19 ns");
+  await expect(page.getByTestId("last-synth-sync_fifo")).toContainText("237 cells");
+  await expect(page.getByTestId("last-synth-sync_fifo")).toHaveAttribute("title", /^synth_0001 · /);
+  await expect(page.getByTestId("last-synth-uart_tx")).toContainText("not run");
   // Recent view shows the group tag.
   await expect(fifo.getByText("asu_hackathon")).toBeVisible();
 
-  // Search filters by name.
-  const search = page.getByPlaceholder("Search workspaces…");
-  await search.fill("uart");
-  await expect(fifo).toHaveCount(0);
-  await expect(uart).toBeVisible();
-  await search.fill("");
-  await expect(fifo).toBeVisible();
-
-  // Card click → drawer with the ONE lazy hydration: manifest (file count +
-  // chips) and the chats list.
-  await fifo.click();
+  // The chats list is behind the row's "…" menu (one click opens instead).
+  await fifo.hover();
+  await page.getByRole("button", { name: "More actions for sync_fifo" }).click();
+  await page.getByText("Chats…").click();
   const drawer = page.getByTestId("thread-drawer");
   await expect(drawer).toBeVisible();
   await expect(drawer.getByText("4 files")).toBeVisible();
-  await expect(drawer.getByText("3 chats")).toBeVisible();
-  await expect(drawer.getByText("sync_fifo.v")).toBeVisible(); // file chip
-  await expect(drawer.getByText("+1")).toBeVisible(); // 4 files → 3 chips + overflow
   await expect(drawer.getByText("FIFO signoff")).toBeVisible();
-  await expect(drawer.getByRole("button", { name: /Open in IDE/ })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Open workspace" })).toBeVisible();
   await page.screenshot({ path: "e2e-artifacts/launcher-drawer.png", fullPage: true });
+  await drawer.getByRole("button", { name: "Close drawer" }).click();
 
-  // "New session" opens the create modal with the live slug preview.
-  await page.getByRole("button", { name: "New session" }).click();
-  await expect(page.getByPlaceholder("Workspace name — e.g. sync_fifo")).toBeVisible();
-  await expect(page.getByText("untitled")).toBeVisible(); // workspace/untitled/ preview
+  // Type to filter, Enter opens the first visible row at /w/{id} (no view=).
+  await search.fill("uart");
+  await expect(fifo).toHaveCount(0);
+  await expect(uart).toBeVisible();
+  await search.press("Enter");
+  await page.waitForURL((u) => u.pathname === "/w/uart_tx");
+  expect(new URL(page.url()).search).toBe("");
 });
 
-test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", async ({ page }) => {
+test("home: one click on a row opens the workspace", async ({ page }) => {
   await installLauncherMocks(page);
   await page.goto("/");
-  await expect(page.getByTestId("session-card-sync_fifo")).toBeVisible();
+  await page.getByTestId("workspace-row-sync_fifo").click();
+  await page.waitForURL((u) => u.pathname === "/w/sync_fifo");
+  expect(new URL(page.url()).search).toBe("");
+});
 
-  await page.getByRole("button", { name: "New session" }).click();
+test("home create flow: modal (no Start in) → POST /api/sessions → lands on /w/{id}", async ({ page }) => {
+  await installLauncherMocks(page);
+  await page.goto("/");
+  await expect(page.getByTestId("workspace-row-sync_fifo")).toBeVisible();
+
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await expect(page.getByText("Start in")).toHaveCount(0);
   await page.getByPlaceholder("Workspace name — e.g. sync_fifo").fill("New Block");
   // Live slug preview follows the name.
   await expect(page.getByText("new_block")).toBeVisible();
@@ -151,6 +173,7 @@ test("launcher create flow: modal → POST /api/sessions → lands on /w/{id}", 
 
   await page.waitForURL((u) => u.pathname === "/w/new_block");
   expect(new URL(page.url()).pathname).toBe("/w/new_block");
+  expect(new URL(page.url()).search).toBe("");
 });
 
 // S1: /workbench is a redirect shim. With no lastSessionId persisted (fresh

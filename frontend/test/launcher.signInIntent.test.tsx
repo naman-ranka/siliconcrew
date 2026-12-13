@@ -22,13 +22,6 @@ vi.mock("@/lib/store", () => ({
     setState: (p: Record<string, unknown>) => Object.assign(storeState, p),
   }),
 }));
-vi.mock("@/lib/workbenchUiStore", () => ({
-  useWorkbenchUiStore: Object.assign(() => ({}), {
-    getState: () => ({ perSession: {}, setShell: vi.fn() }),
-  }),
-}));
-vi.mock("@/components/branding/Hero", () => ({ Hero: () => <div /> }));
-vi.mock("@/components/branding/LandingFooter", () => ({ LandingFooter: () => <div /> }));
 vi.mock("@/components/branding/Logo", () => ({ Logo: () => <div /> }));
 vi.mock("@/components/auth/AccountChip", () => ({ AccountChip: () => <div /> }));
 vi.mock("@/components/workbench/ThemeToggle", () => ({ ThemeToggle: () => <div /> }));
@@ -73,7 +66,7 @@ beforeEach(() => {
 describe("Launcher — sign-in on intent", () => {
   it("signed-out New session gates BEFORE the modal: sign-in + openCreate stash, no form", () => {
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /New workspace/i })[0]);
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(KEY)).toContain("openCreate");
     expect(screen.queryByTestId("create-modal")).not.toBeInTheDocument();
@@ -111,7 +104,7 @@ describe("Launcher — sign-in on intent", () => {
   it("does not gate when auth is disabled (self-host): modal opens directly", () => {
     authState = { enabled: false, status: "anonymous", signIn };
     render(<Launcher />);
-    fireEvent.click(screen.getAllByRole("button", { name: /New session/i })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /New workspace/i })[0]);
     expect(signIn).not.toHaveBeenCalled();
     expect(screen.getByTestId("create-modal")).toBeInTheDocument();
   });
