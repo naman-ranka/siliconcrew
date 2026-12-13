@@ -12,6 +12,7 @@ in ``src/api/actions.py`` and the snapshot embeds the most recent page.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import datetime
@@ -22,7 +23,11 @@ from src.utils.attempt_logger import EVENTS_FILE, _read_events
 # Sources recorded by attempt_logger → UI actor buckets. The agent's WS loop
 # logs "api_ws"; MCP logs "mcp"; the REST action layer logs "ui"; a subagent
 # child logs "subagent:<role>" (src/agents/subagents.py).
-_SOURCE_MAP = {"api_ws": "agent", "agent": "agent", "ui": "user", "user": "user", "mcp": "mcp"}
+_SOURCE_MAP = {"api_ws": "agent", "agent": "agent", "ui": "user", "user": "user", "mcp": "mcp",
+               # The orchestrator's own records (a run's completion event) are
+               # nobody's tool call: crediting them to "agent" told a user who
+               # never opened the agent that it had run their synthesis.
+               "system": "system"}
 
 # A child's tool calls used to fall through this map's default and land in the
 # "agent" bucket, which made a subagent's work indistinguishable from its
@@ -33,7 +38,6 @@ _SOURCE_MAP = {"api_ws": "agent", "agent": "agent", "ui": "user", "user": "user"
 # reads exactly as it did before.
 _SUBAGENT_SOURCE = "subagent"
 
-_RUN_ID_PAT = re.compile(r"\b(?:sim|synth)_\d{1,6}\b")
 _RESULT_SUMMARY_MAX = 500
 # A tool without a run directory cites its report record in its reply.
 _RECORD_PATS = (
@@ -83,17 +87,38 @@ def _iso_delta_ms(start: Optional[str], end: Optional[str]) -> Optional[int]:
         return None
 
 
-def _extract_run_id(args: Any, result_text: Optional[str]) -> Optional[str]:
-    """Best-effort run id: explicit arg fields first, then id patterns in the result."""
+# Tools that CREATE a run name their own run in the reply; a run_id argument
+# on them names the INPUT run (a post-synthesis sim reads synth_0001's netlist,
+# retry_pd retries synth_0002), so it must never label the row. Every other
+# tool only CITES runs: its row belongs to a run only when an argument says so
+# (a file listing that mentions sim_runs/sim_0001 is not that run's event).
+_RUN_PRODUCERS = {"run_simulation": "sim", "start_synthesis": "synth", "retry_pd": "synth"}
+
+
+def _produced_run_id(kind: str, result_text: str) -> Optional[str]:
+    try:
+        parsed = json.loads(result_text)
+    except (ValueError, TypeError):
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("run_id", "id"):
+            val = parsed.get(key)
+            if isinstance(val, str) and val.startswith(kind + "_"):
+                return val
+    m = re.search(rf"\b{kind}_\d{{1,6}}\b", result_text)
+    return m.group(0) if m else None
+
+
+def _extract_run_id(tool: Any, args: Any, result_text: Optional[str]) -> Optional[str]:
+    """The run this row is ABOUT: the run a producer created, else the run an argument names."""
+    kind = _RUN_PRODUCERS.get(str(tool or ""))
+    if kind:
+        return _produced_run_id(kind, result_text) if result_text else None
     if isinstance(args, dict):
         for key in ("run_id", "runId", "source_run_id", "sourceRunId"):
             val = args.get(key)
             if isinstance(val, str) and val:
                 return val
-    if result_text:
-        m = _RUN_ID_PAT.search(result_text)
-        if m:
-            return m.group(0)
     return None
 
 
@@ -146,7 +171,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "status": "running",
                 "resultSummary": "",
                 "durationMs": None,
-                "runId": _extract_run_id(args, None),
+                "runId": _extract_run_id(tool, args, None),
                 "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": ts,
@@ -202,7 +227,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
                 "status": "running",
                 "resultSummary": "",
                 "durationMs": None,
-                "runId": _extract_run_id(args, rec.get("result")),
+                "runId": _extract_run_id(tool, args, rec.get("result")),
                 "recordId": None,
                 "threadId": rec.get("thread_id"),
                 "_callTs": None,
@@ -215,7 +240,7 @@ def build_activity_events(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         ev["resultSummary"] = result_text[:_RESULT_SUMMARY_MAX]
         if not ev["args"] and args:
             ev["args"] = args
-        ev["runId"] = _extract_run_id(args, result_text) or ev["runId"]
+        ev["runId"] = _extract_run_id(tool, args or ev["args"], result_text) or ev["runId"]
         if not ev.get("_recordById"):
             # The call's own reply names its record: that beats pairing by order.
             ev["recordId"] = _scraped(result_text, tool) or ev.get("recordId")

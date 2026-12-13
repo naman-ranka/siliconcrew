@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MessageList, WELCOME_CARDS } from "@/components/chat/MessageList";
+import { MessageList, WELCOME_CARDS, WORKSPACE_CARDS } from "@/components/chat/MessageList";
 import { useStore } from "@/lib/store";
 
 // E4 (onboarding wave): the four welcome cards are validated research
@@ -12,6 +12,9 @@ describe("welcome cards", () => {
       messages: [],
       isStreaming: false,
       currentSession: "welcome-test",
+      manifest: null,
+      files: [],
+      runs: [],
     } as never);
   });
 
@@ -55,5 +58,52 @@ describe("welcome cards", () => {
       const id = `welcome-card-${c.label.toLowerCase().replace(/\s+/g, "-")}`;
       expect(screen.getByTestId(id)).toBeTruthy();
     }
+  });
+
+  it("prompts for a workspace with a design are human-voice too", () => {
+    for (const c of WORKSPACE_CARDS) {
+      expect(c.prompt.length).toBeGreaterThan(80);
+      expect(c.prompt).not.toContain("—");
+      expect(c.prompt).not.toMatch(/\(1\)|step 1|first,? call/i);
+    }
+  });
+});
+
+describe("agent panel empty state follows the workspace", () => {
+  const id = (label: string) => `welcome-card-${label.toLowerCase().replace(/\s+/g, "-")}`;
+  beforeEach(() => {
+    cleanup();
+    useStore.setState({ messages: [], isStreaming: false, currentSession: "ws-test", manifest: null, files: [], runs: [] } as never);
+  });
+
+  it("a truly empty workspace keeps the generic greeting", () => {
+    render(<MessageList />);
+    expect(screen.getByText("What silicon will you design today?")).toBeTruthy();
+    expect(screen.getByTestId(id("Design a FIFO"))).toBeTruthy();
+  });
+
+  it("design files switch to workspace-aware copy: Brief kept, FIFO dropped", () => {
+    useStore.setState({ files: [{ name: "uart_tx.v", path: "uart_tx.v", type: "verilog", size: 10, modified: "" }] } as never);
+    render(<MessageList />);
+    expect(screen.getByText("Ask about this design, or give it a task")).toBeTruthy();
+    expect(screen.queryByText("What silicon will you design today?")).toBeNull();
+    expect(screen.getByTestId(id("Brief this workspace"))).toBeTruthy();
+    expect(screen.queryByTestId(id("Design a FIFO"))).toBeNull();
+    for (const c of WORKSPACE_CARDS) expect(screen.getByTestId(id(c.label))).toBeTruthy();
+  });
+
+  it("runs alone also count as a design; a card sends its full prompt", () => {
+    const sendMessage = vi.fn();
+    useStore.setState({ runs: [{ id: "sim_0001" }], sendMessage } as never);
+    render(<MessageList />);
+    expect(screen.getByText("Ask about this design, or give it a task")).toBeTruthy();
+    fireEvent.click(screen.getByTestId(id("Brief this workspace")));
+    expect(sendMessage).toHaveBeenCalledWith(WELCOME_CARDS[1].prompt);
+  });
+
+  it("a non-design file (a stray yaml) doesn't count", () => {
+    useStore.setState({ files: [{ name: "x.yaml", path: "x.yaml", type: "yaml", size: 1, modified: "" }] } as never);
+    render(<MessageList />);
+    expect(screen.getByText("What silicon will you design today?")).toBeTruthy();
   });
 });

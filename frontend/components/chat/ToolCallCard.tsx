@@ -5,9 +5,6 @@ import {
   Activity,
   ArrowRight,
   BarChart3,
-  ChevronDown,
-  ChevronRight,
-  Check,
   CircuitBoard,
   Code2,
   FileText,
@@ -16,18 +13,16 @@ import {
   MonitorPlay,
   Table2,
   Type,
-  X,
-  Loader2,
-  Wrench,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/store";
 import { useElapsedSeconds } from "@/lib/useElapsed";
 import { parseArtifactKey } from "@/lib/artifactKeys";
 import { openArtifact } from "@/lib/openArtifact";
-import { prettifyToolName } from "@/lib/commandSurface";
-import { artifactKeyForToolCall } from "@/lib/toolArtifacts";
+import { RUN_ID_RE, artifactKeyForToolCall } from "@/lib/toolArtifacts";
 import { artifactAvailability } from "@/lib/runArtifacts";
+import { isFailureStatus } from "@/lib/resultStatus";
+import { ToolCallLine } from "@/components/workbench/ToolCallLine";
 import type { ArtifactKind, RunReport, ToolCall, ToolResult } from "@/types";
 import { verdictMeta } from "@/components/workbench/report/format";
 
@@ -162,6 +157,15 @@ export function RecordSummaryLine({
   );
 }
 
+/** The run a finished call names: the run its artifact key points at. */
+function runIdOf(key: string | null): string | null {
+  const ref = recordIdOf(key);
+  return ref && RUN_ID_RE.exec(ref)?.[0] === ref ? ref : null;
+}
+
+/** A streamed chat tool call, rendered as the shared ToolCallLine so the
+ *  agent panel and the Activity dock read the same. The chat keeps its own
+ *  source (the streamed call + its full reply); only the row is shared. */
 export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -170,29 +174,6 @@ export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps)
   // (already-complete) card shows no bogus duration. (Shared clock — W5/A21.)
   const elapsed = useElapsedSeconds(!result);
 
-  // Derived from the tool's own name (the same prettifier the Command Surface
-  // uses), not a hand-kept prose map: sixteen gerunds ("Running Simulation")
-  // covered a third of the registry and quietly reverted every other tool —
-  // and every renamed one — to the raw name.
-  const toolLabel = prettifyToolName(toolCall.name);
-  const normalizedStatus = result?.status?.toLowerCase() ?? "";
-
-  const getToolSummary = () => {
-    const args = toolCall.args as Record<string, unknown>;
-    if (args.filename) return args.filename as string;
-    if (args.target_file) return args.target_file as string;
-    if (args.design_file) return args.design_file as string;
-    if (args.module_name) return args.module_name as string;
-    if (args.verilog_files) {
-      const files = args.verilog_files;
-      if (Array.isArray(files)) return files.join(", ");
-      if (typeof files === "string") return files;
-      return JSON.stringify(files);
-    }
-    return null;
-  };
-
-  const summary = getToolSummary();
   // Artifact routing (S5): only a FINISHED call maps — the result often
   // carries the run id, and "Open" mid-run would open a half-truth.
   const openKey = useMemo(
@@ -200,82 +181,36 @@ export function ToolCallCard({ toolCall, result, isRunning }: ToolCallCardProps)
       result ? artifactKeyForToolCall(toolCall.name, toolCall.args, result.content) : null,
     [toolCall, result]
   );
-  const isSuccess = ["success", "passed", "test_passed"].includes(normalizedStatus);
-  const isError =
-    normalizedStatus.includes("fail") ||
-    normalizedStatus.includes("error") ||
-    normalizedStatus === "compile_failed" ||
-    normalizedStatus === "sim_failed";
+  const runId = runIdOf(openKey);
+  const recordId = runId ? null : recordIdOf(openKey);
+  // No result and no longer streaming: the call was cut off (stopped turn,
+  // dropped socket). Say so; don't call it running or done.
+  const status = result
+    ? isFailureStatus(result.status)
+      ? "error"
+      : "ok"
+    : isRunning
+      ? "running"
+      : "unknown";
 
   return (
-    <div className="text-xs">
-      {/* Compact single-line trigger */}
-      <button
-        className="flex items-center gap-1.5 text-muted-foreground/70 hover:text-foreground transition-colors w-full text-left group"
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
-        {/* Status indicator */}
-        <span className="shrink-0">
-          {isRunning ? (
-            <Loader2 className="h-3 w-3 animate-spin text-primary/70" />
-          ) : isSuccess ? (
-            <Check className="h-3 w-3 text-success/70" />
-          ) : isError ? (
-            <X className="h-3 w-3 text-destructive/70" />
-          ) : (
-            <Wrench className="h-3 w-3" />
-          )}
-        </span>
-
-        <span className={cn("font-mono", isRunning && "text-foreground/80")}>
-          {toolLabel}
-        </span>
-
-        {summary && (
-          <>
-            <span className="text-muted-foreground/30">·</span>
-            <span className="font-mono truncate max-w-[200px] text-muted-foreground/50">
-              {summary}
-            </span>
-          </>
-        )}
-
-        {elapsed > 0 && (
-          <span className="text-muted-foreground/40 tabular-nums shrink-0">· {elapsed}s</span>
-        )}
-
-        <span className="ml-auto opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-          {isExpanded ? (
-            <ChevronDown className="h-3 w-3" />
-          ) : (
-            <ChevronRight className="h-3 w-3" />
-          )}
-        </span>
-      </button>
-
-      {/* Expanded details */}
-      {isExpanded && (
-        <div className="mt-2 ml-5 space-y-2">
-          <pre className="text-xs bg-surface-1 border border-border/40 p-2 rounded overflow-x-auto max-h-[180px] font-mono text-foreground/70">
-            {JSON.stringify(toolCall.args, null, 2)}
-          </pre>
-          {result && (
-            <pre
-              className={cn(
-                "text-xs border p-2 rounded overflow-x-auto max-h-[260px] whitespace-pre-wrap font-mono",
-                isError
-                  ? "bg-destructive/5 border-destructive/20 text-destructive/80"
-                  : "bg-surface-1 border-border/40 text-foreground/70"
-              )}
-            >
-              {result.content}
-            </pre>
-          )}
-        </div>
-      )}
-
-      {recordIdOf(openKey) ? <RecordSummaryLine recordId={recordIdOf(openKey)!} expanded={isExpanded} showOpen={!openKey?.startsWith("report:")} /> : null}
-      {openKey && <OpenArtifactButton artifactKey={openKey} />}
-    </div>
+    <ToolCallLine
+      tool={toolCall.name}
+      args={toolCall.args ?? {}}
+      status={status}
+      actor="agent"
+      durationMs={elapsed > 0 ? elapsed * 1000 : null}
+      runId={runId}
+      recordId={recordId}
+      output={result ? result.content : undefined}
+      artifactKey={openKey}
+      expanded={isExpanded}
+      onToggle={() => setIsExpanded((v) => !v)}
+      details={
+        recordId || runId ? (
+          <RecordSummaryLine recordId={(recordId || runId)!} expanded={isExpanded} showOpen={false} />
+        ) : null
+      }
+    />
   );
 }

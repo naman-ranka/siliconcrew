@@ -13,6 +13,7 @@ import {
 import { TOOL_ARTIFACT_RESOLVERS } from "@/lib/toolArtifacts";
 import { SURFACE_ICONS } from "@/components/workbench/CommandSurface";
 import { TOOL_LABELS } from "@/components/workbench/LivePill";
+import { ACTIVITY_NOUNS, RUN_STATUS_READERS } from "@/lib/activitySummary";
 import { backendToolNames, backendTools, uiCatalogTools } from "./support/backendToolRegistry";
 import type { ToolCatalogEntry } from "@/types";
 
@@ -63,6 +64,10 @@ describe("liveness — every hardcoded tool name still exists", () => {
     expectAllLive(Object.keys(TOOL_ARTIFACT_RESOLVERS), "TOOL_ARTIFACT_RESOLVERS"));
   it("components/workbench/LivePill TOOL_LABELS", () =>
     expectAllLive(Object.keys(TOOL_LABELS), "TOOL_LABELS"));
+  it("lib/activitySummary ACTIVITY_NOUNS", () =>
+    expectAllLive(Object.keys(ACTIVITY_NOUNS), "ACTIVITY_NOUNS"));
+  it("lib/activitySummary RUN_STATUS_READERS", () =>
+    expectAllLive(Object.keys(RUN_STATUS_READERS), "RUN_STATUS_READERS"));
   it("lib/commands COMMANDS tools", () => {
     expectAllLive(
       RUN_ORDER.map((id) => COMMANDS[id].tool),

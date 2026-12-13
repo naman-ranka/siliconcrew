@@ -397,6 +397,39 @@ export const WELCOME_CARDS = [
   },
 ];
 
+// Cards for a workspace that already holds a design (files or runs): the
+// question there is about THIS design, not what to build. "Brief this
+// workspace" is the same validated prompt as above.
+export const WORKSPACE_CARDS = [
+  WELCOME_CARDS[1],
+  {
+    label: "Review the last runs",
+    hint: "what passed, what failed, why",
+    prompt:
+      "Look at the most recent simulation and synthesis runs in this workspace. For each, tell me plainly what it checked and whether it passed. If anything failed, find the first real cause in its logs, not just the symptom. Then suggest the one change most worth trying next. Don't run anything yet.",
+  },
+  {
+    label: "Find test gaps",
+    hint: "what the testbench doesn't cover",
+    prompt:
+      "Read the RTL and the testbenches in this workspace and tell me what the tests don't cover yet: reset behaviour, corner cases, back to back operations, anything a real bug could hide behind. Propose the few additions that would catch the most, and ask me before writing them.",
+  },
+];
+
+/** Does the workspace already hold a design? Design files in the manifest or
+ *  the file list, or any run. Decides the agent panel's empty state. */
+export function workspaceHasDesign(s: {
+  manifest: { files?: unknown[] } | null;
+  files: { type: string }[];
+  runs: unknown[];
+}): boolean {
+  return (
+    s.runs.length > 0 ||
+    (s.manifest?.files?.length ?? 0) > 0 ||
+    s.files.some((f) => f.type === "verilog" || f.type === "spec")
+  );
+}
+
 // Codes where the remedy is a key/model change, not a retry of the same setup.
 const KEY_ERROR_CODES = new Set(["no_key", "hosted_tier_exhausted"]);
 
@@ -492,7 +525,9 @@ function FailedTurnCard() {
 
 function WelcomeScreen() {
   const sendMessage = useStore((state) => state.sendMessage);
+  const hasDesign = useStore(workspaceHasDesign);
   const compact = useChatCompact();
+  const cards = hasDesign ? WORKSPACE_CARDS : WELCOME_CARDS;
 
   return (
     <div className="flex-1 flex items-center justify-center px-4">
@@ -507,16 +542,18 @@ function WelcomeScreen() {
           )}
         />
         <h2 className={cn("font-medium text-foreground", compact ? "text-[13.5px] mb-1" : "text-[15px] mb-1")}>
-          What silicon will you design today?
+          {hasDesign ? "Ask about this design, or give it a task" : "What silicon will you design today?"}
         </h2>
         {!compact && (
           <p className="text-[11.5px] text-muted-foreground/80 mb-6">
-            open EDA tools, one agent, spec to GDS
+            {hasDesign
+              ? "the agent can read this workspace's files and runs"
+              : "open EDA tools, one agent, spec to GDS"}
           </p>
         )}
         {compact && <div className="mb-4" />}
         <div className={cn("grid gap-1.5 mx-auto", compact ? "grid-cols-1 max-w-[260px]" : "grid-cols-2 max-w-sm")}>
-          {WELCOME_CARDS.map((card) => (
+          {cards.map((card) => (
             <button
               key={card.label}
               data-testid={`welcome-card-${card.label.toLowerCase().replace(/\s+/g, "-")}`}
