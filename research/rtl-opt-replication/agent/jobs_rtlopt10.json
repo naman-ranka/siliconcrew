@@ -1,0 +1,238 @@
+[
+ {
+  "run": "rtlopt_adder",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/adder/sub/design.v"
+  },
+  "params": {
+   "top": "adder",
+   "kind": "sequential, clock `clk`, no reset",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence (there is no reset: outputs must match once the pipeline has been filled; keep the same latency).",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "adder",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "rtlopt_adder"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8851
+ },
+ {
+  "run": "rtlopt_alu_8bit",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/alu_8bit/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/alu_8bit/sub/wrap.v"
+  },
+  "params": {
+   "top": "alu_8bit",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "alu_8bit_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `alu_8bit_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_alu_8bit"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8856
+ },
+ {
+  "run": "rtlopt_comparator_16bit",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/comparator_16bit/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/comparator_16bit/sub/wrap.v"
+  },
+  "params": {
+   "top": "comparator_16bit",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "comparator_16bit_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `comparator_16bit_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_comparator_16bit"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8859
+ },
+ {
+  "run": "rtlopt_divider_16bit",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/divider_16bit/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/divider_16bit/sub/wrap.v"
+  },
+  "params": {
+   "top": "divider_16bit",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "divider_16bit_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `divider_16bit_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_divider_16bit"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8865
+ },
+ {
+  "run": "rtlopt_fsm_encode",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/fsm_encode/sub/design.v"
+  },
+  "params": {
+   "top": "fsm_encode",
+   "kind": "sequential, clock `clk`, reset `rst_n` (active low)",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (keep the reset behaviour).",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "fsm_encode",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "rtlopt_fsm_encode"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8870
+ },
+ {
+  "run": "rtlopt_gray",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/gray/sub/design.v"
+  },
+  "params": {
+   "top": "gray",
+   "kind": "sequential, clock `clk`, reset `rst_n` (active low)",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence starting from reset (keep the reset behaviour).",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "gray",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "rtlopt_gray"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8871
+ },
+ {
+  "run": "rtlopt_mul_const",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/mul_const/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/mul_const/sub/wrap.v"
+  },
+  "params": {
+   "top": "mul_const",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "mul_const_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `mul_const_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_mul_const"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8874
+ },
+ {
+  "run": "rtlopt_mul_subexpression",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/mul_subexpression/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/mul_subexpression/sub/wrap.v"
+  },
+  "params": {
+   "top": "mul_subexpression",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "mul_subexpression_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `mul_subexpression_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_mul_subexpression"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8875
+ },
+ {
+  "run": "rtlopt_mux_dead",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/mux_dead/sub/design.v",
+   "wrap.v": "/home/user/research/designs/rtlopt/mux_dead/sub/wrap.v"
+  },
+  "params": {
+   "top": "mux_dead",
+   "kind": "combinational",
+   "orig": "original.v",
+   "equiv_rule": "the same outputs as the original for every input combination.",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "mux_dead_reg",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": ", with `inputs/wrap.v` around your module (a register on every input and output, clock `clk`, top `mux_dead_reg`); the wrapper flops are constant and are subtracted from the area",
+   "session": "rtlopt_mux_dead"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8879
+ },
+ {
+  "run": "rtlopt_saturating_add",
+  "inputs": {
+   "original.v": "/home/user/research/designs/rtlopt/saturating_add/sub/design.v"
+  },
+  "params": {
+   "top": "saturating_add",
+   "kind": "sequential, clock `clk`, no reset",
+   "orig": "original.v",
+   "equiv_rule": "cycle-for-cycle the same outputs as the original for every input sequence (there is no reset: outputs must match once the pipeline has been filled; keep the same latency).",
+   "extra_inputs": "- No testbench is provided; write your own checks.\n",
+   "objective": "Improve power, performance and area (PPA): reduce post-route standard-cell area and power without making timing worse (WNS/TNS at the 1.0 ns clock must not degrade). This block comes from the RTL-OPT benchmark: it was written to be suboptimal in a way that logic synthesis alone does not fix, and an expert rewrite exists.",
+   "platform": "nangate45",
+   "synth_top": "saturating_add",
+   "clock": "1.0",
+   "margin": 2,
+   "wrap_note": "",
+   "session": "rtlopt_saturating_add"
+  },
+  "budget": 1.0,
+  "maxturns": 60,
+  "port": 8882
+ }
+]
