@@ -74,7 +74,6 @@ beforeEach(() => {
     perSession: {},
     paletteOpen: false,
     quickOpenOpen: false,
-    navRailOpen: false,
     quickSwitchOpen: false,
   } as never);
 });
@@ -213,7 +212,7 @@ describe("deep-link failure screens", () => {
     render(<Workbench sessionId="ghost" />);
     await screen.findByTestId("workbench-not-found");
 
-    for (const key of ["r", "l", "y", "e", "j", "k", "p"]) {
+    for (const key of ["r", "l", "y", "e", "j", "k", "p", "i"]) {
       const ev = new KeyboardEvent("keydown", {
         key,
         metaKey: true,
@@ -223,6 +222,12 @@ describe("deep-link failure screens", () => {
       window.dispatchEvent(ev);
       // Not claimed → the browser keeps the key (⌘R must still reload).
       expect(ev.defaultPrevented, `⌘${key} must fall through`).toBe(false);
+    }
+    // …and the ⌥ run keys are not claimed either.
+    for (const code of ["KeyL", "KeyS", "KeyY"]) {
+      const ev = new KeyboardEvent("keydown", { key: "x", code, altKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented, `⌥${code} must fall through`).toBe(false);
     }
     const ui = useWorkbenchUiStore.getState();
     expect(ui.paletteOpen).toBe(false);

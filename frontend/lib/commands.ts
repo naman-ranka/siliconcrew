@@ -101,8 +101,12 @@ export interface CommandDef {
    *  Surface's "is a job of this kind still live?" guard (F1) reads the
    *  registry, never a parallel map. */
   producesRun?: RunKind;
-  /** Display shortcut, rendered as ⌘/Ctrl + key. */
-  shortcut: string;
+  /** THE keyboard shortcut, as displayed ("⌥L", "⌘E"). One field: every
+   *  label (palette, top bar, context menu) renders it verbatim, and the
+   *  ⌥ bindings in hooks/useWorkbenchShortcuts.ts are derived from it
+   *  (⌥<letter> matches `e.code` Key<letter>, so macOS ⌥-characters work).
+   *  ⌥ labels name QWERTY key positions. */
+  keys: string;
   /** "Supplied by manifest" — shown in both the param modal and the Command
    *  Surface, so the two can never tell the user different stories. */
   facts?: (ctx: CommandCtx) => ManifestFact[];
@@ -146,7 +150,7 @@ export const COMMANDS: Record<CommandId, CommandDef> = {
     description:
       "Lint/syntax check (iverilog or verilator). The manifest supplies the rtl + include files; override to lint a different set.",
     async: false,
-    shortcut: "L",
+    keys: "⌥L",
     params: [
       { key: "engine", label: "Engine", type: "enum", options: LINT_ENGINES, def: "auto", source: "choice" },
       // REST key `files`: optional override of the rtl + include set.
@@ -161,7 +165,7 @@ export const COMMANDS: Record<CommandId, CommandDef> = {
       "Manifest-driven sim in its own sim_runs/sim_NNNN/ dir — own VCD + provenance.",
     async: false,
     producesRun: "sim",
-    shortcut: "R",
+    keys: "⌥S",
     facts: (c: CommandCtx) => [
       { label: "default tb", value: c.manifest?.simTop || "—" },
       { label: "testbenches", value: `${testbenchChoices(c.manifest).length} available` },
@@ -193,7 +197,7 @@ export const COMMANDS: Record<CommandId, CommandDef> = {
       "Async ORFS job for the synth top → { run_id } immediately; completion arrives via activity events / Refresh (no client polling).",
     async: true,
     producesRun: "synth",
-    shortcut: "Y",
+    keys: "⌥Y",
     facts: (c: CommandCtx) => [
       { label: "top module", value: c.manifest?.synthTop ?? "—" },
       { label: "constraints", value: filesByRoles(c.manifest, ["sdc"]).join(", ") || "auto" },
@@ -220,7 +224,7 @@ export const COMMANDS: Record<CommandId, CommandDef> = {
       "Branches a child PD run from an existing run and reruns downstream ORFS stages — first-class lineage.",
     async: true,
     producesRun: "synth",
-    shortcut: "E",
+    keys: "⌘E",
     facts: () => [{ label: "reuses", value: "netlist + constraints of the source run" }],
     params: [
       {
@@ -234,6 +238,15 @@ export const COMMANDS: Record<CommandId, CommandDef> = {
     ],
   },
 };
+
+/** `e.code` → command for every ⌥ shortcut declared in COMMANDS[...].keys
+ *  ("⌥L" → "KeyL"). The shortcut hook dispatches through this; nothing else
+ *  spells the ⌥ bindings. */
+export const ALT_CODE_COMMANDS: Readonly<Record<string, CommandId>> = Object.fromEntries(
+  (Object.keys(COMMANDS) as CommandId[])
+    .filter((id) => /^⌥[A-Z]$/.test(COMMANDS[id].keys))
+    .map((id) => [`Key${COMMANDS[id].keys.slice(1)}`, id])
+);
 
 export type CommandValues = Record<string, unknown>;
 
@@ -378,7 +391,7 @@ export interface CommandOutcome {
  * Activity feed + Runs panel (+ a toast); the artifact center is never
  * auto-switched — completed runs get an unread marker instead.
  */
-// Double-submit guard: a rapid second ⌘L/⌘R while the first is in flight is
+// Double-submit guard: a rapid second ⌥L/⌥S while the first is in flight is
 // a no-op. Sync commands hold the guard for their whole call; async ones only
 // through dispatch (queuing a second synth job behind a running one is valid).
 // Keyed by session + command (PR #92 review): a bare command id collides

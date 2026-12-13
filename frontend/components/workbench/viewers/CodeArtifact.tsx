@@ -62,16 +62,15 @@ function humanSize(bytes: number): string {
  * cache, renders binary/oversized files honestly, and edits root source files
  * through the same `saveCodeFile` path the v1 CodeViewer uses.
  */
-export function CodeArtifact({ path, forceReadOnly = false }: { path: string; forceReadOnly?: boolean }) {
+export function CodeArtifact({ path }: { path: string }) {
   const currentSession = useStore((s) => s.currentSession);
   const slice = useStore((s) => s.fileCache[path]);
   const loadFile = useStore((s) => s.loadFile);
   const saveCodeFile = useStore((s) => s.saveCodeFile);
   const pushToast = useStore((s) => s.pushToast);
 
-  // Build outputs are always read-only; the agent posture (prompt + view
-  // only) forces read-only for EVERY file — editing is IDE-posture power.
-  const readOnly = forceReadOnly || READ_ONLY_PAT.test(path);
+  // Build outputs are always read-only.
+  const readOnly = READ_ONLY_PAT.test(path);
   const sessionId = currentSession?.id ?? null;
 
   useEffect(() => {
@@ -100,6 +99,18 @@ export function CodeArtifact({ path, forceReadOnly = false }: { path: string; fo
     // dot survives a background revalidate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content]);
+
+  // Unsaved edits live only in this buffer: warn before a reload or tab close
+  // drops them (the legacy CodeViewer did; this editor had lost the guard).
+  useEffect(() => {
+    if (!dirty || readOnly) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty, readOnly]);
 
   const language = LANG_BY_EXT[ext(path)] ?? "plaintext";
   const segments = path.split("/");

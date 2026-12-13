@@ -2,20 +2,24 @@
  * URL contract for the workbench (S1) — the URL is the source of truth for
  * *where you are*:
  *
- *   /w/{sessionId}?chat={threadId}&view=agent|ide
+ *   /w/{sessionId}?chat={threadId}
+ *
+ * There is ONE workspace layout. The legacy `?view=agent` (old bookmarks from
+ * the two-posture era) is still parsed by the /w page: it opens the agent
+ * panel once and the param is dropped from the URL. New URLs never carry it.
  *
  * Session ids may contain `/` (project-scoped ids), so the /w route is a
  * catch-all segment and each path segment is percent-encoded individually —
  * the `/` structure survives as real URL segments.
  */
 
+/** Legacy posture value — parsed only for compatibility (old `?view=agent`
+ *  links, stashed sign-in intents); there is one layout now. */
 export type ViewMode = "agent" | "ide";
 
 export interface SessionUrlOpts {
-  /** Thread id for the `?chat=` param. */
+  /** Thread id for the `?chat=` param (opens the agent panel on that chat). */
   chat?: string | null;
-  /** Shell posture for the `?view=` param ("agent" | "ide", both real, S4). */
-  view?: ViewMode | null;
 }
 
 /** Build the canonical `/w/…` URL for a session. */
@@ -23,7 +27,6 @@ export function sessionUrl(sessionId: string, opts?: SessionUrlOpts): string {
   const path = sessionId.split("/").map(encodeURIComponent).join("/");
   const q = new URLSearchParams();
   if (opts?.chat) q.set("chat", opts.chat);
-  if (opts?.view) q.set("view", opts.view);
   const qs = q.toString();
   return `/w/${path}${qs ? `?${qs}` : ""}`;
 }
@@ -47,8 +50,8 @@ export interface RouterReplaceLike {
 /** Mirror the active thread into the URL's `?chat=` so refresh keeps the
  * conversation — but only on /w/ routes; the Launcher has no session URL to
  * sync. replace (not push): thread hops aren't history entries; scroll:false
- * keeps the viewport still. Preserves a valid `?view=` if present. Shared by
- * ThreadSwitcher and Breadcrumb so the two stay consistent. */
+ * keeps the viewport still. Never carries the legacy `?view=`. Shared by
+ * ThreadSwitcher and the Workbench so the two stay consistent. */
 export function replaceThreadUrl(
   router: RouterReplaceLike,
   sessionId: string,
@@ -56,12 +59,5 @@ export function replaceThreadUrl(
 ): void {
   if (typeof window === "undefined") return;
   if (!window.location.pathname.startsWith("/w/")) return;
-  const view = new URLSearchParams(window.location.search).get("view");
-  router.replace(
-    sessionUrl(sessionId, {
-      chat: threadId,
-      view: view === "agent" || view === "ide" ? view : null,
-    }),
-    { scroll: false }
-  );
+  router.replace(sessionUrl(sessionId, { chat: threadId }), { scroll: false });
 }

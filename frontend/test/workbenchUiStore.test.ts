@@ -91,20 +91,10 @@ describe("workbenchUiStore: per-session isolation", () => {
       activeTab: null,
       unreadRunIds: [],
       expandedDirs: [],
-      dockTab: "activity",
       dockCollapsed: false,
-      chatOpen: true,
-      // Wave 8: the agent shell rests as header + conversation — the
-      // artifact panel opens on demand, so the default is CLOSED.
-      artifactsOpen: false,
+      // One layout: the agent panel is closed until ⌘I / a ?chat= link.
+      chatOpen: false,
     });
-  });
-
-  it("setArtifactsOpen toggles the agent-shell panel per session (S4)", () => {
-    useWorkbenchUiStore.getState().setArtifactsOpen("s1", false);
-    expect(useWorkbenchUiStore.getState().perSession["s1"].artifactsOpen).toBe(false);
-    useWorkbenchUiStore.getState().setArtifactsOpen("s1", true);
-    expect(useWorkbenchUiStore.getState().perSession["s1"].artifactsOpen).toBe(true);
   });
 });
 
@@ -121,8 +111,12 @@ describe("workbenchUiStore: persistence (partialize)", () => {
     const raw = localStorage.getItem("sc-workbench-ui");
     expect(raw).toBeTruthy();
     const persisted = JSON.parse(raw!);
-    expect(persisted.version).toBe(2);
-    expect(Object.keys(persisted.state).sort()).toEqual(["lastSessionId", "perSession"]);
+    expect(persisted.version).toBe(3);
+    expect(Object.keys(persisted.state).sort()).toEqual([
+      "lastSessionId",
+      "perSession",
+      "showInternalFiles",
+    ]);
     expect(persisted.state.perSession["s1"].openTabs).toEqual(["spec"]);
     // S1: the /workbench redirect shim reads this back after a reload.
     expect(persisted.state.lastSessionId).toBe("s1");
@@ -130,5 +124,18 @@ describe("workbenchUiStore: persistence (partialize)", () => {
     expect(persisted.state).not.toHaveProperty("flashKey");
     expect(persisted.state).not.toHaveProperty("paletteOpen");
     expect(persisted.state).not.toHaveProperty("contextMenu");
+  });
+});
+
+describe("workbenchUiStore: reveal gestures (bench-ui A8)", () => {
+  it("revealRuns expands the Runs list; revealActivity expands the Activity dock", () => {
+    const s = useWorkbenchUiStore.getState();
+    s.setRunsCollapsed("s1", true);
+    s.setDockCollapsed("s1", true);
+    useWorkbenchUiStore.getState().revealRuns("s1");
+    expect(useWorkbenchUiStore.getState().perSession.s1.runsCollapsed).toBe(false);
+    expect(useWorkbenchUiStore.getState().perSession.s1.dockCollapsed).toBe(true);
+    useWorkbenchUiStore.getState().revealActivity("s1");
+    expect(useWorkbenchUiStore.getState().perSession.s1.dockCollapsed).toBe(false);
   });
 });

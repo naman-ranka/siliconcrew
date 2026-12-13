@@ -7,6 +7,7 @@ import {
   moduleNameForFile,
   isSynthTopFile,
   isSimTopFile,
+  isInternalFile,
   validateNewFilePath,
   type DirSliceLike,
 } from "@/lib/fileTree";
@@ -189,5 +190,39 @@ describe("dirPrefixesForPath", () => {
   });
   it("nested file → root plus every ancestor dir", () => {
     expect(dirPrefixesForPath("rtl/core/alu.v")).toEqual(["", "rtl", "rtl/core"]);
+  });
+});
+
+describe("isInternalFile — what the explorer hides by default (bench-ui A16)", () => {
+  const none = new Set<string>();
+  it("hides exactly the four platform files at the workspace root", () => {
+    for (const e of [
+      file("attempt_events.jsonl"),
+      file("attempt_log.json"),
+      file("manifest.json"),
+      file("report_notes.jsonl"),
+    ]) {
+      expect(isInternalFile(e, none)).toBe(true);
+    }
+  });
+  it("never hides run dirs, design files, nested look-alikes, or manifest-listed files", () => {
+    for (const e of [
+      dir("sim_runs"),
+      dir("synth_runs"),
+      file("uart_tx.v"),
+      file("rtl/manifest.json"),
+      file("sim_runs/sim_0001/attempt_log.json"),
+    ]) {
+      expect(isInternalFile(e, none)).toBe(false);
+    }
+    expect(isInternalFile(file("manifest.json"), new Set(["manifest.json"]))).toBe(false);
+  });
+  it("flattenTree drops hidden entries and keeps run dirs", () => {
+    const cache = {
+      "": ready([dir("sim_runs"), file("attempt_log.json"), file("manifest.json"), file("alu.v")]),
+      sim_runs: ready([dir("sim_runs/sim_0001")]),
+    };
+    const rows = flattenTree(cache, ["sim_runs"], (e) => isInternalFile(e, none));
+    expect(rows.map((r) => r.entry.path)).toEqual(["sim_runs", "sim_runs/sim_0001", "alu.v"]);
   });
 });

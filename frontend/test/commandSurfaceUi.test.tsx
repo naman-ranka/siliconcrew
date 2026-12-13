@@ -491,15 +491,14 @@ describe("CommandSurface — honest async/sync affordances (W5)", () => {
     expect(screen.getByText(/passed \(iverilog\)/)).toBeInTheDocument();
   });
 
-  it("async dispatch note names the run id; 'View in Runs' opens the dock Runs tab and closes (A22)", async () => {
+  it("async dispatch note names the run id; 'View in Runs' reveals the Runs list and closes (A22)", async () => {
     vi.mocked(workbenchApi.synthesize).mockResolvedValue({
       ok: true,
       runId: "synth_0042",
       pollAfterSec: 5,
     } as never);
-    // Prove the gesture EXPANDS a collapsed dock, not just switches tabs.
-    useWorkbenchUiStore.getState().setDockTab("s1", "activity");
-    useWorkbenchUiStore.getState().setDockCollapsed("s1", true);
+    // Prove the gesture EXPANDS a collapsed Runs list.
+    useWorkbenchUiStore.getState().setRunsCollapsed("s1", true);
     render(<CommandSurface />);
     fireEvent.click(screen.getByTestId("command-surface-invoke")); // synth is the default selection
     const note = await screen.findByTestId("command-surface-dispatch-note");
@@ -507,8 +506,7 @@ describe("CommandSurface — honest async/sync affordances (W5)", () => {
     fireEvent.click(screen.getByRole("button", { name: "View in Runs" }));
     const ui = useWorkbenchUiStore.getState();
     expect(ui.commandSurfaceOpen).toBe(false); // explicit user gesture closed it
-    expect(ui.perSession["s1"].dockTab).toBe("runs");
-    expect(ui.perSession["s1"].dockCollapsed).toBe(false);
+    expect(ui.perSession["s1"].runsCollapsed).toBe(false);
   });
 
   it("a failed async dispatch renders the error inline — no dispatch note", async () => {

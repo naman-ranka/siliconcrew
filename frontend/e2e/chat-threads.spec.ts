@@ -100,6 +100,8 @@ function installMocks(page: import("@playwright/test").Page) {
 test("chat threads: new chat → switch back → history intact, workspace unchanged", async ({ page }) => {
   await installMocks(page);
   await page.goto("/w/demo");
+  // The agent panel is closed by default (one layout): open it.
+  await page.getByTestId("topbar-agent").click();
 
   // Workspace is present (left rail).
   await expect(page.getByText("alu.v")).toBeVisible();

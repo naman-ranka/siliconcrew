@@ -66,8 +66,8 @@ const KIND_OPEN_LABEL: Record<ArtifactKind, string> = {
 };
 
 /** "Open <kind> →" — a tool call whose result maps to an artifact gets a
- *  one-click route into the SINGLE open-artifact model (both shells): the
- *  IDE opens a center tab; the agent shell's panel wrapper auto-expands. */
+ *  one-click route into the SINGLE open-artifact model: it opens (or
+ *  focuses) a center tab. */
 export function OpenArtifactButton({ artifactKey }: { artifactKey: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
   const runs = useStore((s) => s.runs);

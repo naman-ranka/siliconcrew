@@ -3,35 +3,38 @@
 import { useEffect } from "react";
 import { useStore } from "@/lib/store";
 import { emptySessionUi, useWorkbenchUiStore } from "@/lib/workbenchUiStore";
-import { runCommand } from "@/lib/commands";
+import { ALT_CODE_COMMANDS, runCommand } from "@/lib/commands";
 
-// Workbench v2 global shortcuts (mounted only by Workbench — the `/` Launcher
-// has no global shortcuts). Scoped by shell posture (S4):
-//   "ide"   — full set: ⌘K command palette · ⌘O session quick-switch · ⌘P
-//             quick-open · ⌘J toggle dock · ⌘L lint · ⌘R simulate · ⌘Y
-//             synthesize · ⌘E retry-P&R modal
-//   "agent" — prompt + view ONLY (revision 3): ⌘P quick-open and ⌘O nav
-//             rail (the rail IS the session/chat switcher in this posture;
-//             Wave 8). No command invocation keys — ⌘K/⌘L/⌘R/⌘Y/⌘E/⌘J
-//             fall through to the browser untouched.
-// ⌘K/⌘O/⌘P/⌘J work even while typing (they are navigation, not text editing);
-// the run shortcuts don't, so typing "l" in the chat never lints. ⌘R
-// deliberately shadows browser reload while the IDE workbench is focused.
+// Workbench global shortcuts (mounted only by Workbench — the `/` Launcher
+// has no global shortcuts). Scopes:
+//   "workbench" — full set:
+//       ⌘K command palette · ⌘O session quick-switch · ⌘P quick-open ·
+//       ⌘J toggle the Activity dock · ⌘I toggle the agent panel ·
+//       ⌘E retry-P&R modal ·
+//       ⌥L lint · ⌥S simulate · ⌥Y synthesize (from COMMANDS[...].keys)
+//   "recovery"  — the deep-link failure screen: ⌘O only.
+//
+// ⌘K/⌘O/⌘P/⌘J/⌘I work even while typing (navigation, not text editing); the
+// run shortcuts don't, so typing in the chat never lints. Browser keys stay
+// the browser's: ⌘R reloads, ⌘L focuses the address bar, ⌘Y is history.
+//
+// The run keys are ⌥ + letter matched on `e.code` (KeyL/KeyS/KeyY), not
+// `e.key`: on macOS ⌥S types "ß", so `e.key` never reads "s". Only a plain ⌥
+// (no ⌘/Ctrl/⇧) is claimed — AltGr (Ctrl+Alt on Windows) and ⌥⇧ stay
+// untouched. Labels are QWERTY key positions (`e.code` is layout-independent).
 
-export type Scope = "ide" | "agent" | "recovery";
+export type Scope = "workbench" | "recovery";
 
-const ALWAYS_KEYS = new Set(["k", "o", "p", "j"]);
+const ALWAYS_KEYS = new Set(["k", "o", "p", "j", "i"]);
 
-/** Keys each non-IDE scope claims. Everything outside the set falls through to
- *  the browser untouched — the scope must never claim a key whose target it
- *  does not mount, or the keypress arms a store flag that pops a stale overlay
- *  on the NEXT session (and, for the run keys, silently dispatches work
- *  against whatever session the store still holds). */
-const SCOPE_KEYS: Record<Exclude<Scope, "ide">, Set<string>> = {
-  // Agent posture: viewing/navigation only, never invocation.
-  agent: new Set(["o", "p"]),
+/** Keys each narrowed scope claims. Everything outside the set falls through
+ *  to the browser untouched — the scope must never claim a key whose target
+ *  it does not mount, or the keypress arms a store flag that pops a stale
+ *  overlay on the NEXT session (and, for the run keys, silently dispatches
+ *  work against whatever session the store still holds). */
+const SCOPE_KEYS: Record<Exclude<Scope, "workbench">, Set<string>> = {
   // The deep-link failure screen mounts QuickSwitch and nothing else, so ⌘O
-  // is the ONLY key it may claim. ⌘R/⌘L/⌘Y would run lint/sim/synth on the
+  // is the ONLY key it may claim. The run keys would lint/sim/synth the
   // previously-loaded session; ⌘K/⌘P would arm overlays that are not there.
   recovery: new Set(["o"]),
 };
@@ -42,17 +45,29 @@ function isEditable(target: EventTarget | null): boolean {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
 }
 
-export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = true): void {
+export function useWorkbenchShortcuts(scope: Scope = "workbench", enabled: boolean = true): void {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // ⌥ + letter: the run commands. Plain ⌥ only.
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (scope !== "workbench") return;
+        const id = ALT_CODE_COMMANDS[e.code];
+        if (!id || isEditable(e.target)) return;
+        if (!useStore.getState().currentSession) return;
+        // preventDefault: Firefox opens its menu bar on Alt+S otherwise.
+        e.preventDefault();
+        void runCommand(id);
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
       // Plain mod-combos only: ⌘⇧P (print), ⌘⇧R (hard reload), ⌥-combos etc.
       // stay with the browser.
       if (!mod || e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
       // Narrowed scopes claim only the keys whose targets they mount.
-      if (scope !== "ide" && !SCOPE_KEYS[scope].has(key)) return;
+      if (scope !== "workbench" && !SCOPE_KEYS[scope].has(key)) return;
       if (isEditable(e.target) && !ALWAYS_KEYS.has(key)) return;
 
       const ui = useWorkbenchUiStore.getState();
@@ -65,16 +80,24 @@ export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = t
           return;
         case "o":
           // Shadows the browser's "open file" dialog on purpose while the
-          // workbench is focused. IDE: session quick-switch modal. Agent:
-          // toggle the nav rail (the rail is the switcher there, Wave 8).
+          // workbench is focused: the session quick-switch.
           e.preventDefault();
-          if (scope === "agent") ui.setNavRailOpen(!ui.navRailOpen);
-          else ui.setQuickSwitchOpen(true);
+          ui.setQuickSwitchOpen(true);
           return;
         case "p":
           e.preventDefault();
           ui.setQuickOpenOpen(true);
           return;
+        case "i": {
+          // Toggle the agent panel. stopPropagation too: inside Monaco ⌘I
+          // would otherwise reach the editor (capture phase runs first).
+          if (!session) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const open = ui.perSession[session.id]?.chatOpen ?? emptySessionUi().chatOpen;
+          ui.setChatOpen(session.id, !open);
+          return;
+        }
         case "j": {
           e.preventDefault();
           if (!session) return;
@@ -83,21 +106,6 @@ export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = t
           ui.setDockCollapsed(session.id, !collapsed);
           return;
         }
-        case "l":
-          if (!session) return;
-          e.preventDefault();
-          void runCommand("lint");
-          return;
-        case "r":
-          if (!session) return;
-          e.preventDefault();
-          void runCommand("sim");
-          return;
-        case "y":
-          if (!session) return;
-          e.preventDefault();
-          void runCommand("synth");
-          return;
         case "e":
           if (!session) return;
           e.preventDefault();
@@ -108,7 +116,7 @@ export function useWorkbenchShortcuts(scope: Scope = "ide", enabled: boolean = t
 
     // CAPTURE phase: the Monaco editor handles ⌘K itself (its chord prefix)
     // and stops the event, so a bubble-phase window listener never saw ⌘K /
-    // ⌘P / ⌘J pressed inside the editor — exactly where IDE users type. The
+    // ⌘P / ⌘J pressed inside the editor — exactly where users type. The
     // navigation keys are documented to work while typing; capture makes that
     // true for editors that swallow keys, not just plain inputs.
     window.addEventListener("keydown", onKeyDown, true);

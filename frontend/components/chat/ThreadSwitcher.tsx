@@ -47,9 +47,8 @@ export function ThreadSwitcher() {
   };
 
   // Standard popover affordances: Escape + click-outside to close.
-  // preventDefault marks the Esc as consumed: the agent shell's artifact
-  // panel also closes on Esc (skipping defaultPrevented events), and a
-  // popover-Esc must not also close the panel. Safe to always call here —
+  // preventDefault marks the Esc as consumed, so any global Esc listener
+  // (which skips defaultPrevented events) leaves it alone. Safe here —
   // this handler is only attached while the popover is open (effect gated
   // on `open`).
   useEffect(() => {

@@ -19,7 +19,11 @@ export function ReportArtifact({ recordId }: { recordId: string | null }) {
   return recordId ? <RunReportArtifact recordId={recordId} /> : <DesignReportArtifact />;
 }
 
-function DesignReportArtifact() {
+/** The design report — also the workspace's pinned Results home tab
+ *  (Workbench passes it as ArtifactCenter's homeSlot). Always mounted there,
+ *  so it revalidates with the store's design-report refreshes (activity
+ *  events, focus, Refresh); it never polls. */
+export function DesignReportArtifact() {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
   const slice = useStore((s) => s.designReport);
   const load = useStore((s) => s.loadDesignReport);

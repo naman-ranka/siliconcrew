@@ -77,7 +77,7 @@ export function artifactLabel(key: ArtifactKey): string {
   const parsed = parseArtifactKey(key);
   if (!parsed) return key;
   if (parsed.kind === "spec") return "Spec";
-  if (parsed.kind === "report" && !parsed.ref) return "Design report";
+  if (parsed.kind === "report" && !parsed.ref) return "Results";
   if (BASENAME_KINDS.has(parsed.kind)) {
     const ref = parsed.ref ?? "";
     return ref.split("/").pop() || ref || KIND_LABEL[parsed.kind];

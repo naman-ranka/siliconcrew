@@ -3,15 +3,15 @@
 import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Workbench } from "@/components/workbench/Workbench";
-import type { ViewMode } from "@/lib/nav";
 
 /**
  * `/w/[...sid]` — the workbench, addressed by URL (S1).
  *
  * Catch-all segment because session ids may contain `/` (project-scoped ids):
  * sessionId = the decoded segments re-joined with `/`. Query params:
- *   chat — thread id to open
- *   view — "agent" (prompt+view AgentShell, S4) | "ide" (default)
+ *   chat — thread id to open (opens the agent panel on it)
+ *   view — LEGACY: `view=agent` (two-posture era bookmarks) opens the agent
+ *          panel once; the Workbench then drops the param from the URL.
  *
  * This page is a thin parser — Workbench itself follows the props.
  */
@@ -35,12 +35,10 @@ function WorkbenchRoute() {
   const sessionId = segments.map(decodeSegment).join("/");
 
   const chat = search?.get("chat") ?? null;
-  const viewParam = search?.get("view");
-  // Anything that isn't explicitly "agent" (absent, "ide", garbage) is the
-  // IDE — the honest default posture.
-  const view: ViewMode = viewParam === "agent" ? "agent" : "ide";
+  // One layout. Any `?view=` is legacy (see Workbench `legacyView`).
+  const legacyView = search?.get("view") ?? null;
 
-  return <Workbench sessionId={sessionId} threadId={chat} view={view} />;
+  return <Workbench sessionId={sessionId} threadId={chat} legacyView={legacyView} />;
 }
 
 export default function Page() {
