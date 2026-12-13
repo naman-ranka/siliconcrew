@@ -28,9 +28,14 @@ import type { ActivityEvent, RunSummary } from "@/types";
 
 const SESSION = { id: "s1", name: "s1", model_name: "x", project_id: null, created_at: null, updated_at: null, total_tokens: 0, total_cost: 0 };
 
+// One timestamp for every fixture row: the feed sorts newest-first by ts, so a
+// per-call `new Date()` let rows built a millisecond apart swap order and the
+// row-order assertions failed whenever the clock ticked mid-setup.
+const FIXED_TS = new Date().toISOString();
+
 const ev = (p: Partial<ActivityEvent>): ActivityEvent => ({
   id: p.id ?? `e-${Math.random()}`,
-  ts: new Date().toISOString(),
+  ts: FIXED_TS,
   source: "agent",
   tool: "get_manifest",
   args: {},
