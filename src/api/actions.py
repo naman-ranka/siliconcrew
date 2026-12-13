@@ -74,6 +74,10 @@ class ManifestUpdate(BaseModel):
     simTop: Optional[str] = None
     clockPeriodNs: Optional[float] = None
     platform: Optional[str] = None
+    # The stdout substring the testbench prints on success. write_manifest has
+    # always accepted it; this model silently dropped it, so the UI's Update
+    # Manifest answered "updated" and saved nothing. "" = back to the default.
+    passMarker: Optional[str] = None
     files: Optional[List[Dict[str, Any]]] = None
     # fnmatch globs (workspace-relative POSIX paths) excluded from the scan.
     ignore: Optional[List[str]] = None
