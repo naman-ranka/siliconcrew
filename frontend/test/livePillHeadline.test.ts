@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pillHeadline } from "@/components/workbench/LivePill";
+import { pillHeadline, toolLabel } from "@/components/workbench/LivePill";
 
 // Issue #87 (related cosmetic): the pill concatenated the tool label with the
 // event's runId unconditionally, so a gate-level sim of synth_0003's netlist
@@ -21,5 +21,20 @@ describe("pillHeadline", () => {
   it("drops a missing runId instead of leaving a trailing space", () => {
     expect(pillHeadline("write_file", null)).toBe("Write");
     expect(pillHeadline("linter_tool")).toBe("Lint");
+  });
+});
+
+// UI review P0 #5: a forked example's old event log names a tool that no longer
+// exists; the pill showed the raw function name ("generate_report_tool").
+describe("toolLabel never shows a raw function name", () => {
+  it("labels an unknown/retired tool the way the palette would", () => {
+    expect(pillHeadline("generate_report_tool", "synth_0003")).toBe("Generate Report synth_0003");
+  });
+  it("labels a live tool without a short label like the Command Surface does", () => {
+    expect(toolLabel("get_synthesis_status")).toBe("Get Synthesis Status");
+  });
+  it("keeps the short labels and survives a degenerate name", () => {
+    expect(toolLabel("run_simulation")).toBe("Sim");
+    expect(toolLabel("_")).toBe("_");
   });
 });

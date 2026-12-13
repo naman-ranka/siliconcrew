@@ -5,32 +5,9 @@ import { Activity } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { WaveformViewer } from "@/components/artifacts/WaveformViewer";
 import { cn } from "@/lib/utils";
-import type { RunSummary, WaveformData } from "@/types";
+import type { WaveformData } from "@/types";
 import { ViewerEmpty, ViewerError, ViewerSkeleton } from "./panels";
-
-/**
- * Why THIS run has no waveform — branched on the run's recorded failure so the
- * hint diagnoses the actual cause (dev#51 (3): a compile_failed run was told to
- * "add $dumpvars" even though iverilog never ran). The $dumpvars hint is
- * reserved for runs whose simulation actually executed to completion (passed,
- * or test_failed — the assertion fired but the sim ran) yet dumped nothing.
- */
-function noVcdDetail(run: RunSummary): string {
-  const failure = run.failure;
-  if (run.status === "failed" && failure?.type === "compile_failed") {
-    return (
-      "Compilation failed — the simulation never ran, so no VCD could exist. " +
-      "Fix the compile error (see this run in the Runs panel) and re-run."
-    );
-  }
-  if (run.status === "failed" && failure?.type && failure.type !== "test_failed") {
-    // sim_failed (runtime crash) or a typed resolution failure (e.g. post-synth
-    // netlist missing): name it honestly instead of guessing at $dumpvars.
-    const firstLine = failure.firstFailureLine ? ` — ${failure.firstFailureLine}` : "";
-    return `This run failed before producing a waveform (${failure.type})${firstLine}.`;
-  }
-  return "This run produced no VCD dump — add $dumpvars to the testbench and re-run.";
-}
+import { noVcdDetail, waveformUnavailable } from "@/lib/runArtifacts";
 
 const STATUS_CHIP: Record<string, string> = {
   passed: "bg-status-pass/15 text-status-pass",
@@ -50,7 +27,10 @@ export function WaveArtifact({ runId }: { runId: string }) {
   const sessionId = useStore((s) => s.currentSession?.id ?? null);
 
   const run = runs.find((r) => r.id === runId);
-  const vcdPath = run?.vcdPath;
+  // The backend checked the disk: a recorded-but-absent VCD (a forked example
+  // never ships them) gets the honest explanation, not a fetch + "File not found".
+  const unavailable = run && run.waveform?.available === false ? waveformUnavailable(run) : null;
+  const vcdPath = unavailable ? undefined : run?.vcdPath;
 
   useEffect(() => {
     if (sessionId && vcdPath) void loadWaveformArtifact(runId, vcdPath);
@@ -60,7 +40,8 @@ export function WaveArtifact({ runId }: { runId: string }) {
 
   if (!run || !vcdPath) {
     // Fallback: the run dropped out of the list (GC'd server-side, or capped
-    // off a refreshed list) but we already loaded and cached its VCD earlier
+    // off a refreshed list) or its VCD is no longer on disk (the run list says
+    // waveform unavailable), but we already loaded and cached its VCD earlier
     // this session. That cached waveform is real data we hold — keep showing it
     // rather than claiming the run is gone. (We can't re-fetch by path: the VCD
     // filename is discovered per-run on the backend, so a bare runId can't
@@ -70,7 +51,9 @@ export function WaveArtifact({ runId }: { runId: string }) {
         <div className="flex flex-col h-full min-h-0">
           <div className="flex items-center gap-2 h-7 px-3 border-b border-border bg-surface-1 shrink-0 text-[11px] font-mono">
             <span className="text-foreground">{runId}</span>
-            <span className="text-muted-foreground/70">no longer listed — cached waveform</span>
+            <span className="text-muted-foreground/70">
+              {run ? "waveform file is gone — cached copy" : "no longer listed — cached waveform"}
+            </span>
           </div>
           <div className="flex-1 min-h-0">
             <WaveformViewer data={data} runId={runId} />
@@ -81,11 +64,13 @@ export function WaveArtifact({ runId }: { runId: string }) {
     return (
       <ViewerEmpty
         icon={<Activity />}
-        title="No waveform for this run"
+        title={unavailable?.title ?? "No waveform for this run"}
         detail={
-          run
-            ? noVcdDetail(run)
-            : `Run ${runId} isn't in the run list (it may have been cleaned up).`
+          unavailable
+            ? unavailable.detail
+            : run
+              ? noVcdDetail(run)
+              : `Run ${runId} isn't in the run list (it may have been cleaned up).`
         }
       />
     );

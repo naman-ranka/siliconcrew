@@ -71,6 +71,13 @@ describe("artifactKeyForToolCall — sim family → wave:<runId from result>", (
     ).toBe("wave:sim_0011");
   });
 
+  it("opens the run report, not a waveform, when the run recorded no VCD", () => {
+    const noVcd = JSON.stringify({ id: "sim_0004", status: "failed", simStatus: "compile_failed", vcdPath: "" });
+    expect(artifactKeyForToolCall("run_simulation", {}, noVcd)).toBe("report:sim_0004");
+    const withVcd = JSON.stringify({ id: "sim_0005", status: "passed", vcdPath: "sim_runs/sim_0005/d.vcd" });
+    expect(artifactKeyForToolCall("run_simulation", {}, withVcd)).toBe("wave:sim_0005");
+  });
+
   it("null when the result names no run", () => {
     expect(artifactKeyForToolCall("run_simulation", {}, "compile error")).toBeNull();
     expect(artifactKeyForToolCall("run_simulation", {})).toBeNull();

@@ -2268,9 +2268,16 @@ export const useStore = create<AppState>((set, get) => ({
       jobStatus === "completed" ? "passed" : jobStatus === "failed" ? "failed" : "running";
     const prevRuns = get().runs;
     if (!prevRuns.some((r) => r.id === runId)) return; // row not loaded (yet)
-    const nextRuns = prevRuns.map((r) =>
-      r.id === runId && r.status !== rowStatus ? { ...r, status: rowStatus } : r
-    );
+    // A status change makes the read-time artifact availability stale (a
+    // `layout: not_produced` stamped while the run was running would keep
+    // "Open layout" dead after completion). Drop it: absent = unknown = live,
+    // and the next runs read (focus, activity event) re-stamps it from disk.
+    // No extra fetch here — the UI stays a viewer (invariant 6).
+    const nextRuns = prevRuns.map((r) => {
+      if (r.id !== runId || r.status === rowStatus) return r;
+      const { waveform: _w, layout: _l, ...rest } = r;
+      return { ...rest, status: rowStatus };
+    });
     set({ runs: nextRuns });
     detectRunTransitions(currentSession.id, prevRuns, nextRuns);
   },

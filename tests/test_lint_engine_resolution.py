@@ -56,9 +56,17 @@ def test_a_runnable_verilator_is_called_by_name_as_before(monkeypatch):
     assert rl._verilator_command() == {"exe": "verilator", "env": {}}
 
 
-def test_no_verilator_means_none_even_if_other_binaries_exist(monkeypatch):
+def test_no_verilator_means_none_even_if_other_binaries_exist(monkeypatch, tmp_path):
+    # The fake binaries live in an isolated tree with NO share/verilator beside
+    # them. (Faking /usr/bin/<name> let the resolver find a REAL
+    # /usr/share/verilator on hosts with verilator installed, so the "no
+    # install tree" leg below tested the machine, not the code.)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    assert not (tmp_path / "share" / "verilator").exists()
     monkeypatch.delenv("VERILATOR_ROOT", raising=False)
-    monkeypatch.setattr(rl.shutil, "which", lambda name: None if name == "verilator" else f"/usr/bin/{name}")
+    monkeypatch.setattr(rl.shutil, "which",
+                        lambda name: None if name == "verilator" else str(bin_dir / name))
     assert rl._verilator_command() is None
     monkeypatch.setattr(rl, "_IS_WINDOWS", True)   # no install tree beside it either
     assert rl._verilator_command() is None

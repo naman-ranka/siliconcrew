@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Layout as LayoutIcon, Loader2, CheckCircle2, Download, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { workspaceApi } from "@/lib/api";
 import { getApiBase } from "@/lib/runtime-config";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/workbench/EmptyState";
-import { cn } from "@/lib/utils";
 import {
   Select,
   SelectContent,
@@ -196,7 +195,7 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-auto thin-scrollbar">
+      <div className="relative flex-1 min-h-0 overflow-auto thin-scrollbar">
         {loading && (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -250,11 +249,9 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
           </div>
         )}
 
-        {/* Rendered SVG with zoom */}
+        {/* Rendered SVG with zoom: 100% = the whole die fitted to the pane */}
         {svgContent && !loading && !hardError && !fallback && (
-          <div className="p-4 bg-white dark:bg-surface-0 min-h-full flex items-start justify-center">
-            <ZoomableSvg svg={svgContent} zoom={zoom} />
-          </div>
+          <ZoomableSvg svg={svgContent} zoom={zoom} />
         )}
       </div>
 
@@ -276,24 +273,146 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
   );
 }
 
-/** Renders the inline SVG and applies a CSS zoom transform (scroll to pan). */
-function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
+/**
+ * String form of the fit, applied to the root <svg> tag before injection:
+ * drops the fixed pixel width/height, guarantees a viewBox, and sizes the
+ * element to its box with "meet". Returns the die extent for the zoom box.
+ */
+export function fitSvgMarkup(svg: string): { markup: string; viewBox: Size | null } {
+  const m = /<svg\b[^>]*>/i.exec(svg);
+  if (!m) return { markup: svg, viewBox: null };
+  let tag = m[0];
+  const attr = (name: string) => {
+    const a = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(tag);
+    return a ? (a[2] ?? a[3] ?? "") : null;
+  };
+  const strip = (name: string) => {
+    tag = tag.replace(new RegExp(`\\s${name}\\s*=\\s*("[^"]*"|'[^']*')`, "gi"), "");
+  };
+  const w = parseFloat(attr("width") ?? "");
+  const h = parseFloat(attr("height") ?? "");
+  let vb = attr("viewBox");
+  if (!vb && w > 0 && h > 0) vb = `0 0 ${w} ${h}`;
+  for (const n of ["width", "height", "viewBox", "preserveAspectRatio", "style"]) strip(n);
+  const add =
+    (vb ? ` viewBox="${vb}"` : "") +
+    ' preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block"';
+  tag = tag.replace(/\/?>$/, (end) => add + end);
+  const parts = (vb ?? "").trim().split(/[\s,]+/).map(Number);
+  const viewBox =
+    parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0
+      ? { w: parts[2], h: parts[3] }
+      : null;
+  return { markup: svg.slice(0, m.index) + tag + svg.slice(m.index + m[0].length), viewBox };
+}
+
+interface Size {
+  w: number;
+  h: number;
+}
+
+/** Pixel size of the zoom box: the die fitted inside the pane at 100%
+ *  (aspect preserved), times `zoom`. Null until both are known (e.g. a
+ *  keep-alive panel mounted at width 0). */
+export function fitBoxSize(viewBox: Size | null, pane: Size, zoom: number): Size | null {
+  if (!viewBox || pane.w <= 0 || pane.h <= 0) return null;
+  const scale = Math.min(pane.w / viewBox.w, pane.h / viewBox.h);
+  return {
+    w: Math.max(1, Math.floor(viewBox.w * scale * zoom)),
+    h: Math.max(1, Math.floor(viewBox.h * scale * zoom)),
+  };
+}
+
+const PANE_PAD = 16; // px around the die (the old p-4)
+
+/** Renders the inline SVG fitted to the pane, owning its scroll area. The zoom
+ *  box always has the DIE's aspect ratio (not the pane's), is centred while it
+ *  is smaller than the pane, and zooming / resizing keeps the visual centre
+ *  where it was — so the die never scrolls out of view. 100% is "fit". */
+export function ZoomableSvg({ svg, zoom }: { svg: string; zoom: number }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [pane, setPane] = useState<Size>({ w: 0, h: 0 });
+  // The point of the die at the centre of the view, as fractions of the
+  // scroll extent; kept across zoom/resize so the view never jumps away.
+  const centre = useRef({ fx: 0.5, fy: 0.5 });
+
+  // Fit the MARKUP, not the injected DOM: React re-applies
+  // dangerouslySetInnerHTML on later renders (seen live: three sets in a
+  // second), which silently wiped a DOM-side fit and re-opened the layout
+  // zoomed into a corner. A memoised string + a stable prop object survive.
+  const fitted = useMemo(() => fitSvgMarkup(svg), [svg]);
+  const html = useMemo(() => ({ __html: fitted.markup }), [fitted]);
+  const viewBox = fitted.viewBox;
+
+  // Measure the pane (border box, so scrollbars appearing on zoom don't feed
+  // back into the fit). Re-measures when a width-0 keep-alive panel opens.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
     if (!el) return;
-    const svgEl = el.querySelector("svg");
-    if (svgEl) {
-      svgEl.style.maxWidth = "100%";
-      svgEl.style.height = "auto";
-    }
-  }, [svg]);
+    const measure = () => {
+      const w = Math.max(0, el.offsetWidth - 2 * PANE_PAD);
+      const h = Math.max(0, el.offsetHeight - 2 * PANE_PAD);
+      setPane((p) => (p.w === w && p.h === h ? p : { w, h }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const box = fitBoxSize(viewBox, pane, zoom);
+
+  // After the box changes size, scroll so the remembered centre stays centred.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !box) return;
+    el.scrollLeft = centre.current.fx * el.scrollWidth - el.clientWidth / 2;
+    el.scrollTop = centre.current.fy * el.scrollHeight - el.clientHeight / 2;
+  }, [box?.w, box?.h]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el || el.scrollWidth <= 0 || el.scrollHeight <= 0) return;
+    centre.current = {
+      fx: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+      fy: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+    };
+  };
+
   return (
     <div
-      ref={ref}
-      className={cn("origin-top transition-transform duration-base ease-swift motion-reduce:transition-none")}
-      style={{ transform: `scale(${zoom})` }}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+      ref={scrollRef}
+      data-testid="layout-scroll"
+      onScroll={onScroll}
+      className="absolute inset-0 overflow-auto thin-scrollbar bg-white dark:bg-surface-0"
+    >
+      {/* Sizer: at least the pane, else the box + padding; auto margins centre
+          the box without making its left/top overflow unreachable. */}
+      <div
+        style={{
+          display: "flex",
+          boxSizing: "border-box",
+          minWidth: "100%",
+          minHeight: "100%",
+          width: "max-content",
+          padding: PANE_PAD,
+        }}
+      >
+        <div
+          ref={boxRef}
+          data-testid="layout-svg-box"
+          // Until the pane is measured (width-0 keep-alive mount, jsdom) the
+          // box falls back to filling the pane; the SVG's "meet" still fits.
+          style={
+            box
+              ? { width: box.w, height: box.h, flex: "none", margin: "auto" }
+              : { width: "100%", height: "100%", flex: "none" }
+          }
+          dangerouslySetInnerHTML={html}
+        />
+      </div>
+    </div>
   );
 }

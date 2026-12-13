@@ -136,6 +136,7 @@ function pythonAnalysisArtifactKey(
  *   write_file / edit_file (either form)           → code:<file>
  *   write_spec / read_spec                         → spec
  *   run_simulation                                 → wave:<runId from result>
+ *                                                    (report:<runId> when it recorded no VCD)
  *   start_synthesis / retry_pd / get_synthesis_metrics /
  *   read_stage_report                              → report:<runId from args|result>
  *   get_design_report                              → report (the design report)
@@ -158,8 +159,27 @@ const specArtifact: ArtifactResolver = () => "spec";
 
 const simArtifact: ArtifactResolver = (_args, resultText) => {
   const runId = runIdFromText(resultText);
-  return runId ? `wave:${runId}` : null;
+  if (!runId) return null;
+  // The tool's own JSON reply says when the run recorded no VCD (`vcdPath: ""`:
+  // no $dumpvars, or a compile failure) — then the run's report is the
+  // artifact, never a waveform button that opens "No waveform".
+  return simRecordedNoVcd(resultText) ? `report:${runId}` : `wave:${runId}`;
 };
+
+/** True only when the result is the run_simulation JSON and it says no VCD. */
+function simRecordedNoVcd(resultText: string | null | undefined): boolean {
+  if (!resultText) return false;
+  try {
+    const parsed = JSON.parse(resultText) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const vcd = (parsed as Record<string, unknown>).vcdPath;
+      return vcd === "" || vcd === null;
+    }
+  } catch {
+    /* prose or truncated — no claim either way */
+  }
+  return false;
+}
 
 const reportArtifact: ArtifactResolver = (args, resultText) => {
   const runId = runIdFromText(str(args.run_id)) ?? runIdFromText(resultText);

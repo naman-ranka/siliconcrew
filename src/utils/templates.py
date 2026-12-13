@@ -397,7 +397,7 @@ def read_provenance(ws: str) -> Optional[dict]:
         return None
 
 
-def _allocate_fork_session(session_manager, base_tag: str, user_id) -> str:
+def _allocate_fork_session(session_manager, base_tag: str, user_id, model_name=None) -> str:
     """create_session with a unique tag (A1: create FIRST, into an empty dir).
 
     Forking the same template twice must not collide, so on FileExistsError we
@@ -406,14 +406,16 @@ def _allocate_fork_session(session_manager, base_tag: str, user_id) -> str:
     tag = base_tag
     for attempt in range(1, 50):
         try:
-            return session_manager.create_session(tag=tag, user_id=user_id)
+            return session_manager.create_session(tag=tag, user_id=user_id, model_name=model_name)
         except FileExistsError:
             attempt += 1
             tag = f"{base_tag}-{attempt}"
     # Extremely unlikely; fall back to a uuid-suffixed tag.
     import uuid
 
-    return session_manager.create_session(tag=f"{base_tag}-{uuid.uuid4().hex[:8]}", user_id=user_id)
+    return session_manager.create_session(
+        tag=f"{base_tag}-{uuid.uuid4().hex[:8]}", user_id=user_id, model_name=model_name
+    )
 
 
 def _rollback_fork(session_manager, provider, session_id: str, user_id) -> None:
@@ -444,6 +446,7 @@ def fork_from_template(
     template_id: str,
     *,
     user_id=None,
+    model_name: Optional[str] = None,
     examples_dir: Optional[str] = None,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_files: int = DEFAULT_MAX_FILES,
@@ -494,7 +497,7 @@ def fork_from_template(
 
         provider = get_workspace_provider()
 
-    new_session_id = _allocate_fork_session(session_manager, base_tag, user_id)
+    new_session_id = _allocate_fork_session(session_manager, base_tag, user_id, model_name)
     try:
         if cloud:
             # Purge any orphaned object-storage workspace for this id BEFORE

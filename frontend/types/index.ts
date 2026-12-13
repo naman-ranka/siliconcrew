@@ -488,6 +488,24 @@ export interface RunSummary {
   currentStage?: string | null;
   /** One-line failure/summary reason from the run's auto-checks. */
   checkNotes?: string | null;
+  /** Whether the run's waveform (sim) / layout (synth) exists on disk now —
+   *  computed on read by GET /runs. Absent = unknown (older backend). */
+  waveform?: ArtifactAvailability;
+  layout?: ArtifactAvailability;
+}
+
+/** Why a run's artifact can't be opened (see src/api/actions.py
+ *  `_waveform_availability` / `_layout_availability`). */
+export type ArtifactUnavailableReason =
+  | "not_recorded"
+  | "not_included"
+  | "missing"
+  | "not_fetched"
+  | "not_produced";
+
+export interface ArtifactAvailability {
+  available: boolean;
+  reason: ArtifactUnavailableReason | null;
 }
 
 export interface PpaMetrics {
