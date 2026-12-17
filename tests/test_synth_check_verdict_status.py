@@ -59,7 +59,11 @@ def test_report_result_passes_when_checks_pass(tmp_path):
 
 def test_runs_list_status_agrees(tmp_path):
     ws = _workspace(tmp_path)
-    assert _synth_to_run(ws, _item({"timing": "fail"}))["status"] == "failed"
+    failed = _synth_to_run(ws, _item({"timing": "fail"}))
+    assert failed["status"] == "failed" and failed["failedChecks"] == ["timing"]
+    # A flow that CRASHED is failed too, but not because of a check: the
+    # Runs row must keep "failed @ <stage>" (no failedChecks).
+    assert _synth_to_run(ws, _item({"timing": "skip"}, status="failed"))["failedChecks"] == []
     assert _synth_to_run(ws, _item({"timing": "pass"}))["status"] == "passed"
     assert _synth_to_run(ws, _item({"timing": "fail"}, status="running"))["status"] == "running"
 
@@ -69,3 +73,17 @@ def test_equivalence_fail_alone_does_not_flip_the_run():
     # often been tool problems). Pinned so a change here is deliberate.
     assert synth_verdict_status("passed", {"equiv": "fail", "timing": "pass"}) == "passed"
     assert synth_verdict_status("passed", {"signoff": "fail"}) == "failed"
+
+
+def test_frontend_refresh_rule_matches_the_backend_list():
+    # frontend/lib/runVerdict.ts mirrors _RUN_FAILING_CHECKS for the row
+    # Refresh path; the two lists must not drift.
+    import re
+    from pathlib import Path
+
+    from src.reports.adapters import _RUN_FAILING_CHECKS
+
+    ts = (Path(__file__).resolve().parents[1] / "frontend" / "lib" / "runVerdict.ts").read_text()
+    m = re.search(r"RUN_FAILING_CHECKS = \[([^\]]*)\]", ts)
+    assert m, "RUN_FAILING_CHECKS not found in runVerdict.ts"
+    assert tuple(re.findall(r'"([a-z_]+)"', m.group(1))) == tuple(_RUN_FAILING_CHECKS)

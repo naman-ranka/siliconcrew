@@ -294,6 +294,25 @@ describe("applyRunStatus", () => {
     expect(useStore.getState().synthJob).toBeNull(); // cleared on terminal
   });
 
+  it("a completed payload that failed timing flips the row to failed, like the runs list (Codex P2)", () => {
+    useStore.setState({
+      runs: [synthRun("synth_0001", "running")],
+      refreshSynthArtifacts: vi.fn().mockResolvedValue(undefined),
+      invalidateDirs: vi.fn(),
+    } as never);
+
+    useStore.getState().applyRunStatus({
+      run_id: "synth_0001",
+      status: "completed",
+      auto_checks: { constraints: "pass", timing: "fail", signoff: "pass", equiv: "skip" },
+    });
+
+    const row = useStore.getState().runs[0];
+    expect(row.status).toBe("failed");
+    expect(row.failedChecks).toEqual(["timing"]);
+    expect(useStore.getState().toasts.some((t) => t.title === "Synthesis failed")).toBe(true);
+  });
+
   it("a status change drops the stale read-time artifact availability", () => {
     // Stamped while the run was running: no GDS yet. After a Refresh says it
     // completed, that verdict is stale — it must not keep "Open layout" dead.

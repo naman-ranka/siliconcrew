@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from src.api.activity import read_activity
 from src.api import workspace_fs
 from src.api import tool_catalog
-from src.reports.adapters import synth_verdict_status
+from src.reports.adapters import failed_checks, synth_verdict_status
 from src.utils.actor_context import actor_scope, set_tool_call_id
 from src.utils.attempt_logger import log_tool_call, log_tool_result
 from src.utils.session_context import SessionContext, current_session_id, session_scope
@@ -371,6 +371,10 @@ def _synth_to_run(workspace: str, item: Dict[str, Any]) -> Dict[str, Any]:
         "elapsedSec": item.get("elapsed_sec"),
         "ppa": ppa,
         "autoChecks": item.get("auto_checks"),
+        # Which of the flow's own checks made a COMPLETED flow a failed run
+        # (empty for a crash or a pass): the explicit discriminator the Runs
+        # row needs, so "timing failed" never stands in for "failed @ cts".
+        "failedChecks": failed_checks(item.get("auto_checks")) if raw_status == "completed" else [],
         # Failing stage + reason (F12) so a failed run card can name the stage
         # and one-line cause without opening logs. Absent → null.
         "currentStage": item.get("current_stage"),

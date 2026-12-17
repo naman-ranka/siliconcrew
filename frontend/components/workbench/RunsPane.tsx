@@ -146,9 +146,11 @@ function runFact(r: RunSummary, liveStage: string | null): string {
     return parts.join(" · ") || "passed";
   }
   if (r.status === "failed") {
-    // A flow that finished (it has metrics) but failed its own timing/signoff
-    // check is not a crash "@ finish": name it as a failed check.
-    if (r.ppa?.cells != null) return "check failed";
+    // A flow that ran to completion but failed its own timing/signoff check
+    // is not a crash "@ finish": name the check. The backend says which, so a
+    // flow that crashed mid-PnR (which can still carry synth metrics) keeps
+    // its "failed @ <stage>".
+    if (r.failedChecks?.length) return `${r.failedChecks.join(", ")} failed`;
     return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
   }
   return liveStage ? `${r.status} · ${liveStage}` : r.status;
