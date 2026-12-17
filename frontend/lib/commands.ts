@@ -1,6 +1,7 @@
 import { isSignInRequired, workbenchApi } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { useWorkbenchUiStore } from "@/lib/workbenchUiStore";
+import { saveDirtyBuffers } from "@/lib/dirtyBuffers";
 import type { ActivityEvent, DesignManifest, FileRole, RunKind, RunSummary } from "@/types";
 
 // The v2 invocation model: every tool run — palette (⌘K), file context menu,
@@ -463,6 +464,14 @@ export async function runCommand(
   }
 
   try {
+    // Every command here reads design files from disk. Save unsaved editor
+    // buffers first so the run checks what is on screen, and say so. A failed
+    // save throws: nothing runs against a file the user didn't mean.
+    const saved = await saveDirtyBuffers(sessionId);
+    if (saved.length > 0) {
+      const names = saved.map((p) => p.split("/").pop()).join(", ");
+      store.pushToast({ kind: "info", title: `Saved ${names} before ${cmd.label}` });
+    }
     switch (id) {
       case "lint": {
         const result = await workbenchApi.lint(sessionId, {
