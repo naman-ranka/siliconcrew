@@ -539,6 +539,26 @@ def _data_load_failed(stdout: str, stderr: str) -> bool:
     return bool(_READMEM_OPEN_FAIL_RE.search(f"{stdout or ''}\n{stderr or ''}"))
 
 
+_FAILURE_WORD_RE = re.compile(r"\b(fail|fails|failed|failure|failures|mismatch|mismatches|errors?)\b", re.IGNORECASE)
+# A line that also says it passed, or counts zero failures, is not a failure report.
+_NOT_A_FAILURE_RE = re.compile(
+    r"\bpass(ed|es)?\b|\bno (errors?|failures?|mismatch(es)?)\b|\b0 (errors?|failures?|failed|mismatch(es)?)\b"
+    r"|\b(errors?|failures?|failed|mismatch(es)?)\s*[:=]\s*0\b",
+    re.IGNORECASE)
+# Section headers name what is being tested, they report nothing.
+_HEADER_RE = re.compile(r"^\s*(\*{2,}|={2,}|-{3,}|#{2,})")
+
+
+def _first_reported_failure(text: str) -> Optional[str]:
+    for line in text.splitlines():
+        if not _FAILURE_WORD_RE.search(line):
+            continue
+        if _NOT_A_FAILURE_RE.search(line) or _HEADER_RE.match(line):
+            continue
+        return line.strip()
+    return None
+
+
 def _detect_failure_info(status: str, stdout: str, stderr: str) -> Dict[str, Optional[str]]:
     text = f"{stdout or ''}\n{stderr or ''}"
     low = text.lower()
@@ -566,7 +586,12 @@ def _detect_failure_info(status: str, stdout: str, stderr: str) -> Dict[str, Opt
     if status == "sim_failed":
         return {"failure_type": "runtime", "first_failure_line": _first_line(["error", "fail"]), "first_failure_snippet": None}
     if status == "test_failed":
-        return {"failure_type": "test_failed", "first_failure_line": _first_line(["fail", "error"]), "first_failure_snippet": None}
+        # The run exited cleanly and only the pass marker is missing. Point at a
+        # line that actually reports a failure, not one that merely contains the
+        # letters "error" ("PASS: no error", "*** Test 5: Error Handling ***").
+        # None when no line reports one; the caller then says the verdict rests
+        # on the missing marker alone.
+        return {"failure_type": "test_failed", "first_failure_line": _first_reported_failure(text), "first_failure_snippet": None}
     return {"failure_type": None, "first_failure_line": None, "first_failure_snippet": None}
 
 
