@@ -259,7 +259,13 @@ export function LayoutViewer({ filename: filenameProp, runId: runIdProp }: Layou
       {svgContent && !loading && !fallback && (
         <div className="flex items-center gap-3 px-3 py-1.5 border-t border-border bg-surface-1 text-[11px] text-muted-foreground">
           {polygonCount != null && <span className="font-mono tabular-nums">{polygonCount.toLocaleString()} polygons</span>}
-          {ppa?.areaUm2 != null && <span className="font-mono tabular-nums">{ppa.areaUm2.toFixed(2)} µm²</span>}
+          {/* This is the synthesized STANDARD-CELL area, not the die drawn above
+              (persona r2: a 73.7 µm die read as "1941.86 µm²"). Say which. */}
+          {ppa?.areaUm2 != null && (
+            <span className="font-mono tabular-nums" title="Synthesized standard-cell area (not the die area)">
+              cell area {ppa.areaUm2.toFixed(2)} µm²
+            </span>
+          )}
           <button
             type="button"
             onClick={handleDownload}

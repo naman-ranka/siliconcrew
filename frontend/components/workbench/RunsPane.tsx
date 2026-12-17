@@ -145,7 +145,12 @@ function runFact(r: RunSummary, liveStage: string | null): string {
     if (cells != null) parts.push(`${cells} cells`);
     return parts.join(" · ") || "passed";
   }
-  if (r.status === "failed") return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
+  if (r.status === "failed") {
+    // A flow that finished (it has metrics) but failed its own timing/signoff
+    // check is not a crash "@ finish": name it as a failed check.
+    if (r.ppa?.cells != null) return `check failed · ${r.ppa.cells} cells`;
+    return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
+  }
   return liveStage ? `${r.status} · ${liveStage}` : r.status;
 }
 
@@ -245,7 +250,7 @@ export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
 
         {/* The one fact */}
         <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-          {r.kind === "synth" && r.status === "passed" ? <SlackPill ppa={r.ppa} /> : null}
+          {r.kind === "synth" && r.status !== "running" ? <SlackPill ppa={r.ppa} /> : null}
           <span className={cn("shrink-0", r.status === "failed" && "text-status-fail")}>{fact}</span>
           {reason ? (
             <span className="min-w-0 truncate text-[10px]" title={reason.title} data-testid={`run-reason-${r.id}`}>

@@ -244,6 +244,30 @@ describe("BottomDock (Activity) + RunsSection (left column)", () => {
     expect(screen.getByText(/failed @ cts/)).toBeInTheDocument();
     expect(screen.getByText("clock tree synthesis crashed (SIGILL)")).toBeInTheDocument();
   });
+
+  it("a finished synth that failed timing reads as a failed check, with its negative slack (persona r2)", () => {
+    useStore.setState({
+      runs: [
+        {
+          id: "synth_0003",
+          kind: "synth",
+          status: "failed",
+          createdAt: new Date().toISOString(),
+          top: "alu4",
+          pinned: false,
+          currentStage: "finish",
+          checkNotes: "timing not met: setup slack -0.12 ns",
+          ppa: { cells: 237, worstSlackNs: -0.12, wnsNs: -0.12, timingMet: false },
+        },
+      ] as any,
+      synthJob: null,
+    });
+
+    render(<RunsSection />);
+    expect(screen.getByText("check failed · 237 cells")).toBeInTheDocument();
+    expect(screen.queryByText(/failed @ finish/)).toBeNull();
+    expect(screen.getByTestId("run-slack-pill").textContent).toContain("-0.12");
+  });
 });
 
 describe("RunsSection: collapsible, compact, revealable (bench-ui A8)", () => {

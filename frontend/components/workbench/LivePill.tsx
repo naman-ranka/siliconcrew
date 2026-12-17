@@ -8,6 +8,7 @@ import { isTerminal } from "@/lib/useWorkbenchSync";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "./runStatus";
 import { prettifyToolName } from "@/lib/commandSurface";
+import { COMMANDS } from "@/lib/commands";
 
 /**
  * The honest status indicators in the top chrome (replaces v1's stage dots):
@@ -57,6 +58,16 @@ export function pillHeadline(tool: string, runId?: string | null): string {
     return `${label} (${runId} netlist)`;
   }
   return `${label} ${runId}`;
+}
+
+// Async dispatch tools return as soon as the job is QUEUED: their "ok" means
+// the run started, not that it finished. "Synth synth_0003 · done" beside the
+// "synth_0003 · running" chip read as a finished synthesis (persona round 2).
+// Derived from the command registry's own `async` flag, not a second list.
+const DISPATCH_TOOLS = new Set(Object.values(COMMANDS).filter((c) => c.async).map((c) => c.tool));
+
+export function okWord(tool: string): string {
+  return DISPATCH_TOOLS.has(tool) ? "started" : "done";
 }
 
 export function LivePill() {
@@ -122,7 +133,7 @@ export function LivePill() {
 
   const text = [
     pillHeadline(latest.tool, latest.runId),
-    latest.status === "ok" ? "done" : latest.status,
+    latest.status === "ok" ? okWord(latest.tool) : latest.status,
     relativeTime(latest.ts),
   ]
     .filter(Boolean)
