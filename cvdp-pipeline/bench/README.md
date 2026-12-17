@@ -10,7 +10,7 @@ result (`../run_all.py`, `../regrade_docker.py`, `../leak_detector.py`), with wh
 | Toolchain check | none | `doctor` probes iverilog / yosys / verilator / cocotb / pytest inside the image and compares to the lock |
 | Dataset identity | path only | sha256 recorded in every result; mismatch against the lock fails `doctor` |
 | Harness command | hard-coded `pytest /src/test_runner.py` | taken from each problem's own `docker-compose.yml`, as NVIDIA's runner does |
-| Sealing | container had network | `--network none` while grading, runs as the calling user, multi-service harnesses run every service with its own `env_file`, pass only if all pass |
+| Sealing | container had network | `--network none` while grading, runs as the calling user, multi-service harnesses run every service with its own env file, pass only if all pass |
 | cocotb-1.x shims | retried on any `AttributeError` / `ModuleNotFoundError` | retried only on cocotb-1.x signatures, only if the shims change a file; the unpatched verdict is kept |
 | Grader self-test | none | **`calibrate`**: every reference solution must PASS and every context-only tree must FAIL |
 | Leak gate | separate audit | applied per problem; only `PASS` + `CLEAN` counts; no transcript means not counted |
