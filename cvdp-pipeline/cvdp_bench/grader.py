@@ -88,30 +88,54 @@ class UnsupportedHarness(Exception):
     """The row's harness uses a compose layout this grader does not reproduce faithfully."""
 
 
-def harness_command(row: Mapping) -> tuple[str, str | None]:
-    """Return (shell command, working_dir) of the row's single compose service, or the default.
+def harness_services(row: Mapping) -> list[dict]:
+    """Every service of the row's docker-compose.yml, in file order, as
+    {name, command, working_dir, env_file}; one default service when there is no compose file.
 
-    Multi-service compose files are refused rather than guessed at, so they surface as ERROR (and as
-    GRADER_ERROR in calibration) instead of being graded with the wrong command.
+    A multi-service harness (e.g. DES_0007: `sanity`, `des_enc`, `des_dec`, each with its own
+    `env_file` naming a different TOPLEVEL) is graded by running EVERY service; the problem passes
+    only if all of them pass. `env_file` is the compose path (`./src/.env_des_enc`), relative to the
+    harness root; None means the default `src/.env` lookup.
     """
     import shlex
     import yaml
     compose = (row.get("harness") or {}).get("docker-compose.yml")
     if not compose:
-        return DEFAULT_COMMAND, None
+        return [{"name": "default", "command": DEFAULT_COMMAND, "working_dir": None, "env_file": None}]
     try:
         doc = yaml.safe_load(compose) or {}
     except yaml.YAMLError as e:
         raise UnsupportedHarness(f"unparseable docker-compose.yml: {e}") from e
     services = doc.get("services") or {}
+    if not services:
+        raise UnsupportedHarness("docker-compose.yml has no services")
+    out = []
+    for name, svc in services.items():
+        svc = svc or {}
+        cmd = svc.get("command")
+        if isinstance(cmd, list):
+            cmd = shlex.join(str(c) for c in cmd)
+        env_file = svc.get("env_file")
+        if isinstance(env_file, list):
+            if len(env_file) != 1:
+                raise UnsupportedHarness(f"service {name!r}: {len(env_file)} env_files")
+            env_file = env_file[0]
+        if svc.get("depends_on") or svc.get("links"):
+            raise UnsupportedHarness(f"service {name!r} depends on another service")
+        out.append({"name": str(name), "command": (cmd or "").strip() or DEFAULT_COMMAND,
+                    "working_dir": svc.get("working_dir"), "env_file": env_file})
+    return out
+
+
+def harness_command(row: Mapping) -> tuple[str, str | None]:
+    """Return (shell command, working_dir) of the row's single compose service, or the default.
+
+    Kept for single-service callers; a multi-service harness raises here; grade() runs each service.
+    """
+    services = harness_services(row)
     if len(services) != 1:
-        raise UnsupportedHarness(f"expected exactly one compose service, found {sorted(services)}")
-    svc = next(iter(services.values())) or {}
-    cmd = svc.get("command")
-    if isinstance(cmd, list):
-        cmd = shlex.join(str(c) for c in cmd)
-    cmd = (cmd or "").strip()
-    return (cmd or DEFAULT_COMMAND), svc.get("working_dir")
+        raise UnsupportedHarness(f"expected exactly one compose service, found {sorted(s['name'] for s in services)}")
+    return services[0]["command"], services[0]["working_dir"]
 
 
 def sha256_text(s: str | bytes) -> str:
@@ -249,14 +273,26 @@ def _verdict(proc, out: str, tests: list[dict]) -> str:
 
 
 def build_docker_cmd(dest: Path, row: Mapping, image: str, docker: str = "docker", network: str = "none",
-                     extra_pytest: tuple[str, ...] = ("--junitxml=/code/rundir/junit.xml",)) -> list[str]:
+                     extra_pytest: tuple[str, ...] = ("--junitxml=/code/rundir/junit.xml",),
+                     service: dict | None = None) -> list[str]:
     src_root = dest / "src"
-    env_path = src_root / ".env"
-    if not env_path.exists():                        # nested layouts: src/<test>/.env
-        nested = sorted(src_root.rglob(".env"))
-        env_path = nested[0] if nested else env_path
+    if service is None:
+        command, wd = harness_command(row)
+        env_file = None
+    else:
+        command, wd, env_file = service["command"], service["working_dir"], service.get("env_file")
+    if env_file:
+        env_path = (dest / env_file).resolve()
+        if not _inside(env_path, src_root.resolve()):
+            raise UnsupportedHarness(f"env_file outside the harness src/: {env_file}")
+        if not env_path.exists():
+            raise UnsupportedHarness(f"env_file {env_file} is not in the harness")
+    else:
+        env_path = src_root / ".env"
+        if not env_path.exists():                    # nested layouts: src/<test>/.env
+            nested = sorted(src_root.rglob(".env"))
+            env_path = nested[0] if nested else env_path
     env = parse_env(env_path.read_text(encoding="utf-8")) if env_path.exists() else {}
-    command, wd = harness_command(row)
     cmd = [docker, "run", "--rm", "--network", network,
            "-v", f"{src_root.resolve()}:/src:ro",
            "-v", f"{(dest / 'code').resolve()}:/code",
@@ -285,12 +321,14 @@ def grade(row: Mapping, solution: Mapping[str, bytes | str] | None, image: str, 
     dest = work_dir / res.problem
     manifest = stage(row, solution, dest)
     try:
-        cmd = build_docker_cmd(dest, row, image, docker, network)
+        services = harness_services(row)
+        cmds = [build_docker_cmd(dest, row, image, docker, network, service=svc) for svc in services]
     except UnsupportedHarness as e:
         res.verdict, res.summary = ERROR, f"unsupported harness: {e}"
         return res
+    multi = len(services) > 1
 
-    def _run() -> tuple[subprocess.CompletedProcess | None, str, float]:
+    def _run(cmd) -> tuple[subprocess.CompletedProcess | None, str, float]:
         t0 = time.monotonic()
         try:
             p = runner(cmd, capture_output=True, text=True, timeout=timeout_s)
@@ -300,36 +338,65 @@ def grade(row: Mapping, solution: Mapping[str, bytes | str] | None, image: str, 
             return None, out + f"\n[grader] TIMEOUT after {timeout_s}s\n", time.monotonic() - t0
 
     junit = dest / "code" / "rundir" / "junit.xml"
-    proc, out, dur = _run()
-    if proc is not None and compat_patcher and needs_compat_retry(out):
-        # Legacy cocotb-1.x harness under cocotb 2.x: rewrite the staged copy and retry, but only if the
-        # rewrite changed something. The unpatched verdict is kept in the result for audit.
-        if compat_patcher(dest / "src"):
-            res.patched = True
-            res.unpatched_verdict = _verdict(proc, out, _parse_junit(junit))
-            junit.unlink(missing_ok=True)            # never let the first run's junit feed the retry
-            first_out = out
-            proc, out, dur2 = _run()
-            out = first_out + "\n\n===== [grader] retry with cocotb compat shims =====\n\n" + out
-            dur += dur2
+    outs, verdicts, junits, svc_tests, exit_codes, dur = [], [], {}, [], [], 0.0
+    for svc, cmd in zip(services, cmds):
+        junit.unlink(missing_ok=True)                # each service writes its own junit
+        proc, out, d = _run(cmd)
+        if proc is not None and compat_patcher and needs_compat_retry(out):
+            # Legacy cocotb-1.x harness under cocotb 2.x: rewrite the staged copy and retry, but only if the
+            # rewrite changed something. The unpatched verdict is kept in the result for audit.
+            if compat_patcher(dest / "src"):
+                res.patched = True
+                if res.unpatched_verdict is None:
+                    res.unpatched_verdict = _verdict(proc, out, _parse_junit(junit))
+                junit.unlink(missing_ok=True)        # never let the first run's junit feed the retry
+                first_out = out
+                proc, out, d2 = _run(cmd)
+                out = first_out + "\n\n===== [grader] retry with cocotb compat shims =====\n\n" + out
+                d += d2
+        dur += d
+        tests = _parse_junit(junit)
+        if multi:
+            for t in tests:
+                t["service"] = svc["name"]
+            if junit.exists():
+                junits[svc["name"]] = junit.read_bytes()
+            out = f"===== [grader] service {svc['name']} =====\n{out}"
+        elif junit.exists():
+            junits[None] = junit.read_bytes()
+        svc_tests.append(tests)
+        outs.append(out)
+        verdicts.append(_verdict(proc, out, tests))
+        exit_codes.append(proc.returncode if proc is not None else None)
+    out = "\n\n".join(outs)
+    cmd = cmds if multi else cmds[0]
 
     res.duration_s = round(dur, 2)
-    res.tests = _parse_junit(junit)
-    res.passed, res.failed, res.errors, res.skipped = _counts(res.tests, out)
-    res.exit_code = proc.returncode if proc is not None else None
-    res.verdict = _verdict(proc, out, res.tests)
-    for line in reversed(out.splitlines()):
-        if re.search(r"\b(passed|failed|error)\b", line):
-            res.summary = line.strip().strip("= ").strip()[:160]
-            break
+    res.tests = [t for ts in svc_tests for t in ts]
+    if multi:
+        counts = [_counts(ts, o) for ts, o in zip(svc_tests, outs)]
+        res.passed, res.failed, res.errors, res.skipped = (sum(c[i] for c in counts) for i in range(4))
+        # Every service must pass. A FAIL anywhere is a FAIL; otherwise the first non-PASS reason stands.
+        bad = [v for v in verdicts if v != PASS]
+        res.verdict = PASS if not bad else (FAIL if FAIL in bad else bad[0])
+        res.exit_code = next((c for c in exit_codes if c not in (0,)), 0)
+        res.summary = "; ".join(f"{sv['name']}: {v}" for sv, v in zip(services, verdicts))[:160]
+    else:
+        res.passed, res.failed, res.errors, res.skipped = _counts(res.tests, out)
+        res.exit_code = exit_codes[0]
+        res.verdict = verdicts[0]
+        for line in reversed(out.splitlines()):
+            if re.search(r"\b(passed|failed|error)\b", line):
+                res.summary = line.strip().strip("= ").strip()[:160]
+                break
 
     if log_dir is not None:
         log_dir.mkdir(parents=True, exist_ok=True)
         (log_dir / "grade.log").write_text(out, encoding="utf-8")
         (log_dir / "docker_cmd.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
         (log_dir / "staged_manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-        if junit.exists():
-            shutil.copy2(junit, log_dir / "junit.xml")
+        for name, data in junits.items():
+            (log_dir / ("junit.xml" if name is None else f"junit_{name}.xml")).write_bytes(data)
         res.log_dir = str(log_dir)
         (log_dir / "result.json").write_text(json.dumps(res.to_dict(), indent=2), encoding="utf-8")
     return res

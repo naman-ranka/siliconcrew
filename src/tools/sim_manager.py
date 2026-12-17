@@ -526,6 +526,17 @@ def run_sim_isolated(
             "firstFailureLine": sim_result.get("first_failure_line"),
             "timeNs": _extract_time_ns(sim_result.get("first_failure_line")),
         }
+        if failure["type"] == "test_failed" and not sim_result.get("pass_marker_found"):
+            marker = sim_result.get("pass_marker") or "TEST PASSED"
+            failure["hint"] = (
+                (f'The run finished, but no line reported a failure: this verdict rests only on the '
+                 f'pass marker "{marker}" never being printed. '
+                 if not failure["firstFailureLine"] else
+                 f'The pass marker "{marker}" was never printed. ')
+                + f'If the testbench checks its outputs and they all passed, make it print "{marker}" '
+                "at the end, or rerun with pass_marker set to the line it prints on success. A "
+                "testbench that checks nothing cannot pass."
+            )
         if failure["type"] == "timeout":
             failure["hint"] = (
                 f"Stopped at the {timeout} s limit. A hung testbench (no $finish, a "

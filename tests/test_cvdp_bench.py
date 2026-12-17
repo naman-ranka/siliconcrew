@@ -71,9 +71,56 @@ def test_harness_command_list_form_and_multi_service():
         grader.harness_command(row)
 
 
-def test_multi_service_harness_grades_as_error_not_guess(tmp_path):
+MULTI = ("services:\n"
+         "  sanity:\n    env_file: ./src/.env\n    working_dir: /code/rundir\n    command: pytest /src/test_runner.py -v\n"
+         "  enc:\n    env_file: ./src/.env_enc\n    working_dir: /code/rundir\n    command: pytest /src/test_runner.py -v\n")
+
+
+def multi_row():
     row = agentic_row()
-    row["harness"]["docker-compose.yml"] = "services:\n  a:\n    command: x\n  b:\n    command: y\n"
+    row["harness"]["docker-compose.yml"] = MULTI
+    row["harness"]["src/.env_enc"] = ENV.replace("TOPLEVEL = dut", "TOPLEVEL = enc")
+    return row
+
+
+def per_toplevel_container(results):
+    """Fake `docker run`: verdict chosen by the TOPLEVEL env the service forwarded."""
+    calls = []
+
+    def run(cmd, capture_output, text, timeout):
+        calls.append(cmd)
+        top = next(a.split("=", 1)[1] for a in cmd if a.startswith("TOPLEVEL="))
+        good = results[top]
+        code = Path(next(a for a in cmd if a.endswith(":/code")).rsplit(":/code", 1)[0])
+        tc = '<testcase classname="t" name="%s"/>' % top if good else \
+            '<testcase classname="t" name="%s"><failure message="mismatch"/></testcase>' % top
+        (code / "rundir" / "junit.xml").write_text(f"<testsuites><testsuite>{tc}</testsuite></testsuites>")
+        return subprocess.CompletedProcess(cmd, 0 if good else 1,
+                                           stdout=("1 passed" if good else "1 failed") + "\n", stderr="")
+    run.calls = calls
+    return run
+
+
+def test_multi_service_harness_runs_every_service_with_its_own_env(tmp_path):
+    run = per_toplevel_container({"dut": True, "enc": True})
+    r = grader.grade(multi_row(), {}, "img", tmp_path / "w", log_dir=tmp_path / "log", runner=run)
+    assert len(run.calls) == 2
+    assert [next(a for a in c if a.startswith("TOPLEVEL=")) for c in run.calls] == ["TOPLEVEL=dut", "TOPLEVEL=enc"]
+    assert r.verdict == "PASS" and r.passed == 2 and r.failed == 0
+    assert {t["service"] for t in r.tests} == {"sanity", "enc"}
+    assert (tmp_path / "log" / "junit_sanity.xml").exists() and (tmp_path / "log" / "junit_enc.xml").exists()
+
+
+def test_multi_service_harness_fails_if_any_service_fails(tmp_path):
+    run = per_toplevel_container({"dut": True, "enc": False})
+    r = grader.grade(multi_row(), {}, "img", tmp_path / "w", runner=run)
+    assert r.verdict == "FAIL" and r.passed == 1 and r.failed == 1
+    assert "enc: FAIL" in r.summary
+
+
+def test_multi_service_missing_env_file_is_error_not_guess(tmp_path):
+    row = multi_row()
+    del row["harness"]["src/.env_enc"]
     r = grader.grade(row, {}, "img", tmp_path, runner=lambda *a, **k: pytest.fail("must not run"))
     assert r.verdict == "ERROR" and "unsupported harness" in r.summary
 
