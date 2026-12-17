@@ -34,7 +34,9 @@ const PER_METRIC_GOOD_DIRECTION: Record<string, 1 | -1> = {
   fmax: 1,
   area: -1,
   power: -1,
-  tns: -1,
+  // OpenSTA TNS is signed and <= 0 (a sum of negative slacks): closer to 0,
+  // i.e. BIGGER, is better — same as WNS (persona r2: -0.14 -> 0 was red).
+  tns: 1,
   cells: -1,
 };
 
@@ -46,7 +48,7 @@ function goodDirection(metric: string): 1 | -1 | 0 {
   return 0;
 }
 
-function deltaClass(metric: string, deltaPct: number | null | undefined): string {
+export function deltaClass(metric: string, deltaPct: number | null | undefined): string {
   if (deltaPct == null) return "text-muted-foreground";
   const dir = goodDirection(metric);
   if (dir === 0 || deltaPct === 0) return "text-muted-foreground";

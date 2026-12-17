@@ -43,6 +43,7 @@ import {
 } from "./toolNames";
 // UI-chrome store (react/zustand only - no import cycle): pruned on session delete.
 import { useWorkbenchUiStore } from "./workbenchUiStore";
+import { runFailingChecks } from "./runVerdict";
 
 // A follow-up typed while the assistant is still responding — held client-side
 // until the current turn ends, and removable until then.
@@ -2284,8 +2285,14 @@ export const useStore = create<AppState>((set, get) => ({
     set({ synthJob: toSynthJobStatus(runId, job) });
     const jobStatus = String(job.status ?? "").toLowerCase();
     // Map the run lifecycle onto the runs-list vocabulary.
+    // A completed flow that failed its own timing/signoff check is a failed
+    // run, the same rule the runs list applies server-side (failedChecks), so
+    // the verdict never depends on which refresh path ran.
+    const failedChecks = jobStatus === "completed" ? runFailingChecks(job.auto_checks) : [];
     const rowStatus: RunSummary["status"] =
-      jobStatus === "completed" ? "passed" : jobStatus === "failed" ? "failed" : "running";
+      jobStatus === "completed"
+        ? failedChecks.length ? "failed" : "passed"
+        : jobStatus === "failed" ? "failed" : "running";
     const prevRuns = get().runs;
     if (!prevRuns.some((r) => r.id === runId)) return; // row not loaded (yet)
     // A status change makes the read-time artifact availability stale (a
@@ -2296,7 +2303,7 @@ export const useStore = create<AppState>((set, get) => ({
     const nextRuns = prevRuns.map((r) => {
       if (r.id !== runId || r.status === rowStatus) return r;
       const { waveform: _w, layout: _l, ...rest } = r;
-      return { ...rest, status: rowStatus };
+      return { ...rest, status: rowStatus, failedChecks };
     });
     set({ runs: nextRuns });
     detectRunTransitions(currentSession.id, prevRuns, nextRuns);

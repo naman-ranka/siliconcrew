@@ -257,6 +257,29 @@ def _infra_error(meta: Dict[str, Any], item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+# The checks whose FAIL makes a finished flow a failed run: the physical
+# verdicts. Equivalence is deliberately not here yet: its failures on sky130
+# have been tool problems as often as design ones, so it stays a red row.
+_RUN_FAILING_CHECKS = ("timing", "signoff")
+
+
+def failed_checks(auto_checks: Any) -> List[str]:
+    """Names of the run-failing checks (timing, signoff) that FAILED."""
+    if not isinstance(auto_checks, dict):
+        return []
+    return [k for k in _RUN_FAILING_CHECKS if str(auto_checks.get(k)) == "fail"]
+
+
+def synth_verdict_status(status: str, auto_checks: Any) -> str:
+    """A flow that ran to completion but failed its timing or signoff check
+    is a FAILED run, not a passed one with a red row:
+    the run's status agrees with its own verdict, as STA's already does.
+    ``status`` is the already-mapped passed/failed/running/... value."""
+    if status == "passed" and failed_checks(auto_checks):
+        return "failed"
+    return status
+
+
 def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
                  detail: bool = False) -> Optional[Result]:
     """One synthesis run. ``item`` is a ``list_synthesis_runs`` entry (already
@@ -267,11 +290,18 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
     run_dir = os.path.join(workspace, "synth_runs", run_id)
     meta = _read_json(os.path.join(run_dir, "run_meta.json"))
     status = _SYNTH_STATUS.get(item.get("status") or "", "failed")
+    flow_status = status  # what the flow itself did (checks read this)
     note = None
-    if status == "failed":
+    check_failed = status == "passed" and synth_verdict_status(status, item.get("auto_checks")) == "failed"
+    if check_failed:
+        # The flow finished; its own checks did not pass. Say which, so the
+        # red status is never mistaken for a crashed flow.
+        status = "failed"
+        note = "flow completed; failed check: " + ", ".join(failed_checks(item.get("auto_checks")))
+    elif status == "failed":
         stage = item.get("current_stage")
         note = item.get("check_notes") or (f"failed at {stage}" if stage else None)
-    infra = _infra_error(meta, item) if status == "failed" else None
+    infra = _infra_error(meta, item) if status == "failed" and not check_failed else None
     if infra:
         # The worker (or the orchestrator) died before the flow wrote its own
         # verdicts: the auto_checks on disk are placeholders. That is a tool
@@ -288,8 +318,8 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
             parent_id=meta.get("parent_run_id") or None,
             note=note,
             inputs=_synth_inputs(workspace, run_dir, meta, roles),
-            steps=_synth_steps(meta, status) if detail else [],
-            checks=[] if infra else _synth_checks(item, meta, status, _timing_fail_note(run_dir, meta, item)),
+            steps=_synth_steps(meta, flow_status) if detail else [],
+            checks=[] if infra else _synth_checks(item, meta, flow_status, _timing_fail_note(run_dir, meta, item)),
             metrics=_synth_metrics(item.get("summary_metrics") or {}) if status != "running" else [],
             artifacts=_synth_artifacts(workspace, run_dir, meta) if detail else [],
         )
