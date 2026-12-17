@@ -1186,6 +1186,32 @@ from src.tools.spec_manager import (
     create_spec_from_dict,
 )
 
+
+def _sync_manifest_clock(workspace: str, clock_period_ns) -> str:
+    """Keep the manifest's clock equal to the constraints.sdc Silicon Crew just generated.
+
+    The manifest is built once, from whatever spec existed then (10 ns when none
+    did). A spec written AFTER the first RTL regenerated constraints.sdc but left
+    manifest.clockPeriodNs at the old value, so the two disagreed and anything
+    reading the manifest (the UI's synthesis default, run reports) used the stale
+    clock. Called only when the SDC was regenerated: a hand-written SDC means the
+    user owns constraints, and the manifest is left alone. Returns a reply line.
+    """
+    try:
+        clock = float(clock_period_ns)
+    except (TypeError, ValueError):
+        return ""
+    try:
+        before = manifest_mod.read_manifest(workspace, session_id=current_session_id()).clockPeriodNs
+        if before == clock:
+            return ""
+        manifest_mod.write_manifest(workspace, {"clockPeriodNs": clock}, session_id=current_session_id())
+        return f"**Manifest clock**: {before:g} ns -> {clock:g} ns (follows the generated SDC)"
+    except Exception as exc:  # non-fatal: the spec and SDC are already written
+        return f"**Manifest clock**: NOT updated ({exc}); set it with update_manifest"
+
+
+
 @tool(parse_docstring=True)
 @policy(category="essential", protected=True, mutates=True, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True,
@@ -1298,6 +1324,7 @@ def write_spec(
     from src.tools.spec_manager import write_generated_sdc
 
     sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+    clock_line = _sync_manifest_clock(workspace, spec.clock_period_ns) if sdc_written else ""
     sdc_line = ("**SDC Generated**: constraints.sdc" if sdc_written else
                 "**SDC**: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
                 "(your own file is kept; delete it to have one generated). Note: synthesis "
@@ -1313,7 +1340,7 @@ def write_spec(
 **Module**: {module_name}
 **Clock Period**: {clock_period_ns}ns
 **Ports**: {len(ports)}
-{sdc_line}
+{sdc_line}{chr(10) + clock_line if clock_line else ""}
 {warnings_str}
 
 The user can now review the spec in the **Spec tab**. 
@@ -1395,6 +1422,7 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
         from src.tools.spec_manager import write_generated_sdc
 
         sdc_written = write_generated_sdc(os.path.join(workspace, "constraints.sdc"), spec.generate_sdc())
+        clock_line = _sync_manifest_clock(workspace, spec.clock_period_ns) if sdc_written else ""
         sdc_line = ("SDC generated: constraints.sdc" if sdc_written else
                     "SDC: constraints.sdc was NOT changed: it is not one Silicon Crew generated "
                     "(your own file is kept; delete it to have one generated). Note: synthesis "
@@ -1407,7 +1435,7 @@ def _adopt_yaml_spec(workspace: str, yaml_path: str) -> str:
 
 ---
 Spec saved to: {spec_filename}
-{sdc_line}
+{sdc_line}{chr(10) + clock_line if clock_line else ""}
 
 Proceed to implement the RTL following this specification."""
     except Exception as e:
