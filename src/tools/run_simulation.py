@@ -545,6 +545,12 @@ _NOT_A_FAILURE_RE = re.compile(
     r"\bpass(ed|es)?\b|\bno (errors?|failures?|mismatch(es)?)\b|\b0 (errors?|failures?|failed|mismatch(es)?)\b"
     r"|\b(errors?|failures?|failed|mismatch(es)?)\s*[:=]\s*0\b",
     re.IGNORECASE)
+# A nonzero failure count is a failure report even on a line that also counts passes
+# ("0 passed, 3 failed", "errors=0, mismatches=4").
+_NONZERO_FAILURE_RE = re.compile(
+    r"\b[1-9]\d*\s+(fail|fails|failed|failures?|errors?|mismatch(es)?)\b"
+    r"|\b(fail(ed|ures?)?|errors?|mismatch(es)?)\s*[:=]\s*[1-9]",
+    re.IGNORECASE)
 # Section headers name what is being tested, they report nothing.
 _HEADER_RE = re.compile(r"^\s*(\*{2,}|={2,}|-{3,}|#{2,})")
 
@@ -553,6 +559,8 @@ def _first_reported_failure(text: str) -> Optional[str]:
     for line in text.splitlines():
         if not _FAILURE_WORD_RE.search(line):
             continue
+        if _NONZERO_FAILURE_RE.search(line):
+            return line.strip()
         if _NOT_A_FAILURE_RE.search(line) or _HEADER_RE.match(line):
             continue
         return line.strip()

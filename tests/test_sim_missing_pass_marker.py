@@ -32,6 +32,10 @@ def test_pass_lines_and_headers_are_not_failure_lines(text):
     ("Mismatch at t=40: dout=0x12\n", "Mismatch at t=40: dout=0x12"),
     ("ERROR: data mismatch\nTEST FAILED\n", "ERROR: data mismatch"),
     ("check 7 failed\n", "check 7 failed"),
+    # mixed summaries with a nonzero failure count stay failures (Codex review on #162)
+    ("Ran 3 vectors: 0 passed, 3 failed\n", "Ran 3 vectors: 0 passed, 3 failed"),
+    ("errors=0, mismatches=4\n", "errors=0, mismatches=4"),
+    ("PASS: 5  FAIL: 2\n", "PASS: 5  FAIL: 2"),
 ])
 def test_real_failure_lines_are_still_found(text, line):
     assert rs._detect_failure_info("test_failed", text, "")["first_failure_line"] == line
