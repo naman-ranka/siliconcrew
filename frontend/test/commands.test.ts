@@ -278,7 +278,24 @@ describe("runCommand saves unsaved editor buffers first", () => {
     }
     expect(workbenchApi.simulate).not.toHaveBeenCalled();
     expect(outcome?.ok).toBe(false);
+    expect(outcome?.ran).toBe(false);
     expect(outcome?.summary).toContain("Couldn't save alu.v before running");
+  });
+
+  it("defaults resolve from the manifest the save reconciled (Codex P2: renamed TB module)", async () => {
+    vi.mocked(workbenchApi.simulate).mockResolvedValue({
+      run: { id: "sim_0009", kind: "sim", status: "passed" },
+      manifestWarnings: [],
+    } as any);
+    const off = registerDirtyBuffer("s1", "alu_tb.v", async () => {
+      useStore.setState({ manifest: { ...useStore.getState().manifest!, simTop: "renamed_tb" } });
+    });
+    try {
+      await runCommand("sim");
+    } finally {
+      off();
+    }
+    expect(workbenchApi.simulate).toHaveBeenCalledWith("s1", expect.objectContaining({ simTop: "renamed_tb" }));
   });
 
   it("another session's dirty buffer is not saved", async () => {

@@ -425,8 +425,30 @@ export async function runCommand(
     };
   }
   inFlight.add(flightKey);
+  // Every command here reads design files from disk. Save unsaved editor
+  // buffers first so the run checks what is on screen, and say so. This
+  // happens BEFORE the manifest-derived defaults resolve: a save reconciles
+  // the manifest (e.g. a renamed testbench module), and the run must use the
+  // refreshed one. A failed save runs nothing. Only await when something is
+  // dirty: a clean run dispatches in the same tick, exactly as before.
+  if (dirtyPaths(sessionId).length > 0) {
+    let saved: string[];
+    try {
+      saved = await saveDirtyBuffers(sessionId);
+    } catch (e) {
+      inFlight.delete(flightKey);
+      const msg = errText(e);
+      store.pushToast({ kind: "error", title: `${cmd.label} did not run`, detail: msg });
+      return { ok: false, summary: msg, runId: null, ran: false };
+    }
+    if (saved.length > 0) {
+      const names = saved.map((p) => p.split("/").pop()).join(", ");
+      store.pushToast({ kind: "info", title: `Saved ${names} before ${cmd.label}` });
+    }
+  }
   const ui = useWorkbenchUiStore.getState();
-  const vals = { ...defaultValues(id, { manifest: store.manifest, runs: store.runs }), ...(values ?? {}) };
+  const fresh = useStore.getState(); // the manifest as reconciled by any save above
+  const vals = { ...defaultValues(id, { manifest: fresh.manifest, runs: fresh.runs }), ...(values ?? {}) };
 
   const ev = localEvent(cmd.tool, vals);
   store.appendLocalActivity(ev);
@@ -464,16 +486,6 @@ export async function runCommand(
   }
 
   try {
-    // Every command here reads design files from disk. Save unsaved editor
-    // buffers first so the run checks what is on screen, and say so. A failed
-    // save throws: nothing runs against a file the user didn't mean.
-    // Only await when something is dirty: a clean run dispatches in the same
-    // tick, exactly as before.
-    const saved = dirtyPaths(sessionId).length > 0 ? await saveDirtyBuffers(sessionId) : [];
-    if (saved.length > 0) {
-      const names = saved.map((p) => p.split("/").pop()).join(", ");
-      store.pushToast({ kind: "info", title: `Saved ${names} before ${cmd.label}` });
-    }
     switch (id) {
       case "lint": {
         const result = await workbenchApi.lint(sessionId, {
