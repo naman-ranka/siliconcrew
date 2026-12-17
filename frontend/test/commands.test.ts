@@ -34,6 +34,7 @@ import {
   testbenchChoices,
 } from "@/lib/commands";
 import { useStore } from "@/lib/store";
+import { registerDirtyBuffer } from "@/lib/dirtyBuffers";
 import { workbenchApi } from "@/lib/api";
 import type { DesignManifest, LintResult, RunSummary } from "@/types";
 
@@ -240,6 +241,73 @@ describe("manifestFacts (sim)", () => {
       label: "constraints",
       value: "constraints/clk.sdc",
     });
+  });
+});
+
+// ---- unsaved buffers (persona round 2) ---------------------------------------------
+
+describe("runCommand saves unsaved editor buffers first", () => {
+  it("saves a dirty buffer BEFORE lint reads the disk, and says so", async () => {
+    const order: string[] = [];
+    vi.mocked(workbenchApi.lint).mockImplementation(async () => {
+      order.push("lint");
+      return { ok: true, ...PASSING_LINT };
+    });
+    const off = registerDirtyBuffer("s1", "rtl/alu.v", async () => {
+      order.push("save");
+    });
+    try {
+      await runCommand("lint");
+    } finally {
+      off();
+    }
+    expect(order).toEqual(["save", "lint"]);
+    expect(useStore.getState().toasts.some((t) => t.title === "Saved alu.v before Lint")).toBe(true);
+  });
+
+  it("a failed save runs nothing and reports the save error", async () => {
+    vi.mocked(workbenchApi.simulate).mockClear();
+    const off = registerDirtyBuffer("s1", "alu.v", async () => {
+      throw new Error("disk full");
+    });
+    let outcome;
+    try {
+      outcome = await runCommand("sim");
+    } finally {
+      off();
+    }
+    expect(workbenchApi.simulate).not.toHaveBeenCalled();
+    expect(outcome?.ok).toBe(false);
+    expect(outcome?.ran).toBe(false);
+    expect(outcome?.summary).toContain("Couldn't save alu.v before running");
+  });
+
+  it("defaults resolve from the manifest the save reconciled (Codex P2: renamed TB module)", async () => {
+    vi.mocked(workbenchApi.simulate).mockResolvedValue({
+      run: { id: "sim_0009", kind: "sim", status: "passed" },
+      manifestWarnings: [],
+    } as any);
+    const off = registerDirtyBuffer("s1", "alu_tb.v", async () => {
+      useStore.setState({ manifest: { ...useStore.getState().manifest!, simTop: "renamed_tb" } });
+    });
+    try {
+      await runCommand("sim");
+    } finally {
+      off();
+    }
+    expect(workbenchApi.simulate).toHaveBeenCalledWith("s1", expect.objectContaining({ simTop: "renamed_tb" }));
+  });
+
+  it("another session's dirty buffer is not saved", async () => {
+    vi.mocked(workbenchApi.lint).mockResolvedValue({ ok: true, ...PASSING_LINT });
+    const save = vi.fn(async () => {});
+    const off = registerDirtyBuffer("other", "alu.v", save);
+    try {
+      await runCommand("lint");
+    } finally {
+      off();
+    }
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
