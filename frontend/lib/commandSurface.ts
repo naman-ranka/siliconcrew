@@ -466,9 +466,11 @@ export async function runSurfaceCommand(
   const { tool, arguments: args } = buildSurfacePayload(cmd, vals, ctx);
 
   if (cmd.tool === TOOL.updateManifest) {
-    // Manifest edits use the dedicated PUT (same write path as the agent tool).
-    // The introspected tool takes a single `updates_json` string — parse it to
-    // the updates object PUT /manifest expects; other keys pass through as-is.
+    // Manifest edits go through /invoke like every other tool, so the edit IS
+    // an Activity event (invariant 3). They used to take PUT /manifest, which
+    // logs nothing: a passMarker change that flipped a sim verdict left no
+    // trace (persona round 2). The tool takes one `updates_json` string;
+    // validate it here so a typo fails before the round trip.
     let updates: Record<string, unknown>;
     const rawJson = args.updates_json;
     if (typeof rawJson === "string" && rawJson.trim()) {
@@ -488,13 +490,20 @@ export async function runSurfaceCommand(
     const ev = localRunningEvent(tool, args);
     store.appendLocalActivity(ev);
     try {
-      const res = await workbenchApi.updateManifest(session.id, updates);
+      const res = await workbenchApi.invokeTool(session.id, tool, { updates_json: JSON.stringify(updates) });
+      // The wrapper reports a refused update as an "Error: …" string (unknown
+      // role, unreadable manifest): that is a failure, not "updated".
+      if (typeof res.result === "string" && res.result.startsWith("Error")) {
+        throw new Error(res.result);
+      }
       await store.loadManifest?.();
       store.appendLocalActivity({ ...ev, status: "ok", resultSummary: "manifest updated", durationMs: Date.now() - new Date(ev.ts).getTime() });
-      return { ok: true, result: res };
+      void useStore.getState().loadActivity();
+      return { ok: true, result: res.result };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       store.appendLocalActivity({ ...ev, status: "error", resultSummary: msg, durationMs: Date.now() - new Date(ev.ts).getTime() });
+      void useStore.getState().loadActivity();
       return {
         ok: false,
         result: msg,
