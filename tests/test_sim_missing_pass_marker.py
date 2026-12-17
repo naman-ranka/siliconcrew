@@ -1,6 +1,6 @@
 """A clean run that never prints the pass marker says so, and points at a real failure line.
 
-Regression (CVDP rerun, 2026-12-17): 12 of 20 agents hit run_simulation reporting
+Regression (CVDP rerun, 2026-12-17): 11 of 20 agents hit run_simulation reporting
 ``test_failed`` with ``firstFailureLine: null`` on benches whose every check printed
 PASS (they print "PASS" / "ALL TESTS PASSED", not "TEST PASSED"), or with a
 "failure" line that was a pass line containing the word "error"
