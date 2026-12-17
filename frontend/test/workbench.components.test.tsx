@@ -264,7 +264,7 @@ describe("BottomDock (Activity) + RunsSection (left column)", () => {
     });
 
     render(<RunsSection />);
-    expect(screen.getByText("check failed · 237 cells")).toBeInTheDocument();
+    expect(screen.getByText("check failed")).toBeInTheDocument();
     expect(screen.queryByText(/failed @ finish/)).toBeNull();
     expect(screen.getByTestId("run-slack-pill").textContent).toContain("-0.12");
   });

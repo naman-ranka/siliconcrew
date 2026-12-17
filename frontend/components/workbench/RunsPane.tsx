@@ -148,7 +148,7 @@ function runFact(r: RunSummary, liveStage: string | null): string {
   if (r.status === "failed") {
     // A flow that finished (it has metrics) but failed its own timing/signoff
     // check is not a crash "@ finish": name it as a failed check.
-    if (r.ppa?.cells != null) return `check failed · ${r.ppa.cells} cells`;
+    if (r.ppa?.cells != null) return "check failed";
     return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
   }
   return liveStage ? `${r.status} · ${liveStage}` : r.status;
