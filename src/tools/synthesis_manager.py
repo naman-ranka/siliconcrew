@@ -5031,7 +5031,9 @@ def _normalize_report_time_ns(value: Optional[float], run_meta: Dict[str, Any]) 
 # absent) changed what the normalizer computes — v2 snapshots of marker-less
 # asap7 runs hold ps published as ns and must be re-derived, or the card
 # serves 1000x-wrong slack next to a corrected detail panel forever.
-METRICS_SCHEMA_VERSION = 3
+# v4: post_route_area_um2 / post_route_cell_count / die_area_um2 added, so v3
+# snapshots of finished runs are re-derived and gain the routed area.
+METRICS_SCHEMA_VERSION = 4
 
 # ORFS runs each platform at its config.mk default corner: asap7 ships
 # ``CORNER ?= BC`` (FF libraries — best case, optimistic), sky130hd ships TT.
