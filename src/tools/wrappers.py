@@ -862,6 +862,9 @@ def get_synthesis_metrics(run_id: str = None) -> str:
     """
     Returns structured synthesis metrics for a run.
     Parses standard ORFS outputs (6_finish.rpt + synth_stat.txt) and returns JSON.
+    AREA: area_um2/cell_count are the SYNTHESIS estimate. After a full flow use
+    post_route_area_um2/post_route_cell_count (routed std cells, fill excluded;
+    includes repair buffers and clock tree) and die_area_um2 for PPA.
     Read timing from worst_slack_ns (the REAL margin, signed) and timing_met —
     NOT from wns_ns, which is ORFS's report_wns and clamps positive slack to 0,
     so it reads 0.00 for any design that met timing. fmax_mhz is the achieved

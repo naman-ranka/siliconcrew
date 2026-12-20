@@ -4139,6 +4139,37 @@ def _find_artifact_file(run_dir: str, subdir: str, name: str) -> Optional[str]:
     return None
 
 
+def _parse_post_route_area(run_dir: str) -> Dict[str, Any]:
+    """Post-route std-cell area/count and die area from ORFS's 6_report.json.
+
+    synth_stat.txt is Yosys's estimate BEFORE placement: it misses the
+    timing-repair buffers, clock tree and tap cells OpenROAD adds (on an asap7
+    AES core that gap was ~17%). ORFS's ``__stdcell`` totals exclude fill cells.
+    Empty dict when the file or keys are absent (partial flow, old ORFS).
+    """
+    path = _find_artifact_file(run_dir, "orfs_logs", "6_report.json")
+    if not path:
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            data = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: Dict[str, Any] = {"path": path}
+    area = data.get("finish__design__instance__area__stdcell")
+    count = data.get("finish__design__instance__count__stdcell")
+    die = data.get("finish__design__die__area")
+    if isinstance(area, (int, float)) and not isinstance(area, bool):
+        out["area_um2"] = float(area)
+    if isinstance(count, (int, float)) and not isinstance(count, bool):
+        out["cell_count"] = int(count)
+    if isinstance(die, (int, float)) and not isinstance(die, bool):
+        out["die_area_um2"] = float(die)
+    return out if len(out) > 1 else {}
+
+
 # ONE name per stage. There used to be three extra keys here — placement,
 # global_route, final — that the tool's own enum never offered, so they were a
 # second vocabulary no surface advertised and nothing tested end to end. A
@@ -5000,7 +5031,9 @@ def _normalize_report_time_ns(value: Optional[float], run_meta: Dict[str, Any]) 
 # absent) changed what the normalizer computes — v2 snapshots of marker-less
 # asap7 runs hold ps published as ns and must be re-derived, or the card
 # serves 1000x-wrong slack next to a corrected detail panel forever.
-METRICS_SCHEMA_VERSION = 3
+# v4: post_route_area_um2 / post_route_cell_count / die_area_um2 added, so v3
+# snapshots of finished runs are re-derived and gain the routed area.
+METRICS_SCHEMA_VERSION = 4
 
 # ORFS runs each platform at its config.mk default corner: asap7 ships
 # ``CORNER ?= BC`` (FF libraries — best case, optimistic), sky130hd ships TT.
@@ -5182,6 +5215,7 @@ def _compute_summary_metrics(run_dir: str, run_meta: Dict[str, Any]) -> Dict[str
     stat_path = _find_report_file(run_dir, "synth_stat.txt")
     finish_data = _parse_finish_report(finish_path) if finish_path else {}
     stat_data = _parse_synth_stat(stat_path) if stat_path else {}
+    post_route = _parse_post_route_area(run_dir)
 
     wns_ns = _normalize_report_time_ns(finish_data.get("wns_ns"), run_meta)
     clock_period_ns = (
@@ -5196,6 +5230,12 @@ def _compute_summary_metrics(run_dir: str, run_meta: Dict[str, Any]) -> Dict[str
     return {
         "area_um2": stat_data.get("area_um2"),
         "cell_count": stat_data.get("cell_count"),
+        # area_um2/cell_count are the SYNTHESIS estimate (synth_stat.txt). A
+        # routed design is larger (repair buffers, CTS, taps), so the routed
+        # numbers get their own keys rather than silently changing a meaning.
+        "post_route_area_um2": post_route.get("area_um2"),
+        "post_route_cell_count": post_route.get("cell_count"),
+        "die_area_um2": post_route.get("die_area_um2"),
         "wns_ns": wns_ns,
         "tns_ns": _normalize_report_time_ns(finish_data.get("tns_ns"), run_meta),
         "power_uw": power_uw,
@@ -5237,6 +5277,7 @@ def get_synthesis_metrics(workspace: str, run_id: Optional[str] = None) -> Dict[
     stat = _find_report_file(run_dir, "synth_stat.txt")
     finish_data = _parse_finish_report(finish) if finish else {}
     stat_data = _parse_synth_stat(stat) if stat else {}
+    post_route = _parse_post_route_area(run_dir)
 
     clock_period_ns = (
         run_meta.get("effective_clock_period_ns")
@@ -5249,6 +5290,12 @@ def get_synthesis_metrics(workspace: str, run_id: Optional[str] = None) -> Dict[
     metrics = {
         "area_um2": stat_data.get("area_um2"),
         "cell_count": stat_data.get("cell_count"),
+        # area_um2/cell_count are the SYNTHESIS estimate (synth_stat.txt). A
+        # routed design is larger (repair buffers, CTS, taps), so the routed
+        # numbers get their own keys rather than silently changing a meaning.
+        "post_route_area_um2": post_route.get("area_um2"),
+        "post_route_cell_count": post_route.get("cell_count"),
+        "die_area_um2": post_route.get("die_area_um2"),
         "wns_ns": wns_ns,
         "tns_ns": _normalize_report_time_ns(finish_data.get("tns_ns"), run_meta),
         "power_uw": power_uw,
@@ -5266,6 +5313,9 @@ def get_synthesis_metrics(workspace: str, run_id: Optional[str] = None) -> Dict[
     sources = {
         "area_um2": stat,
         "cell_count": stat,
+        "post_route_area_um2": post_route.get("path"),
+        "post_route_cell_count": post_route.get("path"),
+        "die_area_um2": post_route.get("path"),
         "wns_ns": finish,
         "tns_ns": finish,
         "power_uw": finish,
