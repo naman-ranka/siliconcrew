@@ -514,6 +514,9 @@ export interface RunSummary {
   currentStage?: string | null;
   /** One-line failure/summary reason from the run's auto-checks. */
   checkNotes?: string | null;
+  /** Synth only: the checks (timing, signoff) that made a COMPLETED flow a
+   *  failed run. Empty/absent for a passing run or a flow that crashed. */
+  failedChecks?: string[];
   /** Whether the run's waveform (sim) / layout (synth) exists on disk now —
    *  computed on read by GET /runs. Absent = unknown (older backend). */
   waveform?: ArtifactAvailability;

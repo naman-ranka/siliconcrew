@@ -244,6 +244,52 @@ describe("BottomDock (Activity) + RunsSection (left column)", () => {
     expect(screen.getByText(/failed @ cts/)).toBeInTheDocument();
     expect(screen.getByText("clock tree synthesis crashed (SIGILL)")).toBeInTheDocument();
   });
+
+  it("a finished synth that failed timing reads as a failed check, with its negative slack (persona r2)", () => {
+    useStore.setState({
+      runs: [
+        {
+          id: "synth_0003",
+          kind: "synth",
+          status: "failed",
+          createdAt: new Date().toISOString(),
+          top: "alu4",
+          pinned: false,
+          currentStage: "finish",
+          checkNotes: "timing not met: setup slack -0.12 ns",
+          failedChecks: ["timing"],
+          ppa: { cells: 237, worstSlackNs: -0.12, wnsNs: -0.12, timingMet: false },
+        },
+      ] as any,
+      synthJob: null,
+    });
+
+    render(<RunsSection />);
+    expect(screen.getByText("timing failed")).toBeInTheDocument();
+    expect(screen.queryByText(/failed @ finish/)).toBeNull();
+    expect(screen.getByTestId("run-slack-pill").textContent).toContain("-0.12");
+  });
+
+  it("a flow that crashed mid-PnR keeps 'failed @ stage' even with synth metrics (Codex P2)", () => {
+    useStore.setState({
+      runs: [
+        {
+          id: "synth_0004",
+          kind: "synth",
+          status: "failed",
+          createdAt: new Date().toISOString(),
+          top: "alu4",
+          pinned: false,
+          currentStage: "cts",
+          failedChecks: [],
+          ppa: { cells: 237 },
+        },
+      ] as any,
+      synthJob: null,
+    });
+    render(<RunsSection />);
+    expect(screen.getByText(/failed @ cts/)).toBeInTheDocument();
+  });
 });
 
 describe("RunsSection: collapsible, compact, revealable (bench-ui A8)", () => {
