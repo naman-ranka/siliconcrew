@@ -132,7 +132,11 @@ def test_2026_unknown_tool_is_a_protocol_error(server):
     [response] = _exchange(app, manager, [
         _modern("tools/call", 1, {"name": "no_such_tool", "arguments": {}}, name="no_such_tool"),
     ])
-    assert response.status_code == 400
+    # The contract is the JSON-RPC error, not the HTTP status: mcp 2.3 sent it
+    # as HTTP 400, mcp 2.4 sends a well-formed call's handler error as HTTP 200
+    # (it reserves 400 for a malformed envelope; see _is_handler_error in
+    # mcp/server/_streamable_http_modern.py). requirements.txt allows both.
+    assert response.status_code in (200, 400)
     assert response.json()["error"]["code"] == -32602
 
 
