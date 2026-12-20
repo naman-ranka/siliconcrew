@@ -121,7 +121,11 @@ function failureReason(r: RunSummary): { text: string; title?: string } | null {
     }
     if (r.passMarkerFound === false) {
       const marker = r.passMarker ?? "TEST PASSED";
-      return { text: `no pass marker — expected "${marker}"`, title: r.stdoutTail ?? undefined };
+      const hint = "If your testbench prints a different pass line, set passMarker (Update Manifest).";
+      return {
+        text: `no pass marker — expected "${marker}"`,
+        title: [hint, r.stdoutTail].filter(Boolean).join("\n\n"),
+      };
     }
     return null;
   }

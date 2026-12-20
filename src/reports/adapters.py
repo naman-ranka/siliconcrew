@@ -367,7 +367,10 @@ def sim_result(workspace: str, run: Dict[str, Any]) -> Optional[Result]:
         elif sim_status == "compile_failed":
             detail = "did not compile"
         elif run.get("passMarkerFound") is False and not failure.get("firstFailureLine"):
-            detail = f'never printed "{marker}"' if marker else "pass marker not found"
+            # Say how to fix the common case: a designer's own TB prints its
+            # own pass line (persona r1 + r2 both hit "TEST PASSED").
+            detail = ((f'never printed "{marker}"' if marker else "pass marker not found")
+                      + " · if your testbench prints a different pass line, set passMarker in the manifest")
         else:
             detail = failure.get("firstFailureLine") or failure.get("type") or "simulation failed"
         checks.append(Check(

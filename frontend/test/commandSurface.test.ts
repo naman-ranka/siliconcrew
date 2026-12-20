@@ -315,14 +315,26 @@ describe("runSurfaceCommand", () => {
     expect(res?.fieldErrors).toBeUndefined();
   });
 
-  it("update_manifest parses updates_json and PUTs /manifest", async () => {
-    vi.mocked(workbenchApi.updateManifest).mockResolvedValue(MANIFEST);
+  it("update_manifest goes through /invoke so the edit is an Activity event (invariant 3)", async () => {
+    vi.mocked(workbenchApi.invokeTool).mockResolvedValue({ tool: "update_manifest", result: "Manifest updated." } as any);
     vi.mocked(workbenchApi.getManifest).mockResolvedValue(MANIFEST);
     const cmd = toolToSurfaceCommand(CATALOG.find((e) => e.name === "update_manifest")!, CTX);
     const res = await runSurfaceCommand(cmd, { updates_json: '{"synthTop":"alu2"}' });
-    expect(workbenchApi.updateManifest).toHaveBeenCalledWith("s1", { synthTop: "alu2" });
-    expect(workbenchApi.invokeTool).not.toHaveBeenCalled();
+    expect(workbenchApi.invokeTool).toHaveBeenCalledWith("s1", "update_manifest", {
+      updates_json: '{"synthTop":"alu2"}',
+    });
+    expect(workbenchApi.updateManifest).not.toHaveBeenCalled();
     expect(res?.ok).toBe(true);
+  });
+
+  it("update_manifest: the wrapper's 'Error: …' reply is a failure, not 'updated'", async () => {
+    vi.mocked(workbenchApi.invokeTool).mockResolvedValue({
+      tool: "update_manifest",
+      result: "Error: unknown role 'rtll'",
+    } as any);
+    const cmd = toolToSurfaceCommand(CATALOG.find((e) => e.name === "update_manifest")!, CTX);
+    const res = await runSurfaceCommand(cmd, { updates_json: '{"files":[{"path":"a.v","role":"rtll"}]}' });
+    expect(res).toMatchObject({ ok: false, result: "Error: unknown role 'rtll'" });
   });
 
   it("update_manifest rejects invalid JSON without calling the backend", async () => {
@@ -452,8 +464,8 @@ describe("runSurfaceCommand signinRequired (W4/A17)", () => {
     expect(res).toMatchObject({ ok: false, signinRequired: true });
   });
 
-  it("update_manifest PUT signin_required → signinRequired too", async () => {
-    vi.mocked(workbenchApi.updateManifest).mockRejectedValue(
+  it("update_manifest signin_required → signinRequired too", async () => {
+    vi.mocked(workbenchApi.invokeTool).mockRejectedValue(
       Object.assign(new Error("Sign in."), { code: "signin_required", status: 401 })
     );
     const cmd = toolToSurfaceCommand(CATALOG.find((e) => e.name === "update_manifest")!, CTX);
