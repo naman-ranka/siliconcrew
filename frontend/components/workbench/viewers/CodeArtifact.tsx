@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Download, FileCode, Lock, Save } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { workspaceApi } from "@/lib/api";
+import { registerDirtyBuffer } from "@/lib/dirtyBuffers";
 import { useMonacoLoadState, useMonacoThemeName } from "@/lib/monaco";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -111,6 +112,21 @@ export function CodeArtifact({ path }: { path: string }) {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty, readOnly]);
+
+  // Lint/Simulate/Synthesize read from disk: while this buffer is dirty, let
+  // them save it first (lib/dirtyBuffers) so a run never checks the old file
+  // while the fix is on screen. The ref keeps the saver on the latest draft.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  useEffect(() => {
+    if (!dirty || readOnly || !sessionId) return;
+    return registerDirtyBuffer(sessionId, path, async () => {
+      const text = draftRef.current;
+      if (text == null) return;
+      await saveCodeFile(path, text);
+      setBaseline(text);
+    });
+  }, [dirty, readOnly, sessionId, path, saveCodeFile]);
 
   const language = LANG_BY_EXT[ext(path)] ?? "plaintext";
   const segments = path.split("/");
