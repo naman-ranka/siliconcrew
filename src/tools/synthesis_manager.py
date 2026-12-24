@@ -802,6 +802,23 @@ def _copy_active_spec(workspace: str, run_dir: str) -> Optional[str]:
     return dst
 
 
+def _stage_run_sources(workspace: str, run_dir: str, verilog_files: List[str]) -> Dict[str, Any]:
+    """Copy everything this run will read from the workspace into ``run_dir``.
+
+    Called AT DISPATCH, not when a worker frees up: a run can wait in the
+    queue for many minutes, and an agent that keeps editing meanwhile would
+    otherwise have its LATER edit synthesized under the earlier run_id.
+    """
+    copied = _copy_inputs(verilog_files, _ensure_dir(os.path.join(run_dir, "inputs")))
+    includes, conflicts = _stage_included_files(workspace, verilog_files, run_dir)
+    return {
+        "inputs": copied,
+        "includes": includes,
+        "include_conflicts": conflicts,
+        "spec": _copy_active_spec(workspace, run_dir),
+    }
+
+
 def _write_default_sdc(
     sdc_path: str,
     clock_period_ns: float,
@@ -2777,14 +2794,14 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     if max_stage not in PD_STAGE_SEQUENCE:
         max_stage = "finish"
 
-    inputs_dir = _ensure_dir(os.path.join(run_dir, "inputs"))
-    copied_inputs = _copy_inputs(args["verilog_files"], inputs_dir)
-    staged_includes, include_conflicts = _stage_included_files(workspace, args["verilog_files"], run_dir)
-    copied_spec = _copy_active_spec(workspace, run_dir)
+    staged = args.get("staged_sources") or _stage_run_sources(workspace, run_dir, args["verilog_files"])
+    copied_inputs = staged["inputs"]
+    staged_includes, include_conflicts = staged["includes"], staged["include_conflicts"]
+    copied_spec = staged["spec"]
     orfs_overrides = args.get("orfs_overrides") or {}
 
     constraints = _constraints_guardrail(
-        workspace,
+        run_dir,  # the spec copy staged at dispatch, not the live workspace one
         run_dir,
         top_module,
         args.get("clock_period_ns"),
@@ -3191,6 +3208,13 @@ def start_synthesis_job(
         # Staged at dispatch from the bytes just validated, so an edit racing
         # the queue cannot change what this run places pins with.
         _stage_pin_constraints(run_dir, pins["staged_text"])
+
+    try:
+        args["staged_sources"] = _stage_run_sources(workspace, run_dir, verilog_files)
+    except OSError:
+        # e.g. a listed file does not exist: the worker hits the same error and
+        # records it as this run's failure, so it stays visible under its run_id.
+        pass
 
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
     # tombstone-able out-of-process from second zero — run_id-only status
