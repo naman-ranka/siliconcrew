@@ -802,6 +802,23 @@ def _copy_active_spec(workspace: str, run_dir: str) -> Optional[str]:
     return dst
 
 
+def _stage_run_sources(workspace: str, run_dir: str, verilog_files: List[str]) -> Dict[str, Any]:
+    """Copy everything this run will read from the workspace into ``run_dir``.
+
+    Called AT DISPATCH, not when a worker frees up: a run can wait in the
+    queue for many minutes, and an agent that keeps editing meanwhile would
+    otherwise have its LATER edit synthesized under the earlier run_id.
+    """
+    copied = _copy_inputs(verilog_files, _ensure_dir(os.path.join(run_dir, "inputs")))
+    includes, conflicts = _stage_included_files(workspace, verilog_files, run_dir)
+    return {
+        "inputs": copied,
+        "includes": includes,
+        "include_conflicts": conflicts,
+        "spec": _copy_active_spec(workspace, run_dir),
+    }
+
+
 def _write_default_sdc(
     sdc_path: str,
     clock_period_ns: float,
@@ -2777,14 +2794,14 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     if max_stage not in PD_STAGE_SEQUENCE:
         max_stage = "finish"
 
-    inputs_dir = _ensure_dir(os.path.join(run_dir, "inputs"))
-    copied_inputs = _copy_inputs(args["verilog_files"], inputs_dir)
-    staged_includes, include_conflicts = _stage_included_files(workspace, args["verilog_files"], run_dir)
-    copied_spec = _copy_active_spec(workspace, run_dir)
+    staged = args.get("staged_sources") or _stage_run_sources(workspace, run_dir, args["verilog_files"])
+    copied_inputs = staged["inputs"]
+    staged_includes, include_conflicts = staged["includes"], staged["include_conflicts"]
+    copied_spec = staged["spec"]
     orfs_overrides = args.get("orfs_overrides") or {}
 
     constraints = _constraints_guardrail(
-        workspace,
+        run_dir,  # the spec copy staged at dispatch, not the live workspace one
         run_dir,
         top_module,
         args.get("clock_period_ns"),
@@ -3191,6 +3208,13 @@ def start_synthesis_job(
         # Staged at dispatch from the bytes just validated, so an edit racing
         # the queue cannot change what this run places pins with.
         _stage_pin_constraints(run_dir, pins["staged_text"])
+
+    try:
+        args["staged_sources"] = _stage_run_sources(workspace, run_dir, verilog_files)
+    except OSError:
+        # e.g. a listed file does not exist: the worker hits the same error and
+        # records it as this run's failure, so it stays visible under its run_id.
+        pass
 
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
     # tombstone-able out-of-process from second zero — run_id-only status
@@ -4956,10 +4980,13 @@ def _parse_synth_stat(path: str) -> Dict[str, Any]:
     except Exception:
         return out
 
-    area_m = re.search(r"Chip area for module .*:\s*([0-9.]+)", text, re.IGNORECASE)
-    if area_m:
+    # A design that keeps hierarchy prints one section per submodule, then the
+    # design totals LAST ("Chip area for top module"); a flat design prints one
+    # section. The first match would be some leaf cell's area.
+    areas = re.findall(r"Chip area for (?:top )?module .*:\s*([0-9.]+)", text, re.IGNORECASE)
+    if areas:
         try:
-            out["area_um2"] = float(area_m.group(1))
+            out["area_um2"] = float(areas[-1])
         except Exception:
             pass
 
@@ -4970,11 +4997,12 @@ def _parse_synth_stat(path: str) -> Dict[str, Any]:
     #                       (count, area, local-count, local-area, "cells")
     # The total cell count is always the FIRST integer on the line that ends in
     # the bare word "cells" (the per-cell breakdown lines below it end in a cell
-    # name, not "cells", so they are not matched).
-    cells_m = re.search(r"^\s*([0-9]+)\b.*\bcells\s*$", text, re.IGNORECASE | re.MULTILINE)
-    if cells_m:
+    # name, not "cells", so they are not matched). Last row for the same reason
+    # as the area: the design total follows the per-submodule sections.
+    cells = re.findall(r"^\s*([0-9]+)\b.*\bcells\s*$", text, re.IGNORECASE | re.MULTILINE)
+    if cells:
         try:
-            out["cell_count"] = int(cells_m.group(1))
+            out["cell_count"] = int(cells[-1])
         except Exception:
             pass
     return out
@@ -5033,7 +5061,9 @@ def _normalize_report_time_ns(value: Optional[float], run_meta: Dict[str, Any]) 
 # serves 1000x-wrong slack next to a corrected detail panel forever.
 # v4: post_route_area_um2 / post_route_cell_count / die_area_um2 added, so v3
 # snapshots of finished runs are re-derived and gain the routed area.
-METRICS_SCHEMA_VERSION = 4
+# v5: area_um2/cell_count of a hierarchical design are the design total, not the
+# first submodule's, so v4 snapshots are re-derived.
+METRICS_SCHEMA_VERSION = 5
 
 # ORFS runs each platform at its config.mk default corner: asap7 ships
 # ``CORNER ?= BC`` (FF libraries — best case, optimistic), sky130hd ships TT.

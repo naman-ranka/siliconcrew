@@ -59,6 +59,6 @@
     "timing_met": null,
     "timing_corner": null,
     "timing_note": "legacy snapshot (metrics schema v1); this run's reports are no longer on disk, so the real worst slack and achieved Fmax cannot be recovered \u2014 the v1 fmax was derived from ORFS's clamped wns and has been dropped rather than kept as a target echo",
-    "metrics_schema_version": 4
+    "metrics_schema_version": 5
   }
 }
