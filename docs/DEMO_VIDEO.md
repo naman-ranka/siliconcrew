@@ -1,0 +1,10 @@
+# How the demo video was made
+
+The README video (81 s, Dec 20 2026) is one real agent run in the Bench UI.
+
+- **One take, no retries.** Claude Sonnet 5.5 ran Silicon Crew's own agent from the prompt in [`demo/prompt.txt`](demo/prompt.txt), with no follow-up messages. It took 4.8 minutes and cost $1.22 of API usage, metered at the API; the app's estimate agreed. The rule "take 1 is used if it completes the flow" was written down before recording. Take 1 completed, so there was no second take.
+- **Edits are labelled.** TIME-LAPSE ×N marks sped-up footage, PAUSED a held real frame, ZOOM a crop of a real frame, and AFTER THE RUN the Results and layout views opened once the agent had finished. The stage strip at the top is an overlay lit from the session's event log. A script opened the tabs the agent's tool calls pointed at; it never typed into the chat after the prompt.
+- **One prompt sentence works around a known bug.** Files under `mutants/` get the `rtl` role and collide with the real module. So the prompt tells the agent to add `mutants/**` to the manifest ignore list and to simulate each mutant with an explicit file list. The agent chose and wrote the mutants itself.
+- **What happened.** The first simulation failed on a testbench bug: an X check that ran before reset. The agent fixed the testbench, and the RTL is byte-identical before and after. All four of the agent's mutants failed on checker mismatches, and none escaped. Six more mutants, written by hand after the take and run without the LLM, were also caught.
+- **Numbers.** Area and cell count are post-synthesis (Yosys). Slack is post-route at the typical corner only. The gate-level simulation is zero-delay, with no SDF.
+- **Deploy settings.** The app was main at `8ea0e78`, unmodified. `CHAT_RECURSION_LIMIT=200`, because the default of 54 is too small for a full spec-to-layout prompt. `SIM_ENGINE=native`. Place-and-route ran in the `openroad/orfs` Docker image. API calls went through a local meter that only counted usage, allowed one model and enforced a spending cap. It did not change requests.

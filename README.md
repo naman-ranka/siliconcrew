@@ -14,9 +14,16 @@
 
 ## Demo
 
+UPLOAD-NEW-VIDEO-HERE
+
+One prompt, one real take (Claude Sonnet 5.5, 4.8 min, $1.22): spec, RTL, a testbench fix, mutation testing, layout on SkyWater 130, and gate-level simulation, in the Bench UI. Edits are labelled; [how it was made](docs/DEMO_VIDEO.md).
+
+<details>
+<summary><b>How it works</b> (3 min, narrated, earlier UI)</summary>
+
 https://github.com/user-attachments/assets/ebe7512d-36bc-4e70-ab3c-6d78e44918b4
 
-One prompt, one real agent run (Claude Opus 5.5, median of 3 takes): spec, RTL, simulation, mutation testing, layout on SkyWater 130, and gate-level simulation. Sped-up parts are labelled.
+</details>
 
 <details>
 <summary><b>Prefer to drive it yourself?</b> Watch the browser IDE run (53 s)</summary>
