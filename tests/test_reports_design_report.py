@@ -278,3 +278,11 @@ def test_a_newer_run_without_a_layout_of_this_top_changes_nothing(tmp_path, seco
     ws = str(tmp_path)
     _two_layouts(ws, **second)
     assert _row(design_report(ws), "sim.gate", "demo_tb")["freshness"] == "current"
+
+
+def test_a_layout_of_another_top_does_not_revive_a_superseded_check(tmp_path):
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    seed.seed_synth(ws, "synth_0003", finished_at=seed.iso(60), top="other_block", inputs=["rtl/demo.v"])
+    row = _row(design_report(ws), "sim.gate", "demo_tb")
+    assert row["freshness"] == "stale" and "synth_0002" in row["freshness_reason"]
