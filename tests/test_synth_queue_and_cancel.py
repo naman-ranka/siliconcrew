@@ -290,3 +290,19 @@ def test_a_failed_copy_at_dispatch_is_not_retried_later(tmp_path, runner):
 def test_latest_pointer_is_not_a_run(tmp_path, runner):
     _start(tmp_path)
     assert sm.cancel_synthesis_job(str(tmp_path), "LATEST")["status"] == "error"
+
+
+def test_poll_during_a_cancel_does_not_report_a_crash(tmp_path, runner, monkeypatch):
+    runs = [_start(tmp_path) for _ in range(3)]
+    _until(lambda: len(runner.started) == 2)
+    rid, real, polled = runs[2]["run_id"], sm._mark_cancelled, []
+
+    def poll_first(*args):
+        polled.append(sm.get_synthesis_status(rid, str(tmp_path))["status"])
+        return real(*args)
+
+    monkeypatch.setattr(sm, "_mark_cancelled", poll_first)
+    assert sm.cancel_synthesis_job(str(tmp_path), rid)["cancelled"] is True
+    assert polled == ["queued"]
+    log = (tmp_path / "attempt_events.jsonl").read_text()
+    assert log.count(f"completion:{rid}") == 1 and "Job execution error" not in log

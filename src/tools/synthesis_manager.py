@@ -3778,6 +3778,13 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
         _maybe_cache_poll_response(run_id, resp, workspace=workspace)
         return resp
 
+    if future.cancelled():
+        # cancel_synthesis_job is writing this run's ending right now: answer
+        # from disk, and leave the ending and its completion event to it.
+        return _build_status_response(
+            run_id, run_dir, meta.get("status", "queued"), meta, workspace=workspace
+        )
+
     try:
         final = future.result()
     except Exception as exc:
@@ -3971,8 +3978,9 @@ def _cancel_reply(run_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
         message = f"{run_id} finished before it could be cancelled."
     else:
         message = (
-            f"Cancel requested, but {run_id} has not stopped yet. It stops when its worker "
-            "sees the request; check get_synthesis_status."
+            f"Cancel requested, but {run_id} has not stopped yet. If its layout is still going it "
+            "will be stopped; if it was just finishing it completes; if the server that ran it is "
+            "gone it is marked failed after its time limit. Check get_synthesis_status."
         )
     return {"run_id": run_id, "status": status, "cancelled": cancelled, "message": message}
 
