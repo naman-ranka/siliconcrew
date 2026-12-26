@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -81,15 +82,22 @@ def _run_orfs_via_runner(
     The deterministic ``run_handle`` (<session_id>/<run_id>) keys the cloud
     backend's staged objects; local/remote backends ignore it (harmless).
     """
-    result = get_orfs_runner().run(
-        OrfsRequest(
-            run_dir=run_dir,
-            command=command,
-            volumes=list(volumes),
-            timeout=timeout,
-            run_handle=_compute_run_handle(run_dir),
+    runner = get_orfs_runner()
+    if _cancel_requested(run_dir):
+        return {
+            "success": False, "stdout": "", "stderr": "Cancelled before ORFS started.",
+            "command": command, "backend": getattr(runner, "backend", None),
+        }
+    with _enforce_cancel(runner, run_dir):
+        result = runner.run(
+            OrfsRequest(
+                run_dir=run_dir,
+                command=command,
+                volumes=list(volumes),
+                timeout=timeout,
+                run_handle=_compute_run_handle(run_dir),
+            )
         )
-    )
     return {
         "success": result.success,
         "stdout": result.stdout,
@@ -241,7 +249,13 @@ _INDEX_LOCK = threading.Lock()
 # replaced via set_job_executor() with a per-user queue so one tenant's backlog
 # cannot starve others and per-user synth concurrency is enforced. Any object
 # with a ``.submit(fn, *args)`` returning a concurrent.futures.Future works.
-_EXECUTOR = ThreadPoolExecutor(max_workers=2)
+#
+# Self-host has two lanes. A run that stops at synthesis takes about a minute and
+# a layout takes 8-40, so in one shared line the short run waits out the long
+# ones. With a lane each, neither kind can hold up the other.
+LANE_SLOTS = 2
+_EXECUTOR = ThreadPoolExecutor(max_workers=LANE_SLOTS)
+_QUICK_EXECUTOR = ThreadPoolExecutor(max_workers=LANE_SLOTS)
 _ACTIVE_EXECUTOR: Any = None
 
 
@@ -251,8 +265,58 @@ def set_job_executor(executor: Any) -> None:
     _ACTIVE_EXECUTOR = executor
 
 
-def _job_executor() -> Any:
-    return _ACTIVE_EXECUTOR if _ACTIVE_EXECUTOR is not None else _EXECUTOR
+def _is_quick(max_stage: Optional[str]) -> bool:
+    """True for a run that stops at synthesis: no place-and-route."""
+    return str(max_stage or "finish").strip().lower() in ("constraints", "synth")
+
+
+def _job_executor(quick: bool = False) -> Any:
+    if _ACTIVE_EXECUTOR is not None:
+        return _ACTIVE_EXECUTOR
+    return _QUICK_EXECUTOR if quick else _EXECUTOR
+
+
+def _queue_line(quick: bool) -> tuple:
+    """Which line a dispatch joins. Self-host: its lane. Hosted: the caller's
+    own per-user queue, so a position never counts another tenant's runs."""
+    if _ACTIVE_EXECUTOR is not None:
+        return ("user", _quota_identity()[0])
+    return ("lane", "quick" if quick else "layout")
+
+
+def _queue_position(key: str) -> Optional[int]:
+    """1 = next to start; None = not waiting behind another run (or not ours).
+
+    Each line is first in, first out, so the unfinished runs dispatched before
+    this one are exactly those running or ahead of it. Call WITHOUT _JOB_LOCK.
+    """
+    slots = LANE_SLOTS if _ACTIVE_EXECUTOR is None else getattr(_ACTIVE_EXECUTOR, "slots", 1)
+    with _JOB_LOCK:
+        mine = _JOBS.get(key)
+        if not mine or mine["future"].done() or mine["future"].running():
+            return None
+        earlier = 0
+        for other_key, job in _JOBS.items():
+            if other_key == key:
+                break
+            if job.get("line") != mine.get("line") or job["future"].done():
+                continue
+            # Cancelled from another process: its turn will pass in an instant.
+            if not job["future"].running() and _cancel_requested(job["run_dir"]):
+                continue
+            earlier += 1
+    position = earlier - slots + 1
+    return position if position > 0 else None
+
+
+def _queue_note(position: Optional[int]) -> str:
+    if position is None:
+        return "Queued."
+    ahead = position - 1
+    return (
+        "Queued: next to start, once a running job finishes." if ahead == 0
+        else f"Queued: {ahead} other run{'s' if ahead > 1 else ''} will start first."
+    )
 
 
 # Quota enforcement around synthesis. None (default) = self-host, no enforcement.
@@ -313,7 +377,7 @@ def _sync_current_session_workspace(ctx, provider) -> None:
         sync(ctx.session_id)
 
 
-def _submit_with_quota_release(reservation, fn, *fn_args):
+def _submit_with_quota_release(reservation, fn, *fn_args, quick: bool = False):
     """Submit ``fn`` to the active executor, releasing the reservation when done."""
     try:
         from src.utils.session_context import get_current_session
@@ -402,7 +466,14 @@ def _submit_with_quota_release(reservation, fn, *fn_args):
                 except Exception:
                     pass
 
-    return _job_executor().submit(runner)
+    future = _job_executor(quick).submit(runner)
+    if reservation is not None and _QUOTA_MANAGER is not None:
+        # A run cancelled while queued never reaches runner()'s finally.
+        quota = _QUOTA_MANAGER
+        future.add_done_callback(
+            lambda f: quota.release_synth_run(reservation) if f.cancelled() else None
+        )
+    return future
 
 
 _JOBS: Dict[str, Dict[str, Any]] = {}
@@ -800,6 +871,23 @@ def _copy_active_spec(workspace: str, run_dir: str) -> Optional[str]:
     dst = os.path.join(run_dir, os.path.basename(spec_path))
     shutil.copy2(spec_path, dst)
     return dst
+
+
+def _stage_run_sources(workspace: str, run_dir: str, verilog_files: List[str]) -> Dict[str, Any]:
+    """Copy everything this run will read from the workspace into ``run_dir``.
+
+    Called AT DISPATCH, not when a worker frees up: a run can wait in the
+    queue for many minutes, and an agent that keeps editing meanwhile would
+    otherwise have its LATER edit synthesized under the earlier run_id.
+    """
+    copied = _copy_inputs(verilog_files, _ensure_dir(os.path.join(run_dir, "inputs")))
+    includes, conflicts = _stage_included_files(workspace, verilog_files, run_dir)
+    return {
+        "inputs": copied,
+        "includes": includes,
+        "include_conflicts": conflicts,
+        "spec": _copy_active_spec(workspace, run_dir),
+    }
 
 
 def _write_default_sdc(
@@ -2102,6 +2190,8 @@ def _copy_retry_prerequisites(parent_run_dir: str, child_run_dir: str, start_sta
 
 def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str, Any]:
     start = time.time()
+    if _cancel_requested(run_dir):
+        return _mark_cancelled(workspace, run_dir, args["run_id"], _read_run_meta(run_dir))
     parent_run_id = args["source_run_id"]
     parent_run_dir = get_run_dir(workspace, parent_run_id)
     if not parent_run_dir:
@@ -2207,6 +2297,8 @@ def _retry_pd_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict
     run_meta["docker_success"] = docker_result.get("success", False)
     run_meta["docker_stdout_tail"] = (docker_result.get("stdout") or "")[-1200:]
     run_meta["docker_stderr_tail"] = (docker_result.get("stderr") or "")[-1200:]
+    if _cancel_requested(run_dir) and not docker_result.get("success"):
+        return _mark_cancelled(workspace, run_dir, args["run_id"], run_meta)
 
     signoff = _signoff_guardrail(run_dir, args["top_module"], docker_result)
     auto_checks.signoff = signoff["status"]
@@ -2776,15 +2868,19 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     max_stage = str(args.get("max_stage") or "finish").strip().lower()
     if max_stage not in PD_STAGE_SEQUENCE:
         max_stage = "finish"
+    if _cancel_requested(run_dir):
+        return _mark_cancelled(workspace, run_dir, run_id, _read_run_meta(run_dir))
 
-    inputs_dir = _ensure_dir(os.path.join(run_dir, "inputs"))
-    copied_inputs = _copy_inputs(args["verilog_files"], inputs_dir)
-    staged_includes, include_conflicts = _stage_included_files(workspace, args["verilog_files"], run_dir)
-    copied_spec = _copy_active_spec(workspace, run_dir)
+    if args.get("staging_error"):
+        raise args["staging_error"]
+    staged = args.get("staged_sources") or _stage_run_sources(workspace, run_dir, args["verilog_files"])
+    copied_inputs = staged["inputs"]
+    staged_includes, include_conflicts = staged["includes"], staged["include_conflicts"]
+    copied_spec = staged["spec"]
     orfs_overrides = args.get("orfs_overrides") or {}
 
     constraints = _constraints_guardrail(
-        workspace,
+        run_dir,  # the spec copy staged at dispatch, not the live workspace one
         run_dir,
         top_module,
         args.get("clock_period_ns"),
@@ -2944,6 +3040,8 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     run_meta["docker_success"] = docker_result.get("success", False)
     run_meta["docker_stdout_tail"] = (docker_result.get("stdout") or "")[-1200:]
     run_meta["docker_stderr_tail"] = (docker_result.get("stderr") or "")[-1200:]
+    if _cancel_requested(run_dir) and not docker_result.get("success"):
+        return _mark_cancelled(workspace, run_dir, args["run_id"], run_meta)
 
     if max_stage != "finish":
         # Partial-flow finalization: signoff/equiv guardrails need finish
@@ -3192,25 +3290,38 @@ def start_synthesis_job(
         # the queue cannot change what this run places pins with.
         _stage_pin_constraints(run_dir, pins["staged_text"])
 
+    try:
+        args["staged_sources"] = _stage_run_sources(workspace, run_dir, verilog_files)
+    except OSError as exc:
+        # e.g. a listed file does not exist: the worker raises this error, so it
+        # is recorded as the run's failure under its run_id. It must not retry
+        # the copy: by then the other files may have been edited.
+        args["staging_error"] = exc
+
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
     # tombstone-able out-of-process from second zero — run_id-only status
     # must answer even if the worker never starts.
     _write_dispatch_meta(run_dir, run_id, args, timeout_sec)
 
     with _JOB_LOCK:
-        future = _submit_with_quota_release(reservation, _job_worker, workspace, run_dir, args)
+        future = _submit_with_quota_release(
+            reservation, _job_worker, workspace, run_dir, args, quick=_is_quick(max_stage)
+        )
         _JOBS[_job_key(workspace, run_id)] = {
             "future": future,
             "workspace": workspace,
             "run_dir": run_dir,
             "created_at": _now_iso(),
+            "line": _queue_line(_is_quick(max_stage)),
         }
 
     _append_index(workspace, run_id, "running")
+    queue_position = _queue_position(_job_key(workspace, run_id))
     return {
         "run_id": run_id,
         "status": "queued",
         "stage": "queued",
+        "queue_position": queue_position,
         "timeout_sec": timeout_sec,
         "poll_after_sec": POLL_BACKOFF_START_SEC,
     }
@@ -3321,19 +3432,24 @@ def retry_pd_job(
     _write_dispatch_meta(run_dir, run_id, args, timeout_sec)
 
     with _JOB_LOCK:
-        future = _submit_with_quota_release(reservation, _retry_pd_worker, workspace, run_dir, args)
+        future = _submit_with_quota_release(
+            reservation, _retry_pd_worker, workspace, run_dir, args, quick=_is_quick(max_stage)
+        )
         _JOBS[_job_key(workspace, run_id)] = {
             "future": future,
             "workspace": workspace,
             "run_dir": run_dir,
             "created_at": _now_iso(),
+            "line": _queue_line(_is_quick(max_stage)),
         }
 
     _append_index(workspace, run_id, "running")
+    queue_position = _queue_position(_job_key(workspace, run_id))
     return {
         "run_id": run_id,
         "status": "queued",
         "stage": start_stage,
+        "queue_position": queue_position,
         "timeout_sec": timeout_sec,
         "source_run_id": source_run_id,
         "mode": "pd_retry",
@@ -3459,6 +3575,8 @@ def _build_status_response(
     next_action = (
         "Use search_logs_tool for detailed PPA/error verification."
         if status == "completed"
+        else "Cancelled by request: nothing to diagnose. Start a new run when ready."
+        if meta.get("cancelled")
         else "Use search_logs_tool with error/timing queries."
         if status == "failed"
         else f"wait/poll (recommended backoff: {poll_after}s)"
@@ -3510,6 +3628,9 @@ def _build_status_response(
     resp = {
         "run_id": run_id,
         "status": status,
+        # A cancelled run is terminal as "failed" (it produced nothing); this
+        # flag is what says a person or agent stopped it, not the design.
+        "cancelled": bool(meta.get("cancelled")),
         "stage": terminal_stage,
         # Mirror kept for existing consumers (failure attribution, UI
         # currentStage); file-derived while live, persisted when terminal.
@@ -3618,6 +3739,18 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
     future = data["future"]
     run_dir = data["run_dir"]
 
+    if (
+        _cancel_requested(run_dir)
+        and _read_run_meta(run_dir).get("status") in _TERMINAL_SYNTH_STATES
+        and future.cancel()
+    ):
+        # Cancelled from another process while it waited here. The run directory
+        # has the ending; this process only held its place in the queue.
+        with _JOB_LOCK:
+            _JOBS.pop(key, None)
+        _POLL_CACHE.pop(key, None)
+        return get_synthesis_status(run_id, workspace)
+
     # Throttle aggressive polling while job is non-terminal.
     # Terminal states are never rate-limited.
     if not future.done():
@@ -3637,11 +3770,20 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
         return resp
 
     if not future.done():
+        position = _queue_position(key)
         if not meta.get("check_notes"):
-            meta["check_notes"] = "Queued."
+            meta["check_notes"] = _queue_note(position)
         resp = _build_status_response(run_id, run_dir, "queued", meta, workspace=workspace)
+        resp["queue_position"] = position
         _maybe_cache_poll_response(run_id, resp, workspace=workspace)
         return resp
+
+    if future.cancelled():
+        # cancel_synthesis_job is writing this run's ending right now: answer
+        # from disk, and leave the ending and its completion event to it.
+        return _build_status_response(
+            run_id, run_dir, meta.get("status", "queued"), meta, workspace=workspace
+        )
 
     try:
         final = future.result()
@@ -3687,6 +3829,160 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
     resp = _build_status_response(run_id, run_dir, final_status, final, workspace=workspace)
     _maybe_cache_poll_response(run_id, resp, workspace=workspace)
     return resp
+
+
+# ---------------------------------------------------------------------------
+# Cancelling a run
+# ---------------------------------------------------------------------------
+# The request is a file in the run directory, so it reaches the worker whichever
+# process owns it (the web backend and the MCP server share a workspace but not
+# memory). Whoever computes still writes its own terminal state: the worker checks
+# for the request before it launches ORFS and keeps checking while ORFS runs. The
+# canceller writes an ending only for a run that is still queued, or one whose
+# container it killed and whose worker did not answer (its process is gone).
+CANCEL_FILENAME = "cancel.requested"
+CANCEL_WAIT_SEC = 15
+CANCEL_CHECK_SEC = 1.0
+
+
+@contextmanager
+def _enforce_cancel(runner: Any, run_dir: str):
+    """While ORFS runs, kill it once a cancel request appears. The canceller
+    cannot do this alone: the container may start after it stopped waiting (a
+    first run pulls the image, which takes minutes)."""
+    stop = getattr(runner, "stop", None)
+    if not callable(stop):
+        yield
+        return
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(CANCEL_CHECK_SEC):
+            if _cancel_requested(run_dir):
+                stop(run_dir)
+
+    threading.Thread(target=watch, name="orfs-cancel-watch", daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
+def _cancel_requested(run_dir: str) -> bool:
+    return os.path.exists(os.path.join(run_dir, CANCEL_FILENAME))
+
+
+def _mark_cancelled(workspace: str, run_dir: str, run_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    """Write the terminal state of a cancelled run (idempotent)."""
+    if meta.get("status") in _TERMINAL_SYNTH_STATES:
+        return meta
+    started = meta.get("created_at")  # written when a worker takes the run over
+    if started:
+        meta["current_stage"] = stage_progress_from_files(run_dir, meta)["current_stage"]
+        note = f"Cancelled by request during '{meta['current_stage']}'."
+    else:
+        note = "Cancelled by request before it started."
+    meta["status"] = "failed"
+    meta["cancelled"] = True
+    # Not a verdict about the design: src/reports maps this to "error".
+    meta["infra_error"] = note
+    meta["check_notes"] = note
+    meta["next_action"] = "Start a new run when ready."
+    meta["finished_at"] = _now_iso()
+    began = _parse_iso_utc(started)
+    meta["elapsed_sec"] = (
+        round(max(0.0, (datetime.now(timezone.utc) - began).total_seconds()), 2) if began else 0.0
+    )
+    if started:
+        meta = _refresh_stage_metadata(run_dir, meta, terminal_status="failed")
+    _persist_run_meta_durable(run_dir, meta)
+    _append_index(workspace, run_id, "failed")
+    _emit_completion_event(workspace, run_dir, run_id, meta)
+    return meta
+
+
+def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
+    """Cancel a queued or running run. Answers once the run is terminal, or
+    says plainly that it is not."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id or ""):
+        return {"status": "error", "message": f"Invalid run_id {run_id!r}."}
+    run_dir = get_run_dir(workspace, run_id)
+    if not run_dir or not os.path.isdir(run_dir):
+        return {"status": "error", "message": f"Run '{run_id}' not found."}
+    key = _job_key(workspace, run_id)
+    with _JOB_LOCK:
+        job = _JOBS.get(key)
+    future = job["future"] if job else None
+    live = future is not None and not future.done()
+
+    meta = _reconcile_stale_status(run_dir, _read_run_meta(run_dir), workspace=workspace, has_live_future=live)
+    if meta.get("status") in _TERMINAL_SYNTH_STATES:
+        return {
+            "run_id": run_id, "status": meta["status"], "cancelled": bool(meta.get("cancelled")),
+            "message": f"{run_id} had already ended; nothing to cancel.",
+        }
+
+    if live and future.cancel():
+        # Never started, so no worker will write its ending. Drop the dead
+        # future too: every later read answers from the run directory.
+        meta = _mark_cancelled(workspace, run_dir, run_id, meta)
+        with _JOB_LOCK:
+            _JOBS.pop(key, None)
+        _POLL_CACHE.pop(key, None)
+        return _cancel_reply(run_id, meta)
+
+    stop = getattr(get_orfs_runner(), "stop", None)
+    if not callable(stop):
+        return {
+            "run_id": run_id, "status": meta.get("status"), "cancelled": False,
+            "message": (
+                f"{run_id} is with the '{_configured_orfs_backend()}' backend, which cannot be "
+                "stopped from here. It ends on its own or at its time limit."
+            ),
+        }
+
+    with open(os.path.join(run_dir, CANCEL_FILENAME), "w", encoding="utf-8") as f:
+        f.write(_now_iso() + "\n")
+
+    if not live and meta.get("status") == "queued":
+        # Another process holds it, or none does: a worker that reaches it
+        # later finds the request and leaves this ending alone.
+        return _cancel_reply(run_id, _mark_cancelled(workspace, run_dir, run_id, meta))
+
+    # Repeat the kill: the worker may be a moment away from creating the container.
+    deadline = time.time() + CANCEL_WAIT_SEC
+    killed = False
+    while time.time() < deadline:
+        killed = stop(run_dir) or killed
+        if live and future.done():
+            break
+        meta = _read_run_meta(run_dir)
+        if not live and meta.get("status") in _TERMINAL_SYNTH_STATES:
+            break
+        time.sleep(0.5)
+    meta = _read_run_meta(run_dir)
+    if killed and not live:
+        # Its container is dead and no worker answered (its process is gone):
+        # write the ending for it. With nothing killed the worker may well be
+        # alive (pulling the image, or finishing up), so the ending is its own.
+        meta = _mark_cancelled(workspace, run_dir, run_id, meta)
+    return _cancel_reply(run_id, meta)
+
+
+def _cancel_reply(run_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    status = meta.get("status")
+    cancelled = bool(meta.get("cancelled"))
+    if cancelled:
+        message = meta.get("check_notes")
+    elif status in _TERMINAL_SYNTH_STATES:
+        message = f"{run_id} finished before it could be cancelled."
+    else:
+        message = (
+            f"Cancel requested, but {run_id} has not stopped yet. If its layout is still going it "
+            "will be stopped; if it was just finishing it completes; if the server that ran it is "
+            "gone it is marked failed after its time limit. Check get_synthesis_status."
+        )
+    return {"run_id": run_id, "status": status, "cancelled": cancelled, "message": message}
 
 
 def get_run_dir(workspace: str, run_id: Optional[str]) -> Optional[str]:
@@ -4016,6 +4312,10 @@ def _ensure_current_summary_metrics(run_dir: str, meta: Dict[str, Any]) -> bool:
         for k in ("area_um2", "cell_count", "wns_ns", "worst_slack_ns", "power_uw", "fmax_mhz")
     ):
         meta["summary_metrics"] = recomputed
+    elif stamp >= TIMING_SCHEMA_VERSION:
+        # Nothing on disk left to re-derive from, but its timing was already
+        # right: keep the snapshot and stamp it so this read stops rewriting.
+        meta["summary_metrics"] = dict(stored, metrics_schema_version=METRICS_SCHEMA_VERSION)
     else:
         # Nothing on disk left to re-derive from (reports pruned). Stamp so this
         # read stops rewriting run_meta forever — but a v1 snapshot cannot be
@@ -4113,6 +4413,7 @@ def list_synthesis_runs(workspace: str) -> List[Dict[str, Any]]:
                 # without opening logs (F12). Absent in run_meta → null.
                 "current_stage": meta.get("current_stage"),
                 "check_notes": meta.get("check_notes"),
+                "cancelled": bool(meta.get("cancelled")),
             }
         )
 
@@ -4956,10 +5257,13 @@ def _parse_synth_stat(path: str) -> Dict[str, Any]:
     except Exception:
         return out
 
-    area_m = re.search(r"Chip area for module .*:\s*([0-9.]+)", text, re.IGNORECASE)
-    if area_m:
+    # A design that keeps hierarchy prints one section per submodule, then the
+    # design totals LAST ("Chip area for top module"); a flat design prints one
+    # section. The first match would be some leaf cell's area.
+    areas = re.findall(r"Chip area for (?:top )?module .*:\s*([0-9.]+)", text, re.IGNORECASE)
+    if areas:
         try:
-            out["area_um2"] = float(area_m.group(1))
+            out["area_um2"] = float(areas[-1])
         except Exception:
             pass
 
@@ -4970,11 +5274,12 @@ def _parse_synth_stat(path: str) -> Dict[str, Any]:
     #                       (count, area, local-count, local-area, "cells")
     # The total cell count is always the FIRST integer on the line that ends in
     # the bare word "cells" (the per-cell breakdown lines below it end in a cell
-    # name, not "cells", so they are not matched).
-    cells_m = re.search(r"^\s*([0-9]+)\b.*\bcells\s*$", text, re.IGNORECASE | re.MULTILINE)
-    if cells_m:
+    # name, not "cells", so they are not matched). Last row for the same reason
+    # as the area: the design total follows the per-submodule sections.
+    cells = re.findall(r"^\s*([0-9]+)\b.*\bcells\s*$", text, re.IGNORECASE | re.MULTILINE)
+    if cells:
         try:
-            out["cell_count"] = int(cells_m.group(1))
+            out["cell_count"] = int(cells[-1])
         except Exception:
             pass
     return out
@@ -5033,7 +5338,12 @@ def _normalize_report_time_ns(value: Optional[float], run_meta: Dict[str, Any]) 
 # serves 1000x-wrong slack next to a corrected detail panel forever.
 # v4: post_route_area_um2 / post_route_cell_count / die_area_um2 added, so v3
 # snapshots of finished runs are re-derived and gain the routed area.
-METRICS_SCHEMA_VERSION = 4
+# v5: area_um2/cell_count of a hierarchical design are the design total, not the
+# first submodule's, so v4 snapshots are re-derived.
+METRICS_SCHEMA_VERSION = 5
+# Snapshots from this version on carry correct slack and Fmax. Later bumps only
+# touched area and cell counts, so they must not hide or drop good timing.
+TIMING_SCHEMA_VERSION = 3
 
 # ORFS runs each platform at its config.mk default corner: asap7 ships
 # ``CORNER ?= BC`` (FF libraries — best case, optimistic), sky130hd ships TT.

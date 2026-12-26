@@ -171,7 +171,7 @@ def test_first_run_core_override_is_what_gets_recorded(monkeypatch, tmp_path):
     ws = tmp_path / "ws"; ws.mkdir(); _w(str(ws / "a.v"), "module top(input clk); endmodule")
     captured = {}
 
-    def fake_submit(reservation, fn, workspace, run_dir, args):
+    def fake_submit(reservation, fn, workspace, run_dir, args, **_lane):
         captured.update(args)
 
         class F:

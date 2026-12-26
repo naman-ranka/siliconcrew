@@ -16,7 +16,9 @@ no behavior change.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import subprocess
 from typing import Callable, List, Optional, Protocol
 
 # The run contract + the remote client live in the stdlib-only shareable package
@@ -65,6 +67,9 @@ class LocalDockerOrfsRunner:
             workspace_path=request.run_dir,
             volumes=list(request.volumes),
             timeout=request.timeout,
+            # Named so that cancel (and a timeout) stops the container itself,
+            # not only the docker client that is waiting on it.
+            name=self._container_name(request.run_dir),
         )
         return OrfsResult(
             success=bool(result.get("success")),
@@ -74,6 +79,30 @@ class LocalDockerOrfsRunner:
             exit_code=0 if result.get("success") else 1,
             backend=self.backend,
         )
+
+    @staticmethod
+    def _container_name(run_dir: str) -> str:
+        """One name per run directory AS THE DAEMON SEES IT, so any process on
+        this machine can find a run's container from the run directory alone."""
+        from src.tools.run_docker import DoodWorkspaceError, _translate_dood_path
+
+        path = os.path.abspath(run_dir)
+        try:
+            path = _translate_dood_path(path)
+        except DoodWorkspaceError:
+            pass  # the run itself fails with this error's own message
+        digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
+        return f"siliconcrew-orfs-{digest}"
+
+    def stop(self, run_dir: str) -> bool:
+        """Kill this run's container. False when there is none to kill."""
+        try:
+            return subprocess.run(
+                ["docker", "kill", self._container_name(run_dir)],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+            ).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
 
 # ---------------------------------------------------------------------------

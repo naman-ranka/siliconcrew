@@ -17,8 +17,10 @@ Execution goes through the same ToolEngine seam as sby/cocotb/xls:
     platform environment, so liberty/corner selection is ORFS's, not ours.
   * native: the same command, when the ORFS flow is installed on this host
     (``ORFS_FLOW_HOME``, default ``/OpenROAD-flow-scripts/flow``). When it is
-    not (the hosted API server, whose synthesis runs in a Cloud Run job), the
-    tool says so instead of guessing at liberty files.
+    not, STA follows synthesis: with ``orfs_engine=local_docker`` it runs in
+    the ORFS image even though simulation is native; otherwise (the hosted API
+    server, whose synthesis runs in a Cloud Run job) the tool says so instead
+    of guessing at liberty files.
 
 Every STA run leaves a record next to the run it timed:
 ``<run_dir>/sta/sta_NNNN/{sta.tcl, sta.log, sta.json}``. Nothing in the run's
@@ -35,7 +37,7 @@ import re
 import shlex
 from typing import Any, Dict, List, Optional
 
-from src.platform_engines.tool_engine import get_tool_engine, local_image_exists
+from src.platform_engines.tool_engine import DockerToolEngine, get_tool_engine, local_image_exists
 from src.tools.pdk_units import ns_to_platform_time, platform_time_unit, time_unit_to_ns
 
 DEFAULT_TIMEOUT = 110          # under codex's ~120s MCP tool-call limit
@@ -72,6 +74,21 @@ def _orfs_image() -> str:
         return get_settings().orfs_image
     except Exception:
         return "openroad/orfs:latest"
+
+
+def _sta_engine(home: str):
+    """The engine STA runs on: the one that has the ORFS flow.
+
+    ``SIM_ENGINE=native`` says iverilog/verilator are on PATH; it says nothing
+    about ORFS. With local docker synthesis the flow lives in the ORFS image,
+    so STA goes there too unless a native flow is actually installed.
+    """
+    engine = get_tool_engine()
+    if getattr(engine, "mode", "") != "native" or os.path.isfile(os.path.join(home, "Makefile")):
+        return engine
+    from src.platform_engines.settings import get_settings
+
+    return DockerToolEngine() if get_settings().orfs_engine == "local_docker" else engine
 
 
 # ---------------------------------------------------------------------------
@@ -358,10 +375,10 @@ def run_sta(
     if "error" in picked:
         return {"status": "error", "message": picked["error"]}
 
-    engine = get_tool_engine()
+    home = flow_home()
+    engine = _sta_engine(home)
     mode = getattr(engine, "mode", "")
     image = image or _orfs_image()
-    home = flow_home()
     if mode == "docker":
         if local_image_exists(image) is False:
             return {"status": "error", "message": f"ORFS image '{image}' is not available on this server."}

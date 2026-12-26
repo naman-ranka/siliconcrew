@@ -25,6 +25,7 @@ export const TOOL_KIND_MAP: Record<string, Exclude<ActivityToolKind, "other">> =
   run_simulation: "sim",
   start_synthesis: "synth",
   retry_pd: "synth",
+  cancel_synthesis: "synth",
   get_synthesis_status: "synth",
   get_synthesis_metrics: "synth",
   read_stage_report: "synth",

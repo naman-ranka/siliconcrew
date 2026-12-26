@@ -149,6 +149,7 @@ function runFact(r: RunSummary, liveStage: string | null): string {
     if (cells != null) parts.push(`${cells} cells`);
     return parts.join(" · ") || "passed";
   }
+  if (r.cancelled) return "cancelled";
   if (r.status === "failed") {
     // A flow that ran to completion but failed its own timing/signoff check
     // is not a crash "@ finish": name the check. The backend says which, so a
@@ -157,6 +158,7 @@ function runFact(r: RunSummary, liveStage: string | null): string {
     if (r.failedChecks?.length) return `${r.failedChecks.join(", ")} failed`;
     return r.currentStage ? `failed @ ${r.currentStage}` : "failed";
   }
+  if (liveStage === "queued") return "queued";
   return liveStage ? `${r.status} · ${liveStage}` : r.status;
 }
 
@@ -217,7 +219,7 @@ export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
     const reason = failureReason(r);
     const liveStage =
       r.kind === "synth" && r.status === "running" && r.id === synthJob?.runId
-        ? synthJob.currentStage ?? null
+        ? synthJob.status === "queued" ? "queued" : synthJob.currentStage ?? null
         : null;
     const live = !isTerminal(r.status);
     const fact = runFact(r, liveStage);
@@ -247,7 +249,7 @@ export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
         {/* Run: dot · id */}
         <span className={cn("flex min-w-0 items-center gap-1.5", isChild && "pl-3")}>
           {isChild ? <CornerDownRight className="h-3 w-3 shrink-0 text-muted-foreground" /> : null}
-          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(r.status))} />
+          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDotClass(r.cancelled ? undefined : r.status))} />
           <span className="truncate font-mono text-[11px]">{r.id}</span>
           {unread ? (
             <span title="new" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary animate-pulse-subtle" />
@@ -257,7 +259,7 @@ export function RunsPane({ kind = "all" }: { kind?: KindFilter }) {
         {/* The one fact */}
         <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
           {r.kind === "synth" && r.status !== "running" ? <SlackPill ppa={r.ppa} /> : null}
-          <span className={cn("shrink-0", r.status === "failed" && "text-status-fail")}>{fact}</span>
+          <span className={cn("shrink-0", r.status === "failed" && !r.cancelled && "text-status-fail")}>{fact}</span>
           {reason ? (
             <span className="min-w-0 truncate text-[10px]" title={reason.title} data-testid={`run-reason-${r.id}`}>
               {reason.text}

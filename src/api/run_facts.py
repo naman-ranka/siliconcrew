@@ -26,7 +26,7 @@ import time
 from typing import Any, Dict, Optional
 
 from src.tools.synthesis_manager import (
-    METRICS_SCHEMA_VERSION,
+    TIMING_SCHEMA_VERSION,
     _TERMINAL_SYNTH_STATES,
     past_ceiling,
 )
@@ -88,7 +88,7 @@ def _last_synth(workspace: str, now: float) -> Optional[Dict[str, Any]]:
         # The run exists but its record is unreadable: say so, don't pretend
         # there is no run.
         return {
-            "runId": run_id, "status": "unknown", "createdAt": None,
+            "runId": run_id, "status": "unknown", "cancelled": False, "createdAt": None,
             "worstSlackNs": None, "cells": None, "areaUm2": None, "powerMw": None,
             "top": None, "clockNs": None,
         }
@@ -103,10 +103,11 @@ def _last_synth(workspace: str, now: float) -> Optional[Dict[str, Any]]:
     # An old-schema snapshot may carry wrong timing (the pre-v3 fmax/slack
     # bugs); only the read path that recomputes may show it. Physical counts
     # were never affected.
-    timing_ok = stamp >= METRICS_SCHEMA_VERSION
+    timing_ok = stamp >= TIMING_SCHEMA_VERSION
     return {
         "runId": run_id,
         "status": status,
+        "cancelled": bool(meta.get("cancelled")),
         "createdAt": meta.get("created_at") or meta.get("dispatched_at"),
         "worstSlackNs": _num(sm.get("worst_slack_ns")) if timing_ok else None,
         "cells": _num(sm.get("cell_count")),
