@@ -51,7 +51,7 @@ def test_pass_tail_is_bounded(tmp_path, monkeypatch):
 
 def test_failure_paths_still_carry_tail(tmp_path, monkeypatch):
     """Regression fence: the non-PASS branches keep their existing tails."""
-    for status, needle in (("FAIL", "FAILED"), ("TIMEOUT", "DID NOT TERMINATE"),
+    for status, needle in (("FAIL", "FAILED"), ("TIMEOUT", "STOPPED"),
                            ("ERROR", "ERROR")):
         out = _invoke(
             tmp_path, monkeypatch,

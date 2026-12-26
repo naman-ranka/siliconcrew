@@ -7,7 +7,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 from src.tools.run_linter import files_compiled, run_linter
 from src.tools.read_waveform import read_waveform
-from src.tools.run_cocotb import run_cocotb
+from src.tools.run_cocotb import resolve_cocotb_timeout, run_cocotb
 from src.tools.synthesis_manager import (
     start_synthesis_job,
     cancel_synthesis_job,
@@ -1786,14 +1786,14 @@ def run_python_analysis(script_file: str, args: list[str] = None) -> str:
 @policy(category="verification", protected=True, mutates=True, async_job=False,
         surfaces=ALL_SURFACES, requires_session=True, opens_view=True)
 def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
-                coverage: bool = False) -> str:
+                coverage: bool = False, timeout_sec: int = 0) -> str:
     """
     Run a cocotb (Python) testbench against your RTL in a pinned simulator container.
 
     Compiles the listed sources and runs the named cocotb test module against the top-level design.
-    A run that does not terminate is reported as a TIMEOUT — treat it as a FAILURE (combinational
-    loop, missing clock, or unbounded test), not an inconclusive result. Returns a structured
-    pass/fail with an output tail.
+    Returns a structured pass/fail with an output tail. A run that reaches its time limit is stopped
+    and reported as `timeout` with its output so far. That is never a pass: the test was either slow
+    or stuck, and `stage` says whether it was still building or already testing.
 
     The default run uses the grader's image: Icarus with cocotb 2.0.0.dev0, which takes
     `Clock(dut.clk, 10, units="ns")` and rejects the newer `unit=` spelling. `units=` works in
@@ -1810,6 +1810,10 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         top_module: Top-level HDL module name.
         python_module: cocotb test module importable from the workspace (e.g. "verif.test_dut").
         coverage: Measure code coverage (Verilator). Slower: it compiles the design to C++.
+        timeout_sec: Seconds the build and test may take together. 0 (or negative) uses the default,
+            110. Raise it for a long test or a slow Verilator build; a stuck test times out at any
+            limit. Capped at the server maximum (900 by default). A long budget can outlast your
+            client's own tool-call limit.
     """
     workspace = get_workspace_path()
 
@@ -1821,7 +1825,8 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
         return f"Error: {exc}"
     abs_files = [os.path.join(workspace, rel) for rel in rel_files]
 
-    r = run_cocotb(abs_files, top_module, python_module, cwd=workspace, coverage=coverage)
+    r = run_cocotb(abs_files, top_module, python_module, cwd=workspace, coverage=coverage,
+                   timeout=resolve_cocotb_timeout(timeout_sec))
     status = r.get("status")
     tail = ((r.get("stdout") or "") + "\n" + (r.get("stderr") or "")).strip()[-16000:]
 
@@ -1845,10 +1850,18 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
             "output_tail": tail[-4000:],
         }
     elif status == "TIMEOUT":
+        limit, building = r.get("timeout_sec"), r.get("stage") == "build"
         payload = {
             "status": "timeout",
-            "summary": ("Cocotb Test DID NOT TERMINATE ⏱️ — treat this as a FAILURE (likely a "
-                        "combinational loop, missing clock, or unbounded test)."),
+            "summary": (
+                f"Cocotb STOPPED at its {limit} s limit while still building ⏱️ — no test ran. "
+                "Raise timeout_sec." if building else
+                f"Cocotb Test STOPPED at its {limit} s limit before finishing ⏱️ — not a pass. If "
+                "output_tail shows the test advancing, it is slow: raise timeout_sec or run fewer "
+                "cycles. If it shows no progress, suspect a combinational loop, a missing clock, or "
+                "a wait that never ends."),
+            "stage": "build" if building else "test",
+            "timeout_sec": limit,
             "output_tail": tail,
         }
     elif status == "FAIL":
@@ -1867,27 +1880,30 @@ def cocotb_tool(verilog_files: list[str], top_module: str, python_module: str,
     if coverage:
         payload["coverage"] = r.get("coverage") or {"measured": False}
     # Report record (src/reports). PASS/FAIL/TIMEOUT are verdicts on the design
-    # under this testbench; a build/collection ERROR ran no test and gives none.
+    # under this testbench; a build/collection ERROR, or a build stopped at the
+    # time limit, ran no test and gives none.
     try:
         from src.reports.model import Check
         from src.reports.producers import emit_generic
 
         checks = []
-        if status in ("PASS", "FAIL", "TIMEOUT"):
+        if status in ("PASS", "FAIL") or (status == "TIMEOUT" and r.get("stage") != "build"):
             checks.append(Check(
                 id="sim.cocotb", label="Cocotb", subject=python_module,
                 verdict="pass" if status == "PASS" else "fail",
                 detail=(f"{r.get('passed', 0)} testcase(s) passed" if status == "PASS"
-                        else "did not terminate" if status == "TIMEOUT"
+                        else f"stopped at the {r.get('timeout_sec')} s limit before finishing" if status == "TIMEOUT"
                         else f"{r.get('failed', 0)} failing testcase(s)") + f" · {where}",
             ))
         py_file = python_module.replace(".", "/") + ".py"
         rec = emit_generic(
             workspace, kind="cocotb", tool="cocotb_tool", top=top_module,
             status="passed" if status == "PASS" else ("failed" if checks else "error"),
-            note=None if checks else "build/collection failure: no test ran",
+            note=None if checks else (
+                "build stopped at the time limit: no test ran" if status == "TIMEOUT"
+                else "build/collection failure: no test ran"),
             files=rel_files + ([py_file] if os.path.isfile(os.path.join(workspace, py_file)) else []),
-            params={"coverage": bool(coverage)}, checks=checks, output_tail=tail[-3500:],
+            params={"coverage": bool(coverage), "timeout_sec": r.get("timeout_sec")}, checks=checks, output_tail=tail[-3500:],
         )
         if rec:
             payload["record"] = rec

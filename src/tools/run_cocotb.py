@@ -14,8 +14,8 @@ Execution is delegated to ``get_tool_engine()``:
 The runner script + ``SC_*`` env are identical across engines, and the script
 adds the **cwd** to ``sys.path`` (so the test module imports under both the
 container ``-w`` dir and the native ``cwd``). Sources are workspace-relative, so
-the command is engine-agnostic. Non-termination → status="TIMEOUT" (treat as
-FAIL), never an opaque hang.
+the command is engine-agnostic. A run that reaches its time limit →
+status="TIMEOUT" (never a pass) with the output so far, not an opaque hang.
 """
 from __future__ import annotations
 
@@ -34,9 +34,19 @@ DEFAULT_OSVB_IMAGE = (
     "ghcr.io/hdl/sim/osvb@sha256:"
     "6fc999d943f1b8f8c49e7221459ae01e57afd33f7e73c3734b9a65be25e7f434"
 )
-# Keep the default just under codex's ~120s MCP tool-call timeout so we always return a clean
-# structured result rather than letting the client time out. Raise both together for heavy suites.
+# Just under codex's ~120s MCP tool-call timeout, so by default we return a clean structured result
+# rather than letting the client time out. A caller with a long test raises it per call.
 DEFAULT_TIMEOUT = 110
+
+
+def resolve_cocotb_timeout(requested=None) -> int:
+    """Seconds one run (build + test) may take: the request, capped at the server's
+    simulation maximum (SC_SIM_TIMEOUT_MAX), else the default."""
+    from src.tools.sim_manager import SIM_TIMEOUT_MAX
+
+    if requested is not None and int(requested) > 0:
+        return min(int(requested), SIM_TIMEOUT_MAX)
+    return min(DEFAULT_TIMEOUT, SIM_TIMEOUT_MAX)
 
 # This runs in the tool cwd (the per-session workspace under either engine). It adds cwd to sys.path
 # (so the cocotb test module imports), builds with iverilog + runs the test via the modern runner API
@@ -81,6 +91,9 @@ except BaseException as e:
     print("SC_COCOTB_RESULT pass=0 fail=0 build=fail")
     sys.exit(2)
 
+# Flushed now: if the run is stopped at its time limit, this line says the
+# build was done and the test itself was running.
+print("SC_COCOTB_STAGE test", flush=True)
 try:
     runner.test(hdl_toplevel=toplevel, test_module=test_mod, build_dir=build_dir)
 except SystemExit:
@@ -216,7 +229,7 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
 
     Returns:
         dict: {success, status: PASS|FAIL|TIMEOUT|ERROR, passed, failed, timed_out,
-               stdout, stderr, command}
+               timeout_sec, stage: build|test, stdout, stderr, command}
     """
     cwd = cwd or os.getcwd()
 
@@ -249,6 +262,9 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
         "SC_SIM": sim,
         "SC_COVERAGE": "1" if coverage else "0",
         "SC_RUN_TAG": uid,
+        # The test's log must reach us line by line, or a run stopped at its
+        # time limit loses whatever was still in Python's buffer.
+        "PYTHONUNBUFFERED": "1",
     }
 
     if coverage and not docker:
@@ -278,7 +294,7 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
     npass, nfail = _parse_counts(stdout)
 
     if timed_out:
-        status = "TIMEOUT"                      # non-terminating: the agent must treat as FAIL
+        status = "TIMEOUT"                      # slow or stuck, never a pass
     elif "build=fail" in stdout:
         status = "ERROR"                        # compile/elaboration failure — no test ran
     elif npass > 0 and nfail == 0 and res.get("success"):
@@ -298,6 +314,9 @@ def run_cocotb(verilog_files, toplevel, python_module, cwd=None,
         "passed": npass,
         "failed": nfail,
         "timed_out": timed_out,
+        "timeout_sec": timeout,
+        # How far it got: "build" (compiling, no test ran yet) or "test".
+        "stage": "test" if re.search(r"^SC_COCOTB_STAGE test$", stdout, re.M) else "build",
         "stdout": stdout,
         "stderr": stderr,
         # Where it ran: "docker" is the grader's pinned image, "native" is the
