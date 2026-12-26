@@ -82,6 +82,7 @@ export function synthCell(facts: WorkspaceRunFacts | undefined): FactCell | null
       title,
     };
   }
+  if (s.cancelled) return { tone: "none", text: "cancelled", title };
   if (s.status === "failed") return { tone: "fail", text: "failed", title };
   if (s.status === "running" || s.status === "queued") return { tone: "running", text: s.status, title };
   return { tone: "none", text: "unknown", extra: "open to check", title };

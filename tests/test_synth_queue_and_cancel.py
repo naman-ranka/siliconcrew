@@ -208,3 +208,85 @@ def test_cancelling_a_queued_run_releases_its_quota(tmp_path, runner):
 @pytest.mark.parametrize("bad", ["../x", "", "a/b", "synth_9999"])
 def test_cancel_unknown_or_malformed_run(tmp_path, bad):
     assert sm.cancel_synthesis_job(str(tmp_path), bad)["status"] == "error"
+
+
+# --- cancelling from another process (found in the PR review) ----------------
+
+def _as_other_process(ws, run_id):
+    """Cancel with none of the owner's memory, then hand it back."""
+    owner = dict(sm._JOBS)
+    sm._JOBS.clear()
+    try:
+        return sm.cancel_synthesis_job(str(ws), run_id)
+    finally:
+        sm._JOBS.update(owner)
+
+
+def test_owner_reports_a_foreign_cancel_at_once(tmp_path, runner):
+    """It used to answer "queued" until a layout slot freed, tens of minutes."""
+    runs = [_start(tmp_path) for _ in range(4)]
+    _until(lambda: len(runner.started) == 2)
+    rid, behind = runs[2]["run_id"], runs[3]["run_id"]
+    assert _as_other_process(tmp_path, rid)["cancelled"] is True
+    assert sm.get_synthesis_status(behind, str(tmp_path))["queue_position"] == 1
+    status = sm.get_synthesis_status(rid, str(tmp_path))
+    assert (status["status"], status["cancelled"]) == ("failed", True)
+    assert "queue_position" not in status
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_container_that_appears_after_the_wait_is_still_stopped(tmp_path, runner, monkeypatch, foreign):
+    """e.g. docker was still pulling the image. Nothing was killed yet, so the
+    canceller may not declare an ending; the owner's watch ends the run."""
+    monkeypatch.setattr(sm, "CANCEL_WAIT_SEC", 0.2)
+    monkeypatch.setattr(sm, "CANCEL_CHECK_SEC", 0.02)
+    kill, container_up = runner.stop, threading.Event()
+    runner.stop = lambda d: container_up.is_set() and kill(d)
+    rid = _start(tmp_path)["run_id"]
+    _until(lambda: runner.started)
+    cancel = _as_other_process if foreign else (lambda ws, r: sm.cancel_synthesis_job(str(ws), r))
+    reply = cancel(tmp_path, rid)
+    assert reply["cancelled"] is False and "has not stopped yet" in reply["message"]
+    assert _meta(tmp_path, rid)["status"] == "running"
+    container_up.set()
+    _until(lambda: _meta(tmp_path, rid)["status"] == "failed")
+    assert _meta(tmp_path, rid)["cancelled"] is True
+
+
+def test_request_that_lands_just_before_launch_stops_the_launch(tmp_path, runner, monkeypatch):
+    inside, gate, real = threading.Event(), threading.Event(), sm.collect_provenance
+
+    def slow(**kw):
+        inside.set()
+        gate.wait(10)
+        return real(**kw)
+
+    monkeypatch.setattr(sm, "collect_provenance", slow)
+    rid = _start(tmp_path)["run_id"]
+    assert inside.wait(10)
+    assert _as_other_process(tmp_path, rid)["cancelled"] is True
+    gate.set()
+    _until(lambda: all(j["future"].done() for j in sm._JOBS.values()))
+    assert runner.started == []
+    assert _meta(tmp_path, rid)["cancelled"] is True
+
+
+def test_a_failed_copy_at_dispatch_is_not_retried_later(tmp_path, runner):
+    """The retry could build files edited while the run waited."""
+    hold = [_start(tmp_path) for _ in range(2)]
+    _until(lambda: len(runner.started) == 2)
+    late = tmp_path / "late.v"
+    rid = sm.start_synthesis_job(
+        str(tmp_path), [str(tmp_path / "a.v"), str(late)], "a", constraints_mode="bypass"
+    )["run_id"]
+    late.write_text("module late; endmodule\n")
+    (tmp_path / "a.v").write_text("module a(input clk, input edited); endmodule\n")
+    runner.release.set()
+    _until(lambda: all(j["future"].done() for j in sm._JOBS.values()))
+    assert sm.get_synthesis_status(rid, str(tmp_path))["status"] == "failed"
+    assert len(runner.started) == len(hold)
+
+
+def test_latest_pointer_is_not_a_run(tmp_path, runner):
+    _start(tmp_path)
+    assert sm.cancel_synthesis_job(str(tmp_path), "LATEST")["status"] == "error"

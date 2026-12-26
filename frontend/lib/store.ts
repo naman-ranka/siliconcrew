@@ -284,6 +284,7 @@ function detectRunTransitions(sessionId: string, prev: RunSummary[], next: RunSu
 
     useWorkbenchUiStore.getState().markUnread(sessionId, run.id);
     const ok = run.status !== "failed";
+    const cancelled = run.cancelled === true;
     const label = run.kind === "synth" ? "Synthesis" : "Simulation";
     // check_notes ride the last-known status slice when a Refresh supplied them.
     const notes =
@@ -291,7 +292,9 @@ function detectRunTransitions(sessionId: string, prev: RunSummary[], next: RunSu
         ? state.synthJob.checkNotes
         : "";
     state.pushToast(
-      ok
+      cancelled
+        ? { kind: "info", title: `${label} cancelled`, detail: run.id }
+        : ok
         ? { kind: "success", title: `${label} completed`, detail: run.id }
         : {
             kind: "error",
@@ -2303,7 +2306,7 @@ export const useStore = create<AppState>((set, get) => ({
     const nextRuns = prevRuns.map((r) => {
       if (r.id !== runId || r.status === rowStatus) return r;
       const { waveform: _w, layout: _l, ...rest } = r;
-      return { ...rest, status: rowStatus, failedChecks };
+      return { ...rest, status: rowStatus, failedChecks, cancelled: job.cancelled === true };
     });
     set({ runs: nextRuns });
     detectRunTransitions(currentSession.id, prevRuns, nextRuns);

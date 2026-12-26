@@ -24,6 +24,8 @@ export interface WorkspaceRunFacts {
     runId: string;
     /** Stored status; "unknown" when unreadable or past its ceiling. */
     status: string;
+    /** Stopped on request: "failed" says nothing about the design. */
+    cancelled?: boolean;
     createdAt: string | null;
     worstSlackNs: number | null;
     cells: number | null;

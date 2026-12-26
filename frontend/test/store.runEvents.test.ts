@@ -313,6 +313,15 @@ describe("applyRunStatus", () => {
     expect(useStore.getState().toasts.some((t) => t.title === "Synthesis failed")).toBe(true);
   });
 
+  it("a cancelled run is neither a failure toast nor a red row", () => {
+    useStore.setState({ runs: [synthRun("synth_0001", "running")], invalidateDirs: vi.fn() } as never);
+    useStore.getState().applyRunStatus({ run_id: "synth_0001", status: "failed", cancelled: true });
+    expect(useStore.getState().runs[0].cancelled).toBe(true);
+    const titles = useStore.getState().toasts.map((t) => t.title);
+    expect(titles).toContain("Synthesis cancelled");
+    expect(titles).not.toContain("Synthesis failed");
+  });
+
   it("a status change drops the stale read-time artifact availability", () => {
     // Stamped while the run was running: no GDS yet. After a Refresh says it
     // completed, that verdict is stale — it must not keep "Open layout" dead.

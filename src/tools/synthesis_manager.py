@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -81,15 +82,22 @@ def _run_orfs_via_runner(
     The deterministic ``run_handle`` (<session_id>/<run_id>) keys the cloud
     backend's staged objects; local/remote backends ignore it (harmless).
     """
-    result = get_orfs_runner().run(
-        OrfsRequest(
-            run_dir=run_dir,
-            command=command,
-            volumes=list(volumes),
-            timeout=timeout,
-            run_handle=_compute_run_handle(run_dir),
+    runner = get_orfs_runner()
+    if _cancel_requested(run_dir):
+        return {
+            "success": False, "stdout": "", "stderr": "Cancelled before ORFS started.",
+            "command": command, "backend": getattr(runner, "backend", None),
+        }
+    with _enforce_cancel(runner, run_dir):
+        result = runner.run(
+            OrfsRequest(
+                run_dir=run_dir,
+                command=command,
+                volumes=list(volumes),
+                timeout=timeout,
+                run_handle=_compute_run_handle(run_dir),
+            )
         )
-    )
     return {
         "success": result.success,
         "stdout": result.stdout,
@@ -291,8 +299,12 @@ def _queue_position(key: str) -> Optional[int]:
         for other_key, job in _JOBS.items():
             if other_key == key:
                 break
-            if job.get("line") == mine.get("line") and not job["future"].done():
-                earlier += 1
+            if job.get("line") != mine.get("line") or job["future"].done():
+                continue
+            # Cancelled from another process: its turn will pass in an instant.
+            if not job["future"].running() and _cancel_requested(job["run_dir"]):
+                continue
+            earlier += 1
     position = earlier - slots + 1
     return position if position > 0 else None
 
@@ -2859,6 +2871,8 @@ def _job_worker(workspace: str, run_dir: str, args: Dict[str, Any]) -> Dict[str,
     if _cancel_requested(run_dir):
         return _mark_cancelled(workspace, run_dir, run_id, _read_run_meta(run_dir))
 
+    if args.get("staging_error"):
+        raise args["staging_error"]
     staged = args.get("staged_sources") or _stage_run_sources(workspace, run_dir, args["verilog_files"])
     copied_inputs = staged["inputs"]
     staged_includes, include_conflicts = staged["includes"], staged["include_conflicts"]
@@ -3278,10 +3292,11 @@ def start_synthesis_job(
 
     try:
         args["staged_sources"] = _stage_run_sources(workspace, run_dir, verilog_files)
-    except OSError:
-        # e.g. a listed file does not exist: the worker hits the same error and
-        # records it as this run's failure, so it stays visible under its run_id.
-        pass
+    except OSError as exc:
+        # e.g. a listed file does not exist: the worker raises this error, so it
+        # is recorded as the run's failure under its run_id. It must not retry
+        # the copy: by then the other files may have been edited.
+        args["staging_error"] = exc
 
     # Initial meta AT DISPATCH (before submit): a queued run is visible and
     # tombstone-able out-of-process from second zero — run_id-only status
@@ -3724,6 +3739,18 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
     future = data["future"]
     run_dir = data["run_dir"]
 
+    if (
+        _cancel_requested(run_dir)
+        and _read_run_meta(run_dir).get("status") in _TERMINAL_SYNTH_STATES
+        and future.cancel()
+    ):
+        # Cancelled from another process while it waited here. The run directory
+        # has the ending; this process only held its place in the queue.
+        with _JOB_LOCK:
+            _JOBS.pop(key, None)
+        _POLL_CACHE.pop(key, None)
+        return get_synthesis_status(run_id, workspace)
+
     # Throttle aggressive polling while job is non-terminal.
     # Terminal states are never rate-limited.
     if not future.done():
@@ -3802,11 +3829,36 @@ def get_synthesis_status(run_id: str, workspace: Optional[str] = None) -> Dict[s
 # ---------------------------------------------------------------------------
 # The request is a file in the run directory, so it reaches the worker whichever
 # process owns it (the web backend and the MCP server share a workspace but not
-# memory). Whoever computes still writes its own terminal state: the worker sees
-# the request when its container dies. The canceller writes one only for a run
-# no worker will ever finish.
+# memory). Whoever computes still writes its own terminal state: the worker checks
+# for the request before it launches ORFS and keeps checking while ORFS runs. The
+# canceller writes an ending only for a run that is still queued, or one whose
+# container it killed and whose worker did not answer (its process is gone).
 CANCEL_FILENAME = "cancel.requested"
 CANCEL_WAIT_SEC = 15
+CANCEL_CHECK_SEC = 1.0
+
+
+@contextmanager
+def _enforce_cancel(runner: Any, run_dir: str):
+    """While ORFS runs, kill it once a cancel request appears. The canceller
+    cannot do this alone: the container may start after it stopped waiting (a
+    first run pulls the image, which takes minutes)."""
+    stop = getattr(runner, "stop", None)
+    if not callable(stop):
+        yield
+        return
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(CANCEL_CHECK_SEC):
+            if _cancel_requested(run_dir):
+                stop(run_dir)
+
+    threading.Thread(target=watch, name="orfs-cancel-watch", daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
 
 
 def _cancel_requested(run_dir: str) -> bool:
@@ -3848,7 +3900,7 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id or ""):
         return {"status": "error", "message": f"Invalid run_id {run_id!r}."}
     run_dir = get_run_dir(workspace, run_id)
-    if not run_dir:
+    if not run_dir or not os.path.isdir(run_dir):
         return {"status": "error", "message": f"Run '{run_id}' not found."}
     key = _job_key(workspace, run_id)
     with _JOB_LOCK:
@@ -3863,10 +3915,6 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
             "message": f"{run_id} had already ended; nothing to cancel.",
         }
 
-    marker = os.path.join(run_dir, CANCEL_FILENAME)
-    with open(marker, "w", encoding="utf-8") as f:
-        f.write(_now_iso() + "\n")
-
     if live and future.cancel():
         # Never started, so no worker will write its ending. Drop the dead
         # future too: every later read answers from the run directory.
@@ -3878,7 +3926,6 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
 
     stop = getattr(get_orfs_runner(), "stop", None)
     if not callable(stop):
-        os.unlink(marker)
         return {
             "run_id": run_id, "status": meta.get("status"), "cancelled": False,
             "message": (
@@ -3887,6 +3934,9 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
             ),
         }
 
+    with open(os.path.join(run_dir, CANCEL_FILENAME), "w", encoding="utf-8") as f:
+        f.write(_now_iso() + "\n")
+
     if not live and meta.get("status") == "queued":
         # Another process holds it, or none does: a worker that reaches it
         # later finds the request and leaves this ending alone.
@@ -3894,8 +3944,9 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
 
     # Repeat the kill: the worker may be a moment away from creating the container.
     deadline = time.time() + CANCEL_WAIT_SEC
+    killed = False
     while time.time() < deadline:
-        stop(run_dir)
+        killed = stop(run_dir) or killed
         if live and future.done():
             break
         meta = _read_run_meta(run_dir)
@@ -3903,8 +3954,10 @@ def cancel_synthesis_job(workspace: str, run_id: str) -> Dict[str, Any]:
             break
         time.sleep(0.5)
     meta = _read_run_meta(run_dir)
-    if not live:
-        # No worker answered (its process is gone): write the ending for it.
+    if killed and not live:
+        # Its container is dead and no worker answered (its process is gone):
+        # write the ending for it. With nothing killed the worker may well be
+        # alive (pulling the image, or finishing up), so the ending is its own.
         meta = _mark_cancelled(workspace, run_dir, run_id, meta)
     return _cancel_reply(run_id, meta)
 
@@ -3917,7 +3970,10 @@ def _cancel_reply(run_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
     elif status in _TERMINAL_SYNTH_STATES:
         message = f"{run_id} finished before it could be cancelled."
     else:
-        message = f"Cancel requested, but {run_id} has not stopped yet. Check get_synthesis_status."
+        message = (
+            f"Cancel requested, but {run_id} has not stopped yet. It stops when its worker "
+            "sees the request; check get_synthesis_status."
+        )
     return {"run_id": run_id, "status": status, "cancelled": cancelled, "message": message}
 
 
@@ -4248,6 +4304,10 @@ def _ensure_current_summary_metrics(run_dir: str, meta: Dict[str, Any]) -> bool:
         for k in ("area_um2", "cell_count", "wns_ns", "worst_slack_ns", "power_uw", "fmax_mhz")
     ):
         meta["summary_metrics"] = recomputed
+    elif stamp >= TIMING_SCHEMA_VERSION:
+        # Nothing on disk left to re-derive from, but its timing was already
+        # right: keep the snapshot and stamp it so this read stops rewriting.
+        meta["summary_metrics"] = dict(stored, metrics_schema_version=METRICS_SCHEMA_VERSION)
     else:
         # Nothing on disk left to re-derive from (reports pruned). Stamp so this
         # read stops rewriting run_meta forever — but a v1 snapshot cannot be
@@ -5273,6 +5333,9 @@ def _normalize_report_time_ns(value: Optional[float], run_meta: Dict[str, Any]) 
 # v5: area_um2/cell_count of a hierarchical design are the design total, not the
 # first submodule's, so v4 snapshots are re-derived.
 METRICS_SCHEMA_VERSION = 5
+# Snapshots from this version on carry correct slack and Fmax. Later bumps only
+# touched area and cell counts, so they must not hide or drop good timing.
+TIMING_SCHEMA_VERSION = 3
 
 # ORFS runs each platform at its config.mk default corner: asap7 ships
 # ``CORNER ?= BC`` (FF libraries — best case, optimistic), sky130hd ships TT.

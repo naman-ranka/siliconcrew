@@ -214,3 +214,19 @@ def test_v2_stamped_legacy_asap7_snapshot_is_rehealed_at_v3():
         assert healed["worst_slack_ns"] == pytest.approx(9.87669, abs=1e-4)
         assert healed["clock_period_min_ns"] == pytest.approx(0.12331, abs=1e-4)
         assert healed["fmax_mhz"] == pytest.approx(8109.8, abs=0.1)
+
+
+def test_schema_bump_keeps_good_timing_when_reports_are_gone():
+    """v5 changed area only; a v4 snapshot's slack and Fmax were already right."""
+    with tempfile.TemporaryDirectory() as workspace:
+        run_dir = _seed_legacy_run(workspace, with_reports=False)
+        path = os.path.join(run_dir, "run_meta.json")
+        with open(path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+        meta["summary_metrics"].update(
+            metrics_schema_version=4, worst_slack_ns=0.12, fmax_mhz=101.2, timing_met=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(meta, fh)
+        kept = sm.get_synthesis_status("synth_0003", workspace=workspace)["summary_metrics"]
+        assert (kept["worst_slack_ns"], kept["fmax_mhz"], kept["timing_met"]) == (0.12, 101.2, True)
+        assert kept["metrics_schema_version"] == sm.METRICS_SCHEMA_VERSION

@@ -254,7 +254,7 @@ needs before any session exists.
 - `get_synthesis_status` - status for a run, optionally waiting for it
 - `get_synthesis_metrics` - extract PPA metrics
 - `read_stage_report` - one physical-design stage: the parse, or the artifact
-- `cancel_synthesis` - stop a queued or running run (local Docker; a queued run can be cancelled on any backend)
+- `cancel_synthesis` - stop a queued or running run (a running one needs local Docker; on hosted, a queued run can be cancelled while the instance that queued it answers)
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
 - `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
 - `search_logs_tool` - Search synthesis logs
