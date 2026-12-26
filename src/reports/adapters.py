@@ -102,7 +102,8 @@ def _no_timing_reason(m: Dict[str, Any]) -> str:
 
 
 def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str,
-                  timing_fail_note: str = "") -> List[Check]:
+                  timing_fail_note: str = "",
+                  route_drc: Optional[Dict[str, str]] = None) -> List[Check]:
     auto = item.get("auto_checks") or {}
     m = item.get("summary_metrics") or {}
     max_stage = meta.get("max_stage") or meta.get("retry_max_stage") or "finish"
@@ -147,9 +148,14 @@ def _synth_checks(item: Dict[str, Any], meta: Dict[str, Any], status: str,
         # first: a hold failure next to a positive setup slack must not read
         # as met.
         detail_fail=" · ".join(x for x in (timing_fail_note, timing_detail) if x))
+    route_drc = route_drc or {}
     add("signoff", "Signoff",
-        "final artifacts present, route DRC clean",
-        stopped or "signoff checks did not run")
+        "final artifacts present, " + (route_drc.get("note") or "route DRC not read"),
+        stopped or "signoff checks did not run",
+        # Stored as a pass, failed on read: the run's own notes say nothing
+        # about it, so the router's report does.
+        detail_fail=route_drc.get("note", "")
+        if (meta.get("auto_checks") or {}).get("signoff") == "pass" else "")
     add("equiv", "Equivalence", "netlist equivalent to RTL",
         stopped or "this flow does not run an equivalence check")
     return out
@@ -242,6 +248,13 @@ def _timing_fail_note(run_dir: str, meta: Dict[str, Any], item: Dict[str, Any]) 
         return ""
 
 
+def _route_drc(run_dir: str) -> Dict[str, str]:
+    """What the router's own DRC report says, from the guardrail signoff uses."""
+    from src.tools.synthesis_manager import _route_drc_guardrail
+
+    return _route_drc_guardrail(run_dir)
+
+
 # Old runs predate the ``infra_error`` marker: their notes are the only trace.
 _INFRA_NOTES = ("Job execution error", "orchestrator lost")
 
@@ -319,7 +332,8 @@ def synth_result(workspace: str, item: Dict[str, Any], roles: Dict[str, str],
             note=note,
             inputs=_synth_inputs(workspace, run_dir, meta, roles),
             steps=_synth_steps(meta, flow_status) if detail else [],
-            checks=[] if infra else _synth_checks(item, meta, flow_status, _timing_fail_note(run_dir, meta, item)),
+            checks=[] if infra else _synth_checks(item, meta, flow_status, _timing_fail_note(run_dir, meta, item),
+                                                  _route_drc(run_dir)),
             metrics=_synth_metrics(item.get("summary_metrics") or {}) if status != "running" else [],
             artifacts=_synth_artifacts(workspace, run_dir, meta) if detail else [],
         )

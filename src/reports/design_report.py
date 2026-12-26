@@ -121,6 +121,7 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
     groups: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
     partial: Dict[Tuple[str, Optional[str]], List[Tuple[Result, Check]]] = {}
     holders = _synth_holders(results)
+    layout = _newest_layout(results)
     for r in results:
         if r.status not in ("passed", "failed"):
             continue
@@ -151,6 +152,11 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
                        or (xr.kind not in ("synth", "sta") and _when(xr) >= _when(held[0]))]
             earlier = [(xr, xc) for xr, xc in cands if (xr, xc) not in lineage and xc.verdict in _REAL]
             cands = lineage
+        elif any(not _superseded(xr, layout, by_id) and xc.verdict in _REAL for xr, xc in cands):
+            # A check of the newest layout outranks a later check of an older one.
+            earlier = [(xr, xc) for xr, xc in cands
+                       if _superseded(xr, layout, by_id) and xc.verdict in _REAL]
+            cands = [rc for rc in cands if not _superseded(rc[0], layout, by_id)]
         chosen = next((rc for rc in cands if rc[1].verdict in _REAL), held or cands[0])
         r, c = chosen
         # A newer run that reached this check and gave no verdict does not
@@ -164,6 +170,11 @@ def _rows(results: List[Result], fresh: inputs_mod.Freshness,
         notes = [_newer_note(nr, nc) for nr, nc in newer][:3]
         state, reason = fresh.of(r, by_id)
         root = fresh.root_reason(r, by_id)
+        if state != inputs_mod.STALE and _superseded(r, layout, by_id):
+            # The files may be unchanged, but this verdict is about a netlist
+            # or layout that a newer synthesis run has replaced.
+            state = inputs_mod.STALE
+            reason = root = f"it checked {r.parent_id}; {layout.id} is a newer layout"
         if c.verdict == "none":
             # No verdict (equivalence not run, slack undecidable): there is no
             # claim about the design for "current" or "stale" to qualify.
@@ -200,6 +211,25 @@ def _synth_holders(results: List[Result]) -> Dict[str, str]:
             if c.scope == "design" and c.id not in out:
                 out[c.id] = r.id
     return out
+
+
+def _newest_layout(results: List[Result]) -> Optional[Result]:
+    """The newest synthesis run that reached a final layout, whatever its
+    verdicts. ``tns`` is read only from 6_finish.rpt, so a flow that stopped or
+    died earlier has none and replaces nothing."""
+    done = [r for r in results if r.kind == "synth" and r.status in ("passed", "failed")
+            and r.metric("tns") is not None]
+    return max(done, key=_when, default=None)
+
+
+def _superseded(r: Result, layout: Optional[Result], by_id: Dict[str, Result]) -> bool:
+    """``r`` checked the output of a synthesis run (a gate-level sim, a layout
+    check) and a newer layout of the same top now exists."""
+    parent = by_id.get(r.parent_id) if r.parent_id else None
+    if r.kind == "synth" or layout is None or parent is None or parent.kind != "synth":
+        return False
+    return (parent.id != layout.id and parent.inputs.top == layout.inputs.top
+            and _when(layout) > _when(parent))
 
 
 def _newer_note(r: Result, c: Check) -> str:

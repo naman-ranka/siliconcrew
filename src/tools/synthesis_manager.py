@@ -1221,6 +1221,28 @@ def _find_stage_artifacts(run_dir: str) -> Dict[str, Dict[str, str]]:
     return found
 
 
+def _route_drc_guardrail(run_dir: str) -> Dict[str, str]:
+    """What the detailed router's own report says about its last iteration.
+
+    ORFS stops on unrouted nets but not on DRC violations left after the last
+    routing iteration: it writes them to 5_route_drc.rpt and carries on to a
+    GDS. An empty report is clean; ``skip`` means there is no report to read.
+    """
+    path = _find_artifact_file(run_dir, "orfs_reports", "5_route_drc.rpt")
+    if not path:
+        return {"status": "skip", "note": "no route DRC report was found"}
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return {"status": "fail", "note": "final route DRC report could not be read"}
+    if not lines:
+        return {"status": "pass", "note": "route DRC clean"}
+    count = sum(1 for line in lines if line.lower().startswith("violation type:"))
+    found = f": {count} violation{'s' if count != 1 else ''}" if count else ""
+    return {"status": "fail", "note": f"final route DRC report is not empty{found} (5_route_drc.rpt)"}
+
+
 def _orfs_final_artifacts_are_clean(run_dir: str, top_module: str) -> Dict[str, str]:
     finish_report = _find_report_file(run_dir, "6_finish.rpt")
     if not finish_report:
@@ -1248,14 +1270,9 @@ def _orfs_final_artifacts_are_clean(run_dir: str, top_module: str) -> Dict[str, 
         if value not in (None, 0):
             return {"status": "fail", "note": f"final {key} violation count is {value}"}
 
-    route_drc = _find_artifact_file(run_dir, "orfs_reports", "5_route_drc.rpt")
-    if route_drc:
-        try:
-            with open(route_drc, "r", encoding="utf-8", errors="ignore") as f:
-                if f.read().strip():
-                    return {"status": "fail", "note": "final route DRC report is not empty"}
-        except Exception:
-            return {"status": "fail", "note": "final route DRC report could not be read"}
+    route_drc = _route_drc_guardrail(run_dir)
+    if route_drc["status"] == "fail":
+        return route_drc
 
     report_json = _find_artifact_file(run_dir, "orfs_logs", "6_report.json")
     if report_json:
@@ -2333,6 +2350,12 @@ def _signoff_guardrail(run_dir: str, top_module: str, docker_result: Dict[str, A
 
     if artifacts["netlists"] == 0:
         return {"status": "fail", "note": "No netlist artifact found"}
+
+    # A zero exit does not mean the router finished clean, so its report is
+    # read here too, not only when recovering from a nonzero exit.
+    route_drc = _route_drc_guardrail(run_dir)
+    if route_drc["status"] == "fail":
+        return route_drc
 
     if recovered:
         return {"status": "pass", "note": "ORFS command returned nonzero, but final artifacts and reports are clean"}
@@ -4047,13 +4070,16 @@ def _ensure_current_summary_metrics(run_dir: str, meta: Dict[str, Any]) -> bool:
 
 
 def _auto_checks_for_read(run_dir: str, meta: Dict[str, Any]) -> Dict[str, Any]:
-    """The persisted auto_checks, with the timing term filled in read-side.
+    """The persisted auto_checks, corrected read-side from evidence on disk.
 
     Runs finalized before Wave C carry no ``timing`` key at all, and B3's rule
     is that the term is never ABSENT for a run that has timing evidence on
     disk. Derived here from that same evidence rather than written back: the
     stored dict is what that run's finalizer actually recorded, and the honest
     place to correct the omission is the answer, not the history.
+
+    Same for a stored signoff ``pass``: older finalizers never read the route
+    DRC report after a zero exit, so a report listing violations overrides it.
     """
     checks = dict(meta.get("auto_checks") or {})
     for name in _FINAL_OK_CHECKS:
@@ -4064,6 +4090,8 @@ def _auto_checks_for_read(run_dir: str, meta: Dict[str, Any]) -> Dict[str, Any]:
             if meta.get("status") in _TERMINAL_SYNTH_STATES
             else "skip"
         )
+    if checks["signoff"] == "pass" and _route_drc_guardrail(run_dir)["status"] == "fail":
+        checks["signoff"] = "fail"
     return checks
 
 
