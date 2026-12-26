@@ -249,11 +249,12 @@ needs before any session exists.
 - `cocotb_tool` - Run a cocotb (Python) testbench in the pinned simulator container
 - `sby_tool` - Formal verification (SymbiYosys: bounded model check or proof)
 
-### Synthesis Tools (6 tools)
+### Synthesis Tools
 - `start_synthesis` - start the OpenROAD flow (async; poll with `get_synthesis_status`, which can also block briefly with `wait_sec`)
 - `get_synthesis_status` - status for a run, optionally waiting for it
 - `get_synthesis_metrics` - extract PPA metrics
 - `read_stage_report` - one physical-design stage: the parse, or the artifact
+- `cancel_synthesis` - stop a queued or running run (local Docker; a queued run can be cancelled on any backend)
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
 - `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
 - `search_logs_tool` - Search synthesis logs

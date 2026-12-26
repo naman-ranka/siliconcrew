@@ -13,10 +13,13 @@ from src.tools import synthesis_manager as sm
 def _dispatch(monkeypatch, ws, **kw):
     held = {}
 
-    def fake_submit(reservation, fn, workspace, run_dir, args):
+    def fake_submit(reservation, fn, workspace, run_dir, args, **_lane):
         held.update(fn=fn, workspace=workspace, run_dir=run_dir, args=args)
 
         class F:
+            def running(self):
+                return False
+
             def done(self):
                 return False
         return F()

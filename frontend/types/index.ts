@@ -514,6 +514,8 @@ export interface RunSummary {
   currentStage?: string | null;
   /** One-line failure/summary reason from the run's auto-checks. */
   checkNotes?: string | null;
+  /** Synth only: stopped by request. Its "failed" status is not about the design. */
+  cancelled?: boolean;
   /** Synth only: the checks (timing, signoff) that made a COMPLETED flow a
    *  failed run. Empty/absent for a passing run or a flow that crashed. */
   failedChecks?: string[];

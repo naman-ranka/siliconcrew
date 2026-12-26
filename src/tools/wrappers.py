@@ -10,6 +10,7 @@ from src.tools.read_waveform import read_waveform
 from src.tools.run_cocotb import run_cocotb
 from src.tools.synthesis_manager import (
     start_synthesis_job,
+    cancel_synthesis_job,
     retry_pd_job,
     get_synthesis_status as collect_synthesis_status,
     get_synthesis_metrics as collect_synthesis_metrics,
@@ -571,6 +572,10 @@ def start_synthesis(
     Starts an ORFS run and returns immediately with `run_id` — the one durable
     handle for it. Poll get_synthesis_status until status is completed or failed
     (a full flow is typically 8-40 minutes), then read get_synthesis_metrics.
+    Only a few runs execute at once: `queue_position` (1 = next) says when this
+    one is waiting behind others, and cancel_synthesis drops one you no longer
+    need. A run bounded at max_stage 'synth' never waits behind full layouts on
+    a self-hosted install.
 
     Args:
         verilog_files: RTL to synthesize. Do not include the testbench.
@@ -718,6 +723,24 @@ def retry_pd(
     )
     return json.dumps(result, indent=2)
 
+
+@tool(parse_docstring=True)
+@policy(category="synthesis", protected=True, mutates=True, async_job=False,
+        surfaces=ALL_SURFACES, requires_session=True)
+def cancel_synthesis(run_id: str) -> str:
+    """
+    Cancels a queued or running synthesis run (from start_synthesis or
+    retry_pd), freeing its slot for the next one. Use it when the RTL or a knob
+    has changed and the result is no longer wanted. The run ends as status
+    "failed" with `cancelled: true`; files it already produced stay. A run that
+    has already ended is left as it is. Not undoable: rerun to get the result.
+
+    Args:
+        run_id: The run to cancel, e.g. 'synth_0003'.
+    """
+    return json.dumps(cancel_synthesis_job(get_workspace_path(), run_id), indent=2)
+
+
 # Bounded means bounded even for a creative caller (plan round-2 #6).
 WAIT_MAX_WAIT_SEC = 120
 
@@ -771,7 +794,8 @@ def get_synthesis_status(run_id: str, wait_sec: int = 0, poll_interval_sec: int 
     """
     Full status for a synthesis run by its run_id: status, current stage,
     per-stage table + history, last log lines, artifacts found, best-effort
-    metrics, and poll_after_sec guidance. Self-healing: a run whose worker died
+    metrics, and poll_after_sec guidance. A queued run also carries
+    `queue_position` (1 = next to start). Self-healing: a run whose worker died
     is reconciled from on-disk evidence (completed from artifacts, or failed
     once past its timeout ceiling) instead of reading "running" forever.
     With wait_sec > 0 it becomes the one blocking call in the system: a bounded
@@ -2454,6 +2478,7 @@ CORE_TOOLS = [
     # Synthesis & Analysis
     start_synthesis,
     retry_pd,
+    cancel_synthesis,
     get_synthesis_status,
     get_synthesis_metrics,
     read_stage_report,

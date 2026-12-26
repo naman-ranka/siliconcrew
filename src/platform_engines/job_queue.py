@@ -88,6 +88,11 @@ class ContextUserExecutor:
     def __init__(self, queue: PerUserJobQueue):
         self._queue = queue
 
+    @property
+    def slots(self) -> int:
+        """How many of one user's jobs run at once (queue-position arithmetic)."""
+        return self._queue._per_user_limit
+
     def submit(self, fn: Callable[..., Any], *args, **kwargs) -> Future:
         return self._queue.submit(self._current_user(), fn, *args, **kwargs)
 

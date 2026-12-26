@@ -27,10 +27,10 @@ from src.platform_engines.orfs_runner import (
 def test_local_runner_maps_docker_result_and_passes_args():
     calls = {}
 
-    def fake_docker(command, image, cwd, workspace_path, volumes, timeout):
+    def fake_docker(command, image, cwd, workspace_path, volumes, timeout, name):
         calls.update(
             command=command, image=image, cwd=cwd,
-            workspace_path=workspace_path, volumes=volumes, timeout=timeout,
+            workspace_path=workspace_path, volumes=volumes, timeout=timeout, name=name,
         )
         return {"success": True, "stdout": "ok", "stderr": "", "command": "docker run ..."}
 
@@ -52,6 +52,9 @@ def test_local_runner_maps_docker_result_and_passes_args():
     assert calls["timeout"] == 1800
     assert calls["volumes"] == req.volumes
     assert calls["command"] == req.command
+    # Named, and findable again from the run directory alone (cancel, timeout).
+    assert calls["name"] == LocalDockerOrfsRunner._container_name("/runs/synth_0001")
+    assert calls["name"] != LocalDockerOrfsRunner._container_name("/other/synth_0001")
 
 
 def test_local_runner_maps_failure():

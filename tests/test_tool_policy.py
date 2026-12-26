@@ -201,6 +201,7 @@ EXPECTED_TOOL_ACTIONS = {
     # category "synthesis" -> SYNTHESIZE
     "start_synthesis": "synthesize",
     "retry_pd": "synthesize",
+    "cancel_synthesis": "synthesize",
     "get_synthesis_status": "synthesize",
     "get_synthesis_metrics": "synthesize",
     "read_stage_report": "synthesize",
