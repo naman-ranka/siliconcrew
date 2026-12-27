@@ -219,3 +219,70 @@ def test_plugin_and_record_checks_render_by_their_own_ids(tmp_path):
                                verdict="pass", detail="properties proven")])
     row = _row(design_report(ws), "sby.formal", "fifo.sby")
     assert row["verdict"] == "pass" and row["kind"] == "formal"
+
+
+# --- a check of an older layout does not speak for a newer one -------------
+
+def _gate_sim(ws, sim_id, synth_id, minutes, passed=True):
+    seed.seed_sim(ws, sim_id, mode="post_synth", passed=passed, created_at=seed.iso(minutes),
+                  inputs=["tb/demo_tb.v"], extra={"resolvedRunId": synth_id})
+
+
+def _two_layouts(ws, **second):
+    seed.seed_design(ws)
+    seed.seed_synth(ws, "synth_0001", finished_at=seed.iso(0), inputs=["rtl/demo.v"])
+    _gate_sim(ws, "sim_0001", "synth_0001", 5)
+    before = _row(design_report(ws), "sim.gate", "demo_tb")
+    assert (before["verdict"], before["freshness"]) == ("pass", "current")
+    seed.seed_synth(ws, "synth_0002", finished_at=seed.iso(30), inputs=["rtl/demo.v"], **second)
+
+
+def test_a_gate_sim_of_an_older_layout_is_stale_once_a_newer_one_finishes(tmp_path):
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    row = _row(design_report(ws), "sim.gate", "demo_tb")
+    assert row["verdict"] == "pass" and row["freshness"] == "stale"
+    assert "synth_0001" in row["freshness_reason"] and "synth_0002" in row["freshness_reason"]
+
+
+def test_a_layout_check_record_follows_the_same_rule(tmp_path):
+    from src.reports.model import Inputs, Result
+    from src.reports.record import emit_record
+
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    for rid, parent in (("drc-1", "synth_0001"), ("drc-2", "synth_0002")):
+        emit_record(ws, Result(id=rid, kind="drc", tool="layout-check", status="passed", parent_id=parent,
+                               finished_at=seed.iso(40), inputs=Inputs(files=[]),
+                               checks=[Check(id="drc", label="DRC", verdict="pass")]))
+        row = _row(design_report(ws), "drc")
+        assert (row["run_id"], row["freshness"]) == (rid, "stale" if rid == "drc-1" else "current")
+
+
+def test_rechecking_an_older_layout_later_does_not_replace_the_newest_layouts_check(tmp_path):
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    _gate_sim(ws, "sim_0002", "synth_0002", 35, passed=False)
+    _gate_sim(ws, "sim_0003", "synth_0001", 60)
+    row = _row(design_report(ws), "sim.gate", "demo_tb")
+    assert (row["run_id"], row["verdict"], row["freshness"]) == ("sim_0002", "fail", "current")
+    assert any(e.startswith("sim_0003: pass") for e in row["earlier"])
+
+
+@pytest.mark.parametrize("second", [
+    {"finish": None, "meta": {"max_stage": "place"}},   # stopped before a layout
+    {"finish": None, "status": "failed"},               # died before a layout
+    {"top": "other_block"},                             # a layout of something else
+])
+def test_a_newer_run_without_a_layout_of_this_top_changes_nothing(tmp_path, second):
+    ws = str(tmp_path)
+    _two_layouts(ws, **second)
+    assert _row(design_report(ws), "sim.gate", "demo_tb")["freshness"] == "current"
+
+
+def test_a_layout_of_another_top_does_not_revive_a_superseded_check(tmp_path):
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    seed.seed_synth(ws, "synth_0003", finished_at=seed.iso(60), top="other_block", inputs=["rtl/demo.v"])
+    row = _row(design_report(ws), "sim.gate", "demo_tb")
+    assert row["freshness"] == "stale" and "synth_0002" in row["freshness_reason"]
