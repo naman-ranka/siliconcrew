@@ -235,6 +235,21 @@ def test_a_shape_off_the_manufacturing_grid_is_a_violation(run, monkeypatch):
     assert _call("run_drc", ws)["verdict"] == "pass"
 
 
+def test_off_grid_shapes_count_only_in_cells_the_design_places(run, monkeypatch):
+    ws, _, base = run
+    off = SHAPE.replace(struct.pack(">2i", 0, 0), struct.pack(">2i", 3, 0))
+    path = os.path.join(base, "6_final.gds")
+    place = _place(CELL, 10000, 20000) + _place(TAP, 0, 0)
+    _use(monkeypatch, drc=_drc_log())
+    cells = {CELL: SHAPE, TAP: SHAPE, "outer": _place("inner", 0, 0), "inner": off}
+    open(path, "wb").write(_gds({**cells, "demo": place}))
+    assert _call("run_drc", ws)["verdict"] == "pass"
+    # Placed two levels down, the same shape is part of the chip.
+    open(path, "wb").write(_gds({**cells, "demo": place + _place("outer", 0, 0)}))
+    out = _call("run_drc", ws)
+    assert out["verdict"] == "fail" and out["violations"] == 1
+
+
 def test_magics_warnings_reach_the_record(run, monkeypatch):
     ws, _, _ = run
     _use(monkeypatch, drc={"stdout": _drc_log(), "timed_out": False, "stderr": (

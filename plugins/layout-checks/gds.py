@@ -13,7 +13,7 @@ import re
 import struct
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Set, Tuple
 
 # Record types (GDSII stream format).
 _UNITS, _ENDLIB, _BGNSTR, _STRNAME = 0x03, 0x04, 0x05, 0x06
@@ -52,7 +52,7 @@ class Placement:
 class Layout:
     has_shapes: Dict[str, bool] = field(default_factory=dict)   # structure -> own shapes?
     placements: Dict[str, List[Placement]] = field(default_factory=dict)  # in the top only
-    # structure -> a corner (microns, in that structure) of each shape off the grid
+    # structure in use -> a corner (microns, in that structure) of each shape off the grid
     off_grid: Dict[str, List[Tuple[float, float]]] = field(default_factory=dict)
 
 
@@ -73,6 +73,7 @@ def read_layout(path: str, top: str) -> Layout:
     with open(path, "rb") as f:
         buf = f.read()
     out = Layout()
+    uses: Dict[str, Set[str]] = {}
     pos, end, ended = 0, len(buf), False
     um, grid = 0.001, GRID_NM
     struct_name = ""
@@ -101,6 +102,8 @@ def read_layout(path: str, top: str) -> Layout:
             kind, width = rec, 0
             sname, xy, cols, rows, angle, mirrored = "", (), 1, 1, 0, False
         elif rec == _ENDEL:
+            if kind in (_SREF, _AREF):
+                uses.setdefault(struct_name, set()).add(sname)
             if kind in (_SREF, _AREF) and struct_name == top:
                 if angle not in (0, 90, 180, 270):
                     raise LayoutError(f"{sname} is placed at {angle} degrees")
@@ -135,6 +138,14 @@ def read_layout(path: str, top: str) -> Layout:
         raise LayoutError("the GDS file is cut short (it has no end-of-library record)")
     if top not in out.has_shapes:
         raise LayoutError(f"the GDS file has no cell named '{top}'")
+    # A cell the file carries but the design never places is not made.
+    used, todo = set(), [top]
+    while todo:
+        name = todo.pop()
+        if name not in used:
+            used.add(name)
+            todo.extend(uses.get(name, ()))
+    out.off_grid = {name: places for name, places in out.off_grid.items() if name in used}
     return out
 
 
