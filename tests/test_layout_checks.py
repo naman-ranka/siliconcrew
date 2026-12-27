@@ -405,10 +405,23 @@ def test_a_long_check_answers_running_then_can_be_waited_for(run, monkeypatch):
     assert _call("run_drc", ws)["id"] == "synth_0001.drc_0002"
 
 
-def test_a_live_check_is_live_by_any_spelling_of_the_workspace(run, tmp_path_factory):
-    ws, run_dir, _ = run
+def _link(ws, tmp_path_factory):
     link = str(tmp_path_factory.mktemp("other") / "ws")
     os.symlink(ws, link)
+    return link
+
+
+def test_a_symlinked_workspace_still_gives_the_container_paths_it_has(run, monkeypatch, tmp_path_factory):
+    ws, _, _ = run
+    t = _lvs(monkeypatch)
+    assert _call("run_lvs", _link(ws, tmp_path_factory))["verdict"] == "pass"
+    paths = [v for _, _, _, env in t.calls for v in env.values() if "/" in v]
+    assert paths and all(p.startswith(("/workspace/", "/opt/pdk/")) and ".." not in p for p in paths)
+
+
+def test_a_live_check_is_live_by_any_spelling_of_the_workspace(run, tmp_path_factory):
+    ws, run_dir, _ = run
+    link = _link(ws, tmp_path_factory)
     gate = threading.Event()
     rid = _start(ws, run_dir, lambda d: (gate.wait(20), {"status": "completed", "verdict": "pass"})[1])
     seen = [records.status(p, rid)["status"] for p in (link, ws + "/", ws)]

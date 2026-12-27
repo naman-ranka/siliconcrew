@@ -37,7 +37,8 @@ TERMINAL = ("completed", "error")
 _ID_RE = re.compile(r"^(synth_\d+)\.((drc|lvs)_\d+)$")
 _DIR_RE = {k: re.compile(rf"^{k}_\d+$") for k in KINDS}
 
-# Checks running in this process, by record file. Threads, not a pool: a pool's
+# Checks running in this process, by resolved record path: a workspace reached
+# by another spelling of its path must find the same check. Threads, not a pool: a pool's
 # workers hold up server shutdown until a check that may take an hour is done.
 _LIVE: Dict[str, threading.Thread] = {}
 _LOCK = threading.Lock()
@@ -55,9 +56,7 @@ def is_run_id(run_id: str) -> bool:
 
 
 def _file(run_dir: str, kind: str, name: str) -> str:
-    # Resolved, because it is also the key a live check is known by: a workspace
-    # reached by another spelling of its path must find the same check.
-    return os.path.join(os.path.realpath(run_dir), kind, name, f"{kind}.json")
+    return os.path.join(run_dir, kind, name, f"{kind}.json")
 
 
 def _now() -> str:
@@ -93,7 +92,7 @@ def _store(path: str, record: Dict[str, Any]) -> None:
 def _lost(path: str, rec: Dict[str, Any]) -> bool:
     """Is the worker of this unfinished record gone?"""
     with _LOCK:
-        if path in _LIVE:
+        if os.path.realpath(path) in _LIVE:
             return False
     pid = rec.get("pid")
     if rec.get("host") == socket.gethostname() and isinstance(pid, int):
@@ -179,7 +178,7 @@ def start(workspace: str, run_dir: str, kind: str, facts: Dict[str, Any],
         _store(path, rec)
         thread = threading.Thread(target=_work, args=(workspace, path, rec, work),
                                   name=rec["id"], daemon=True)
-        _LIVE[path] = thread
+        _LIVE[os.path.realpath(path)] = thread
     thread.start()
     return rec["id"]
 
@@ -205,7 +204,7 @@ def _work(workspace: str, path: str, rec: Dict[str, Any],
         _announce(workspace, rec)
     finally:
         with _LOCK:
-            _LIVE.pop(path, None)
+            _LIVE.pop(os.path.realpath(path), None)
 
 
 def _announce(workspace: str, rec: Dict[str, Any]) -> None:
