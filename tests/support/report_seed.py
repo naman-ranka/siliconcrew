@@ -182,3 +182,14 @@ def tree(ws: str) -> Dict[str, bytes]:
             with open(p, "rb") as f:
                 out[os.path.relpath(p, ws)] = f.read()
     return out
+
+
+def seed_layout_check(ws: str, synth_run_id: str, kind: str = "drc", verdict: str = "pass", *,
+                      minutes: float = 0.0, **extra) -> str:
+    """A finished DRC or LVS record under a synthesis run. Returns its id."""
+    name = f"{kind}_0001"
+    rec = {"id": f"{synth_run_id}.{name}", "kind": kind, "run_id": synth_run_id, "platform": "sky130hd",
+           "top": "demo", "status": "completed", "verdict": verdict,
+           "started_at": iso(minutes), "finished_at": iso(minutes), **extra}
+    write(os.path.join(ws, "synth_runs", synth_run_id, kind, name, f"{kind}.json"), json.dumps(rec))
+    return rec["id"]

@@ -20,7 +20,10 @@ before launching another synthesis run.
    (per-layer usage/overflow/wirelength), and `route` (DRC counts).
 4. `get_synthesis_metrics` — signed worst slack and PPA (never trust clamped
    `report_wns = 0`).
-5. `search_logs_tool` — last, for PDN errors or raw ORFS warnings not in the
+5. `run_drc` and `run_lvs` — for a run that finished, on sky130hd or gf180:
+   an independent check of the final layout. The flow's own route DRC covers
+   only what the router drew; power-grid spacing, shorts and opens show here.
+6. `search_logs_tool` — last, for PDN errors or raw ORFS warnings not in the
    structured readers.
 
 ## Classify the failure

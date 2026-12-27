@@ -5,6 +5,7 @@ import time
 from typing import Any, Literal, Optional
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
+from src.tools import layout_records
 from src.tools.run_linter import files_compiled, run_linter
 from src.tools.read_waveform import read_waveform
 from src.tools.run_cocotb import resolve_cocotb_timeout, run_cocotb
@@ -804,8 +805,9 @@ def get_synthesis_status(run_id: str, wait_sec: int = 0, poll_interval_sec: int 
     economy for an agent — one call instead of ten — not a different answer.
 
     Args:
-        run_id: Run to report on, from start_synthesis or retry_pd. Required —
-            this reader has no "latest" fallback.
+        run_id: Run to report on, from start_synthesis or retry_pd, or a
+            layout check's id (synth_0001.drc_0001). Required — this reader
+            has no "latest" fallback.
         wait_sec: Seconds to block waiting for a terminal status. 0 (the
             default) answers immediately with the current state. Capped at 120,
             and forced to 0 on the web UI's own /invoke path, which never
@@ -815,6 +817,8 @@ def get_synthesis_status(run_id: str, wait_sec: int = 0, poll_interval_sec: int 
             wait_sec is 0.
     """
     workspace = get_workspace_path()
+    if layout_records.split_id(run_id):
+        return json.dumps(layout_records.status(workspace, run_id, wait_sec), indent=2)
     if wait_sec and int(wait_sec) > 0:
         result = _wait_for_synthesis_job(workspace, run_id, wait_sec, poll_interval_sec)
     else:

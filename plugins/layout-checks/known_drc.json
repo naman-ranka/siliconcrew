@@ -1,0 +1,33 @@
+{
+ "platforms": {
+  "gf180": {
+   "MV N-Diffusion overlap of contact < 0.065um (CO.4)": {
+    "gf180mcu_fd_sc_mcu9t5v0__addf_2": [[16.265, 0.91, 16.285, 0.93]],
+    "gf180mcu_fd_sc_mcu9t5v0__icgtp_1": [[13.26, 0.73, 13.28, 0.75]],
+    "gf180mcu_fd_sc_mcu9t5v0__invz_3": [[6.29, 0.39, 6.315, 0.405], [6.495, 0.39, 6.52, 0.405]],
+    "gf180mcu_fd_sc_mcu9t5v0__sdffsnq_2": [[5.75, 0.505, 5.775, 0.52]]
+   },
+   "MV P-Diffusion overlap of contact < 0.065um (CO.4)": {
+    "gf180mcu_fd_sc_mcu9t5v0__sdffsnq_1": [[21.195, 4.365, 21.215, 4.385]]
+   },
+   "Poly overlap of contact < 0.065um (CO.3)": {
+    "gf180mcu_fd_sc_mcu9t5v0__dffnrsnq_2": [[14.095, 0.885, 14.11, 0.91]],
+    "gf180mcu_fd_sc_mcu9t5v0__dffnrsnq_4": [[14.17, 0.885, 14.185, 0.91]],
+    "gf180mcu_fd_sc_mcu9t5v0__dffrnq_4": [[14.83, 2.47, 14.85, 2.49]],
+    "gf180mcu_fd_sc_mcu9t5v0__dffrsnq_1": [[14.825, 2.525, 14.84, 2.55]],
+    "gf180mcu_fd_sc_mcu9t5v0__mux4_4": [[3.655, 1.935, 3.67, 1.96]],
+    "gf180mcu_fd_sc_mcu9t5v0__sdffq_1": [[1.79, 2.235, 1.805, 2.26]],
+    "gf180mcu_fd_sc_mcu9t5v0__sdffrsnq_2": [[19.81, 2.285, 19.835, 2.3]],
+    "gf180mcu_fd_sc_mcu9t5v0__xnor3_4": [[3.005, 2.8, 3.025, 2.82]]
+   }
+  },
+  "sky130hd": {
+   "poly overlap of poly contact < 0.08um in one direction (licon.8a)": {
+    "sky130_fd_sc_hd__a2111oi_0": [[1.975, 1.15, 1.985, 1.23]],
+    "sky130_fd_sc_hd__buf_16": [[9.365, 1.165, 9.375, 1.245], [9.365, 1.075, 9.375, 1.155]],
+    "sky130_fd_sc_hd__clkdlybuf4s15_1": [[0.55, 1.075, 0.56, 1.155], [3.245, 1.075, 3.255, 1.155]],
+    "sky130_fd_sc_hd__clkdlybuf4s18_1": [[3.245, 1.075, 3.255, 1.155]]
+   }
+  }
+ }
+}

@@ -104,6 +104,14 @@ describe("artifactKeyForToolCall — synth family → report:<runId>", () => {
     expect(artifactKeyForToolCall("start_synthesis", {}, "queue full")).toBeNull();
     expect(artifactKeyForToolCall("get_synthesis_metrics", { run_id: null })).toBeNull();
   });
+
+  it("a DRC or LVS opens its own report, not the synthesis run's", () => {
+    const reply = '{ "id": "synth_0001.drc_0002", "run_id": "synth_0001", "status": "completed" }';
+    expect(artifactKeyForToolCall("run_drc", { run_id: "synth_0001" }, reply)).toBe(
+      "report:synth_0001.drc_0002"
+    );
+    expect(artifactKeyForToolCall("run_lvs", {}, '{ "status": "error" }')).toBeNull();
+  });
 });
 
 describe("artifactKeyForToolCall — schematic_tool → schematic:<svg>", () => {

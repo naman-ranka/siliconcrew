@@ -371,7 +371,7 @@ export interface DesignReport {
     files_changed_at: string | null;
   };
   checks: DesignReportCheckRow[];
-  not_run: { id: string; label: string }[];
+  not_run: { id: string; label: string; reason?: string }[];
   in_flight: RecordBrief[];
   spec: DesignReportSpecRow[];
   metrics: {

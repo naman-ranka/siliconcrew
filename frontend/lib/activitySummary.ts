@@ -21,6 +21,8 @@ export const ACTIVITY_NOUNS: Readonly<Record<string, string>> = {
   run_simulation: "Simulation",
   start_synthesis: "Synthesis",
   retry_pd: "P&R retry",
+  run_drc: "DRC",
+  run_lvs: "LVS",
   write_spec: "Spec",
 };
 

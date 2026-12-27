@@ -246,17 +246,25 @@ def test_a_gate_sim_of_an_older_layout_is_stale_once_a_newer_one_finishes(tmp_pa
 
 
 def test_a_layout_check_record_follows_the_same_rule(tmp_path):
+    ws = str(tmp_path)
+    _two_layouts(ws)
+    for parent, state in (("synth_0001", "stale"), ("synth_0002", "current")):
+        rid = seed.seed_layout_check(ws, parent, minutes=40)
+        row = _row(design_report(ws), "drc")
+        assert (row["run_id"], row["freshness"]) == (rid, state)
+
+
+def test_the_event_log_cannot_speak_for_a_layout_check(tmp_path):
     from src.reports.model import Inputs, Result
     from src.reports.record import emit_record
 
     ws = str(tmp_path)
     _two_layouts(ws)
-    for rid, parent in (("drc-1", "synth_0001"), ("drc-2", "synth_0002")):
-        emit_record(ws, Result(id=rid, kind="drc", tool="layout-check", status="passed", parent_id=parent,
+    for rid, kind in (("drc-1", "drc"), ("synth_0002.lvs_0001", "plugin")):
+        emit_record(ws, Result(id=rid, kind=kind, tool="x", status="passed", parent_id="synth_0002",
                                finished_at=seed.iso(40), inputs=Inputs(files=[]),
-                               checks=[Check(id="drc", label="DRC", verdict="pass")]))
-        row = _row(design_report(ws), "drc")
-        assert (row["run_id"], row["freshness"]) == (rid, "stale" if rid == "drc-1" else "current")
+                               checks=[Check(id=c, label=c, verdict="pass") for c in ("drc", "lvs")]))
+    assert {"drc", "lvs"} <= {n["id"] for n in design_report(ws)["not_run"]}
 
 
 def test_rechecking_an_older_layout_later_does_not_replace_the_newest_layouts_check(tmp_path):

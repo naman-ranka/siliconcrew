@@ -1,0 +1,21 @@
+# Magic DRC and Netgen LVS — a bundled SiliconCrew plugin.
+# Format: docs/PLUGINS.md. Validate: python -m src.plugins validate plugins/layout-checks
+schema_version: 1
+name: layout-checks
+version: 1.0.0
+description: >-
+  Checks a finished layout with tools independent of the flow that drew it:
+  design rules with Magic, layout against netlist with Magic and Netgen.
+license: Apache-2.0
+homepage: https://github.com/naman-ranka/siliconcrew/tree/main/plugins/layout-checks
+upstream:
+  name: Magic and Netgen
+  url: https://github.com/RTimothyEdwards/magic
+  license: MIT-style (Magic), GPL-1.0 (Netgen)
+enabled_by_default: true
+runtime:
+  image: siliconcrew-layout-checks:latest
+  dockerfile: Dockerfile
+tools:
+  - tools:run_drc
+  - tools:run_lvs

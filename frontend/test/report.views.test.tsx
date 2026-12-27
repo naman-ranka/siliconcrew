@@ -107,6 +107,13 @@ describe("DesignReportView", () => {
     expect(screen.getByText(/newer run exists · lint-aaaa1111: no verdict/)).toBeInTheDocument();
   });
 
+  it("says why a check that cannot run on this platform has not run", () => {
+    const r = clone(DESIGN_REPORT);
+    r.not_run.push({ id: "lvs", label: "LVS (Netgen)", reason: "not available for asap7" });
+    renderDesign(r);
+    expect(screen.getByTestId("report-notrun-lvs")).toHaveTextContent("not run · not available for asap7");
+  });
+
   it("clicking a run id opens that record's report tab", () => {
     renderDesign(clone(DESIGN_REPORT));
     fireEvent.click(within(screen.getByTestId("report-check-sim.rtl")).getByRole("button", { name: "sim_0001" }));

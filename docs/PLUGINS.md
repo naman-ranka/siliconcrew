@@ -7,8 +7,8 @@ OpenSTA, Verible or Magic should be as easy as adding an MCP server to Claude
 Code — and once added, the tool behaves exactly like a built-in one.
 
 - **Bundled** plugins live in [`plugins/`](../plugins) and ship with
-  SiliconCrew: `sby` (SymbiYosys formal), `xls` (Google XLS HLS), and
-  `yosys-stat` (a 30-line declarative example, off by default).
+  SiliconCrew: `sby` (SymbiYosys formal), `layout-checks` (Magic DRC and
+  Netgen LVS), `xls` (Google XLS HLS), and `yosys-stat` (a 30-line declarative example, off by default).
 - **User** plugins live in `$SILICONCREW_PLUGINS_DIR`
   (default `~/.siliconcrew/plugins`) and are **off until enabled**.
 

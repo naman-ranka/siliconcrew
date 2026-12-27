@@ -271,6 +271,10 @@ docker pull openroad/orfs:latest
 # Formal verification (sby_tool — the bundled `sby` plugin)
 python -m src.plugins build sby
 
+# Layout checks: Magic DRC and Netgen LVS (run_drc, run_lvs — the bundled `layout-checks` plugin)
+# Downloads about 1.5 GB of process files, keeps a 200 MB image.
+python -m src.plugins build layout-checks
+
 # Google XLS HLS (run_xls_flow — the bundled `xls` plugin)
 python -m src.plugins build xls
 
@@ -400,8 +404,8 @@ Sessions are shared across all interfaces — a design started in Claude Desktop
 
 ### Plugins: add any open-source EDA tool
 
-SymbiYosys (`sby_tool`) and Google XLS (`run_xls_flow`) ship as bundled
-**plugins** under `plugins/`. A plugin is a directory with a
+SymbiYosys (`sby_tool`), Magic and Netgen (`run_drc`, `run_lvs`) and Google XLS
+(`run_xls_flow`) ship as bundled **plugins** under `plugins/`. A plugin is a directory with a
 `siliconcrew-plugin.yaml` manifest that contributes tools (in-process Python, a
 declarative wrapper around any CLI, or a proxied MCP server), skills, and the
 image its tools run in. `plugins/yosys-stat` wraps Yosys in about 30 lines of
@@ -495,6 +499,7 @@ counter_4bit:
 │
 ├── plugins/                        # Bundled plugins (docs/PLUGINS.md)
 │   ├── sby/                        # SymbiYosys formal: sby_tool, engine, Dockerfile
+│   ├── layout-checks/              # Magic DRC and Netgen LVS: run_drc, run_lvs, engine, Dockerfile
 │   ├── xls/                        # Google XLS HLS: run_xls_flow, engine, Dockerfile, skill
 │   └── yosys-stat/                 # Declarative example: Yosys `stat` in YAML (off by default)
 │

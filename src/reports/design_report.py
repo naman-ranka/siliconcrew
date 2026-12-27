@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.reports import adapters, inputs as inputs_mod, record as record_mod
 from src.reports.model import Check, Result
+from src.tools import layout_records
 
 # Rows shown as "not run" before anything has produced them. Everything else
 # appears once it has run. (label, id)
@@ -21,6 +22,8 @@ CORE_CHECKS: List[Tuple[str, str]] = [
     ("sim.rtl", "RTL sim"),
     ("timing", "Timing"),
     ("signoff", "Signoff"),
+    ("drc", layout_records.LABELS["drc"]),
+    ("lvs", layout_records.LABELS["lvs"]),
     ("sim.gate", "Gate sim"),
 ]
 _REAL = ("pass", "fail", "warn")
@@ -43,8 +46,8 @@ def _when(r: Result) -> datetime:
 
 
 def collect_results(workspace: str, detail_id: Optional[str] = None) -> List[Result]:
-    """Every result in the workspace: synthesis, simulation and STA runs
-    (adapted) plus event-backed records. Unreadable runs are skipped."""
+    """Every result in the workspace: synthesis, simulation, STA and layout
+    check runs (adapted) plus event-backed records. Unreadable runs are skipped."""
     from src.tools.sim_manager import list_sim_runs
     from src.tools.synthesis_manager import list_synthesis_runs
 
@@ -60,7 +63,13 @@ def collect_results(workspace: str, detail_id: Optional[str] = None) -> List[Res
         if r is None:
             continue
         out.append(r)
-        for sta_id in adapters.list_sta_ids(os.path.join(workspace, "synth_runs", run_id)):
+        run_dir = os.path.join(workspace, "synth_runs", run_id)
+        for kind in layout_records.KINDS:
+            for rec in layout_records.list_records(run_dir, kind):
+                check = adapters.layout_check_result(workspace, rec)
+                if check is not None:
+                    out.append(check)
+        for sta_id in adapters.list_sta_ids(run_dir):
             sta = adapters.sta_result(workspace, run_id, sta_id)
             if sta is not None:
                 out.append(sta)
@@ -339,19 +348,20 @@ class ReportState:
 
     def lineage(self, rid: str) -> set:
         """Runs that describe the same netlist as ``rid``: a synthesis run, its
-        STA re-times and its parent (for an STA: its synthesis run, that run's
-        other re-times, and that run's parent)."""
+        STA re-times and layout checks, and its parent (for one of those
+        children: its synthesis run, that run's other children and parent)."""
         r = self.by_id.get(rid)
         if r is None:
             return {rid}
-        base = r.parent_id if r.kind == "sta" and r.parent_id else r.id
+        children = ("sta",) + layout_records.KINDS
+        base = r.parent_id if r.kind in children and r.parent_id else r.id
         out = {rid, base}
         b = self.by_id.get(base)
         if b is not None and b.parent_id:
             out.add(b.parent_id)
         if r.parent_id:
             out.add(r.parent_id)
-        out.update(x.id for x in self.results if x.kind == "sta" and x.parent_id == base)
+        out.update(x.id for x in self.results if x.kind in children and x.parent_id == base)
         return out
 
     def row_holder(self, check_id: str, subject: Optional[str]) -> Optional[str]:
@@ -362,20 +372,29 @@ class ReportState:
         return None
 
 
+def _not_run(check_id: str, label: str, platform: Optional[str]) -> Dict[str, Any]:
+    """A check nothing has done yet, with the reason when it cannot be done."""
+    out: Dict[str, Any] = {"id": check_id, "label": label}
+    if check_id in layout_records.KINDS and platform and platform not in layout_records.PLATFORMS:
+        out["reason"] = f"not available for {platform}"
+    return out
+
+
 def design_report(workspace: str) -> Dict[str, Any]:
     st = ReportState(workspace)
     results, by_id, fresh = st.results, st.by_id, st.fresh
     rows = st.rows
     have = {row["id"] for row in rows}
     metrics = _metrics(results, fresh, by_id)
+    design = _design_info(workspace)
     records = sorted(results, key=_when, reverse=True)
     from src.reports import notes as notes_mod
 
     return {
         "schema_version": 1,
-        "design": _design_info(workspace),
+        "design": design,
         "checks": rows,
-        "not_run": [{"id": cid, "label": label} for cid, label in CORE_CHECKS if cid not in have],
+        "not_run": [_not_run(cid, label, design["platform"]) for cid, label in CORE_CHECKS if cid not in have],
         "in_flight": [_brief(r) for r in results if r.status == "running"],
         "spec": _spec_rows(metrics, by_id),
         "metrics": metrics,
