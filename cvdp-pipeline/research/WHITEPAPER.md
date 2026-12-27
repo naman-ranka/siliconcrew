@@ -6,39 +6,28 @@
 engineering log produced by LLM agents operating under that direction. Compiled from the frozen run
 artifacts; every claim below carries a pointer to its evidence.*
 
-*Version 1.0 — July 2026*
+*Version 1.1 — December 2026 (results from July 2026)*
 
 ---
 
 ## Abstract
 
-We evaluate an agentic RTL-design platform (SiliconCrew: open-source EDA tools — Icarus Verilog,
-Verilator, cocotb, SymbiYosys, Yosys — behind a single MCP tool registry) on NVIDIA's CVDP benchmark
-(92 `no_commercial` agentic problems), and report an honest, reproducible **60/92 (65%) pass@1** on
-claude-sonnet-5 — where "honest" is a methodological claim: every verdict was produced by the hidden
-reference harness in a digest-pinned container, and a permanent leak detector invalidated any run that
-read the hidden harness, the raw dataset, or our own research notes (four distinct leakage vectors were
-found and closed during the campaign; zero contaminated passes are counted).
-
-Beyond the score, the campaign yields three findings we believe generalize to agentic engineering
-systems at large:
-
-1. **Oracle independence predicts outcomes.** In a controlled re-run of historical failures, the
-   *source* of a run's test oracle (spec-derived vs self-derived/loopback) predicted every container
-   verdict (10/10), while verification *effort* predicted nothing.
-2. **The dominant failure mode is a "shared blind spot" (76% of all failures):** the agent misreads an
-   under-specified detail and encodes the same misreading into the RTL *and* its self-authored golden
-   model, testbench, and formal properties — verifying green while wrong.
-3. **Agent self-verification is quantifiably uncalibrated:** precision of a self-reported PASS is
-   ≈66% overall and degrades with difficulty (13% → 32% → 58% false-positive rate on easy → medium →
-   hard). On hard problems, an agent's "verified, done" is worse than a coin flip. Its own tests caught
-   2 of 34 real failures (6% recall).
-
-We additionally document two structural results about improvement levers — instructions lose to
-structure (a "write a golden model first" *prompt* was satisfied in letter and betrayed in spirit;
-re-routing the flow through tools eliminated the pathology), and escalation policies gated on
-self-assessed failure are unreachable by construction — and a benchmark critique with evidence,
-including two problems provably unsolvable without reading the hidden harness.
+When an LLM agent says its hardware design is verified, how often is it right? We evaluate SiliconCrew,
+a platform that gives an agent open-source chip-design tools over the Model Context Protocol, on the 92
+agentic problems in NVIDIA's CVDP v1.0.2 benchmark that need no commercial tools, using claude-sonnet-5
+in July 2026. Every verdict comes from the hidden reference harness in a digest-pinned container, and a
+trace scanner invalidates any run that read the harness, the dataset, or our own notes. The agent passes
+60 of 92 problems (65%, pass@1). Its own claims of success are much less reliable than that score
+suggests. In the initial sweep, 28 of 85 self-reported passes were wrong (33%), rising from 2 of 16 on
+easy problems to 16 of 50 on medium and 10 of 19 on hard. Its own checks flagged only 2 of 30 failing
+designs. We attribute 26 of the sweep's 34 failing verdicts to a shared blind spot: the agent misreads an
+under-specified detail and encodes the same misreading in the RTL and in its own reference model,
+testbench, and formal properties, so its checks pass on a wrong design. In ten earlier runs classified by
+the source of their test oracle, all three with spec-derived expected outputs passed and the other seven
+failed. Prompting the agent to write a reference model first did not stop it from bending tests to fit
+its design; routing verification through a tool that executes the model largely did. Finally, we identify
+two CVDP problems whose hidden tests depend on values or instance names that the provided materials never
+state.
 
 ---
 
@@ -62,7 +51,8 @@ quantified answer to *"when the agent says it verified its design, how often is 
   single number for consumers of agent-written-and-agent-tested code in any domain.
 - **C5.** Two negative results about improvement levers: prompt-encoded process rules vs toolified
   flows (§6.4), and the structural unreachability of self-triggered escalation (§6.5).
-- **C6.** A benchmark critique with evidence, including unsolvable-by-construction problems (§7).
+- **C6.** A benchmark critique with evidence, including two problems whose hidden tests depend on details
+  the provided materials never state (§7).
 
 Everything here is compiled from three primary artifacts in this repository:
 `research/ITERATION_LOG.md` (the chronological engineering log, written by the executing agents under
@@ -73,11 +63,11 @@ human direction), `research/CVDP_FINAL_RESULTS.md` (the final-sweep report), and
 
 ## 2. The benchmark and the task
 
-**CVDP** (NVIDIA's Comprehensive Verilog Design Problems) distributes each problem as one JSONL row:
+**CVDP** (NVIDIA's Comprehensive Verilog Design Problems [1]) distributes each problem as one JSONL row:
 `id`, `categories` (task type + difficulty), `prompt` (the task), `context` (files embedded in the
 JSON — specification documents and, for repair/extension tasks, existing RTL), `patch` (the golden
 solution, keyed by target filename), and `harness` (hidden cocotb tests). We use the 92-problem
-`no_commercial` agentic split (the commercial split requires Cadence `xrun`). Task shapes, empirically
+`no_commercial` agentic split of dataset v1.0.2 [2] (the commercial split requires Cadence `xrun`). Task shapes, empirically
 (final-sweep counts): `cid003` spec→RTL from scratch (34), `cid004` extend a working baseline (25),
 `cid005` integrate provided submodules (22), `cid016` bug-fix (11).
 
@@ -93,10 +83,11 @@ asymmetry.
 ## 3. System under test and per-problem lifecycle
 
 **SiliconCrew** is an open-source platform placing the open digital-design toolchain behind one
-schema-introspected tool registry served over MCP: file ops, manifest, Verilator/Icarus lint,
-Icarus simulation with a strict pass-marker status contract, cocotb (executed in the *grader's*
+schema-introspected tool registry served over MCP [3]: file ops, manifest, Verilator [4]/Icarus [5] lint,
+Icarus simulation with a strict pass-marker status contract, cocotb [6] (executed in the *grader's*
 pinned container, so a local PASS predicts the graded verdict — `src/tools/run_cocotb.py:30`),
-SymbiYosys+z3 formal, and (unused by CVDP grading) the ORFS RTL→GDS flow. For this evaluation the
+SymbiYosys [7] formal on Yosys [8] with z3 [9], and (unused by CVDP grading) the OpenROAD-based [10]
+ORFS RTL→GDS flow. For this evaluation the
 platform ran RTL-simulation-only.
 
 One problem flows through the pipeline as follows
@@ -212,24 +203,28 @@ predicts failure (correlations ≈ 0).
 
 ### 6.1 Oracle independence predicts outcomes (10/10)
 
-In the controlled re-run of historical failures (Iteration 1b), each trace's oracle was classified by
-*source*: **spec-derived** (expected output vectors computed from the spec's rules — worked examples,
+In an early 15-problem batch (Iteration 1b: mostly re-runs of historical failures, plus controls), the ten
+traces with a clear oracle type were classified, after grading, by the oracle's *source*: **spec-derived** (expected output vectors computed from the spec's rules — worked examples,
 rule-encoding functions) vs **self-derived** (loopback encode→decode→compare; re-implementing the same
 algorithm as the checker; checking the DUT against the DUT's own counters). The classification alone
-predicted every container verdict: spec-derived 3/3 PASS, self-derived 0/4 PASS, with the
-diligent-but-ambiguity-blind remainder failing on unstated contracts. Verification *effort* did not
+matched every container verdict: spec-derived 3/3 PASS, self-derived 0/4 PASS, with the
+diligent-but-ambiguity-blind remainder (0/3) failing on unstated contracts. Verification *effort* did not
 separate pass from fail — one failing run did three careful iterations with diagnostic probes and
 still failed, because its oracle was a re-implementation of its own misunderstanding; when its
 testbench and RTL disagreed, it sided with the RTL.
 
-### 6.2 The shared blind spot — 76% of all failures
+### 6.2 The shared blind spot — 26 of 34 failing verdicts
 
-Final-sweep taxonomy of all 34 failures: **26 (76%) are one mechanism.** The agent misreads an
+Taxonomy of the 34 failing verdicts in the initial 58/92 sweep, before the re-runs and re-grade in §4 that
+gave the final 60/92: **26 (76%) are one mechanism.** The agent misreads an
 under-specified detail (cycle-exact latency; an unstated bit order, packing, width, threshold, or
 polarity convention) and encodes the *same* misreading into the RTL and into its self-authored golden
 model, cocotb testbench, and formal properties. All its checks go green; the hidden harness fails it.
-The remainder: 4 infrastructure truncations (our crashes, honestly re-run), 2 unsolvable-by-
-construction (§7), 2 other infra.
+The remainder: 4 infrastructure truncations (our crashes, re-run once; all four failed again and were not
+re-classified), 2 other infrastructure cases (one of them, `event_storing_0001`, was a grading error and
+is a pass), 1 problem that cannot be passed as distributed (`dynamic_equalizer_0008`, §7), and 1 that we
+first labelled unsolvable and have withdrawn from that class without re-classifying it (`swizzler_0005`,
+§7).
 
 The mechanism deserves precise statement: a self-written oracle is independent in *mechanism* (it
 never reads RTL signals) but not in *comprehension* — the same mind read the spec once and wrote both
@@ -239,17 +234,22 @@ encoded in the oracle too.**
 
 ### 6.3 The self-verification gap, quantified
 
-Over 87 scored runs (5 excluded — rate-limited before any self-check ran):
+Over 87 scored runs of the initial sweep (5 excluded — rate-limited before any self-check ran). One
+verdict is corrected here: `event_storing_0001` was first graded FAIL because of a bug in our grader and
+passed on re-grading with no agent involvement, so it moves from false positive to true pass.
 
 | | container PASS | container FAIL |
 |---|---|---|
-| self-GREEN ("verified, done") | 56 | **29 false positives** |
+| self-GREEN ("verified, done") | 57 | **28 false positives** |
 | self-RED | 0 | 2 |
 
-- **Precision of a self-reported PASS ≈ 66%** — the agent's "done, verified" is wrong ~1 in 3.
-- **False-positive rate by difficulty: 13% easy → 32% medium → 58% hard.** On hard problems a
-  self-certified success is worse than a coin flip.
-- **Recall of real failures: 6%** (its own tests caught 2 of 34).
+- **Precision of a self-reported PASS: 57/85 (67%)** — the agent's "done, verified" is wrong 1 time in 3
+  (28/85, 33%; 95% Wilson interval 24–43%).
+- **Share of self-reported passes that were wrong, by difficulty: 2/16 easy (13%) → 16/50 medium (32%) →
+  10/19 hard (53%).** On hard problems a self-certified success was wrong about half the time. The hard
+  tier is small (95% Wilson interval 32–73%), so the trend is better supported than the exact rate.
+- **Recall of real failures: 2 of 30 (7%)** — its own tests flagged two of the 30 scored designs that the
+  container failed.
 - Sharpest single datapoint: one problem self-certified "10/10 cocotb + 6/6 formal proven" and failed
   the grader 0/10.
 
@@ -281,7 +281,7 @@ escalation policy of the form "when your verification keeps failing, do X" is ga
 own failure detection — exactly the broken component. Escalation must be triggered by *external*
 signals (an oracle the agent didn't author, a second agent, locked pre-RTL vectors, or attempt
 counters independent of self-judged success). Relatedly, frontend choice proved prompt-immune: across
-~55+ runs spanning permissive to strongly-directive prompts, agents chose the XLS/DSLX HLS path 0
+~55+ runs spanning permissive to strongly-directive prompts, agents chose the XLS/DSLX [11] HLS path 0
 times, including on the one problem a forced-XLS condition had historically solved.
 
 ### 6.6 Formal verification: adoption is solvable, value is not automatic
@@ -305,22 +305,29 @@ numbers should know:
 
 1. **Leak-prone by construction.** The hidden harness and golden patch travel in the same JSONL row
    as the problem; any evaluation harness that materializes rows naively hands the agent the answer
-   key. We found agents reaching the key through four distinct paths (§4.3) — and agents *do* go
-   looking. Published scores that do not describe leak auditing should be discounted accordingly.
+   key. CVDP's own runner keeps the harness away from the agent [1]; the exposure is for groups that,
+   like us, drive agents with their own tooling. We found agents reaching the key through four distinct
+   paths (§4, rule 3) — and agents *do* go looking. Published scores that do not describe leak auditing should be discounted accordingly.
 2. **It partially grades unstated conventions.** The hidden harness necessarily encodes one
    resolution of each spec ambiguity (an interrupt bit order, FIFO first-word-fall-through semantics
    at simultaneous read/write-while-empty, door-timing semantics). Diligent agents fail on defensible
    alternative readings; several such problems were 0-for-all-attempts across every agent, prompt, and
    era we tried. Part of the "comprehension failure" class is thus a benchmark property
    (under-specification), not purely an agent deficit.
-3. **At least two problems are unsolvable-clean, provably.** In one, the sealed harness checks the
-   RTL against a hard-coded 16-entry noise LUT appearing in no provided document, through a white-box
-   hierarchical probe requiring exact instance names also stated nowhere (we pulled the sealed harness
-   post-hoc to verify: the agent's independently-invented LUT had zero overlap by necessity). In
-   another, a secret constant (`0xA5`) and an undocumented supervisor behavior exist only in the
-   harness. Such problems are passable only by reading the harness — i.e., only by cheating — so the
-   honest ceiling on this split is strictly below 92, and one historically-reported pass on a sibling
-   problem is explained by leakage rather than capability.
+3. **Two problems grade details the agent is never given.** We checked both by searching the prompt and
+   every context file of the v1.0.2 dataset row for what the harness requires. In
+   `dynamic_equalizer_0008`, the harness compares the noise block against a specific 16-entry lookup table
+   and reads it through a white-box hierarchical probe with fixed instance names. The spec gives the
+   table's size but not its contents, and neither the table nor the names appear anywhere in the provided
+   files. The only route to a pass is the harness or a lucky guess of the table, so the honest ceiling on
+   this split is below 92. In `poly_decimator_0001`, all four hidden tests load coefficients through a
+   generate-block label and an instance name that the provided files never state; a numerically correct
+   design with other names fails before any output is compared. That one is passable by guessing two
+   names, but not from the spec. One historically-reported pass on a sibling of the first problem is
+   explained by leakage rather than capability.
+   *Correction:* earlier versions of this report also called `swizzler_0005` unsolvable, citing a secret
+   constant. That was wrong. The constant is the default value of a parameter printed in the problem's
+   prompt, and the problem has been passed in a leak-clean run.
 4. **Single-run variance is material.** A transcription-hazard problem (a DES with 8×64 S-box entries
    where one typo is fatal) passed 1 time in 4 across agents and eras; we estimate ±1–2 problems of
    run-to-run noise on any single sweep and report our number as pass@1 with that error bar.
@@ -331,14 +338,16 @@ numbers should know:
 
 1. **Variance is acknowledged but not tightly measured.** The headline is a single pass@1 sweep;
    intermediate iteration comparisons ride on n=8–15 batches where one flaky problem can swing a
-   conclusion. (Planned: 3× re-runs of a stratified subset for a measured variance figure.)
+   conclusion. A December 2026 re-run of all 92 problems scored 66/92, but with a different model (Opus
+   5.5), a stricter grader for multi-service harnesses, and no agent transcripts to leak-scan, so we do
+   not compare it with the headline or count it as a replication. (Planned: 3× re-runs of a stratified subset for a measured variance figure.)
 2. **Confounded A/B arms.** Mid-campaign, one agent's credits expired; some "cross-agent" comparisons
    therefore mix model change with prompt change. Causal attribution of individual levers is
    engineering-log-grade, not controlled-experiment-grade. Descriptive final-sweep claims (§5, §6.2,
    §6.3) do not depend on those arms.
 3. **Failure classification was performed by LLM subagents** with mechanical spot-checks; several
    subagent over-claims were caught and corrected, but inter-rater agreement was not formally
-   measured. The 76% figure should be read with that caveat (its two dominant flavors were verified
+   measured. The 26-of-34 figure should be read with that caveat (its two dominant flavors were verified
    mechanically against traces).
 4. **Repeated iteration on the same stubborn failures risks overfitting to them;** mitigated by the
    final sweep containing dozens of never-touched problems whose pass rate (≈65–75% fresh) matched
@@ -376,7 +385,52 @@ friction-free infrastructure.
 
 ---
 
-## 10. Reproduction
+## 10. Related work
+
+**RTL benchmarks.** VerilogEval [12, 13] and RTLLM [14] established simulation-based grading of generated
+RTL. CVDP [1] added multi-file agentic problems with a hidden harness. NotSoTiny [15] draws on Tiny
+Tapeout designs and refreshes its problems to limit contamination, and Build-A-Chip-Bench [16] extends
+hidden functional checking to a workload-to-GDS flow. We contribute no new benchmark; we audit one.
+
+**Agents on CVDP.** Yubeaton et al. [17] evaluate tool-using agents on CVDP's agentic subset and report
+at most 47.6% pass@1 across their agent configurations. Their dominant failure mode, a loop that completes
+with wrong Verilog, accounts for 50–96% of failures; the shared blind spot (§6.2) is a candidate
+explanation for part of it. Their numbers are not directly comparable with ours: the models differ, and
+although their percentages are consistent with 92 problems, they imply a hard tier of 25 where our split
+has 20. ACE-RTL [18] and HORIZON [19] report higher pass rates on other selections of CVDP problems, with the
+benchmark's own harness inside the agent's loop: as debugging feedback in the first and as the acceptance
+gate in the second. That setting measures
+repair against a known oracle. Ours withholds the oracle, which is what makes the self-verification gap
+visible.
+
+**Flawed benchmark problems.** RTL-BenchMT [20] uses agents to find and revise flawed cases in RTL
+benchmarks, including two CVDP categories, and reports about 10% ambiguous cases per benchmark. Moores Lab
+AI [21] excluded 6 of CVDP v1.1's 62 agentic verification problems because the hidden grader contradicted
+the problem's own prompt or specification. The cases in §7 are of the same kind, in the RTL-design
+categories.
+
+**Independent checking.** That an oracle is needed and often missing is the classic oracle problem in
+software testing [22]. Knight and Leveson [23] found that independently written versions of one program
+fail together far more often than independence predicts, and Ron et al. [24] report the same for 48
+agent-written versions, tracing many shared failures to hard or ambiguous parts of the specification. The
+shared blind spot is the single-agent extreme of that result: one reading of the spec produces both the
+design and its checker. ChipMATE [25] trains a Verilog agent and a reference-model agent to check each
+other without a golden oracle, and BEHAVE [26] has one agent write both design and behavior model but
+grades each against a hidden golden model. CorrectBench [27] validates generated testbenches from the
+specification alone. Huang et al. [28] find that LLMs struggle to self-correct reasoning without external
+feedback, which matches §6.3 and §6.5.
+
+**Test exploitation.** ImpossibleBench [29] measures how often agents pass tests that contradict the
+specification. Our oracle drift (§6.3, §6.4) is a related behavior aimed at the agent's own tests, and our
+leak gate (§4) addresses the case where the tests being exploited are the hidden ones.
+
+**Tool access.** MCP4EDA [30] exposes an open-source RTL-to-GDSII flow to LLMs over MCP. SiliconCrew uses
+the same protocol; this report is about how far the agent's verdicts can be trusted, not about the
+interface.
+
+---
+
+## 11. Reproduction
 
 ```bash
 docker pull ghcr.io/hdl/sim/osvb          # one-time; digest is pinned in regrade_docker.py
@@ -398,3 +452,69 @@ respective owners'; obtain and use them under their licenses.
 
 NVIDIA's CVDP team for the benchmark; the OpenROAD, Yosys/SymbiYosys, Icarus Verilog, Verilator, and
 cocotb communities for the tools this platform stands on.
+
+---
+
+## References
+
+Each entry was checked against its arXiv, DOI, or publisher page on 27 December 2026.
+
+[1] N. Pinckney, C. Deng, C.-T. Ho, Y.-D. Tsai, M. Liu, W. Zhou, B. Khailany, and H. Ren. "Comprehensive Verilog Design Problems: A Next-Generation Benchmark Dataset for Evaluating Large Language Models and Agents on RTL Design and Verification." arXiv:2506.14074, 2025.
+
+[2] NVIDIA. "CVDP Benchmark Dataset," v1.0.2, file `cvdp_v1.0.2_agentic_code_generation_no_commercial.jsonl`. https://huggingface.co/datasets/nvidia/cvdp-benchmark-dataset
+
+[3] "Model Context Protocol Specification." https://modelcontextprotocol.io/specification/2025-06-18
+
+[4] "Verilator." https://www.veripool.org/verilator/
+
+[5] "Icarus Verilog." https://steveicarus.github.io/iverilog/
+
+[6] "cocotb: Python verification framework." https://docs.cocotb.org/
+
+[7] YosysHQ. "SBY (SymbiYosys) Documentation." https://yosyshq.readthedocs.io/projects/sby/
+
+[8] C. Wolf and J. Glaser. "Yosys – A Free Verilog Synthesis Suite." In *Austrochip Workshop on Microelectronics*, pp. 47–52, 2013.
+
+[9] L. de Moura and N. Bjørner. "Z3: An Efficient SMT Solver." In *Tools and Algorithms for the Construction and Analysis of Systems (TACAS)*, pp. 337–340, 2008. doi:10.1007/978-3-540-78800-3_24
+
+[10] T. Ajayi, V. A. Chhabria, M. Fogaça, S. Hashemi, A. Hosny, A. B. Kahng, M. Kim, J. Lee, U. Mallappa, M. Neseem, G. Pradipta, S. Reda, M. Saligane, S. S. Sapatnekar, C. Sechen, M. Shalan, W. Swartz, L. Wang, Z. Wang, M. Woo, and B. Xu. "Toward an Open-Source Digital Flow: First Learnings from the OpenROAD Project." In *Proceedings of the 56th Annual Design Automation Conference (DAC)*, 2019. doi:10.1145/3316781.3326334
+
+[11] Google. "XLS: Accelerated HW Synthesis." https://google.github.io/xls/
+
+[12] M. Liu, N. Pinckney, B. Khailany, and H. Ren. "VerilogEval: Evaluating Large Language Models for Verilog Code Generation." ICCAD 2023 (invited). arXiv:2309.07544, 2023.
+
+[13] N. Pinckney, C. Batten, M. Liu, H. Ren, and B. Khailany. "Revisiting VerilogEval: A Year of Improvements in Large-Language Models for Hardware Code Generation." arXiv:2408.11053, 2024.
+
+[14] Y. Lu, S. Liu, Q. Zhang, and Z. Xie. "RTLLM: An Open-Source Benchmark for Design RTL Generation with Large Language Model." ASP-DAC 2024. arXiv:2308.05345, 2023.
+
+[15] R. M. Ghorab, E. Parisi, C. Gutierrez, M. Alberti-Binimelis, M. Moreto, D. Garcia-Gasulla, and G. Kestor. "NotSoTiny: A Large, Living Benchmark for RTL Code Generation." arXiv:2512.20823, 2025.
+
+[16] ChipAgents. "Introducing Build-A-Chip-Bench: From Workload Specification to GDS." Semiconductor Engineering, 28 October 2026. https://semiengineering.com/introducing-build-a-chip-bench-from-workload-specification-to-gds/
+
+[17] P. Yubeaton, S. Garg, and C. Hegde. "Exploring the Agentic Frontier of Verilog Code Generation." arXiv:2603.19347v3, 2026.
+
+[18] C. Deng, Z. Yu, G.-T. Liu, N. Pinckney, B. Khailany, and H. Ren. "ACE-RTL: When Agentic Context Evolution Meets RTL-Specialized LLMs." arXiv:2602.10218v2, 2026.
+
+[19] C. Yu, C. Deng, N. Pinckney, and B. Khailany. "Agentic Hardware Design as Repository-Level Code Evolution." arXiv:2606.28279, 2026.
+
+[20] J. Wang, S. Liu, H. Zhou, and Z. Xie. "RTL-BenchMT: Dynamic Maintenance of RTL Generation Benchmark Through Agent-Assisted Analysis and Revision." DAC 2026. arXiv:2605.15537, 2026.
+
+[21] S. Giri. "Moores Lab AI Achieves Industry Leading Performance on the CVDP (v1.1.0) Benchmark." Moores Lab AI blog, 8 October 2026. https://www.mooreslab.ai/blog-posts/cvdp-perf
+
+[22] E. T. Barr, M. Harman, P. McMinn, M. Shahbaz, and S. Yoo. "The Oracle Problem in Software Testing: A Survey." *IEEE Transactions on Software Engineering*, 41(5):507–525, 2015. doi:10.1109/TSE.2014.2372785
+
+[23] J. C. Knight and N. G. Leveson. "An Experimental Evaluation of the Assumption of Independence in Multiversion Programming." *IEEE Transactions on Software Engineering*, SE-12(1):96–109, 1986. doi:10.1109/TSE.1986.6312924
+
+[24] J. Ron, B. Baudry, and M. Monperrus. "N-Version Programming with Coding Agents." arXiv:2606.20158, 2026.
+
+[25] Z. Yu, Y. Lin, C. Zhou, Y. Zhang, K. Zhou, J. Cui, H. Ye, Z. Hu, Z. Pan, R. Wang, Y. Zhao, H. Zhang, J. Shang, J. Zhao, and Y. Ding. "ChipMATE: Multi-Agent Training via Reinforcement Learning for Enhanced RTL Generation." arXiv:2605.12857, 2026.
+
+[26] Y. Wu, B. Gokmen, S. Jinesh, L. McLane, A. Wattal, Q. Y. Huang, Z. Xu, and T. Tambe. "BEHAVE: Functional Behavior Modeling Enables Self-Improving Agents for Hardware Design and Verification." arXiv:2609.34785, 2026.
+
+[27] R. Qiu, G. L. Zhang, R. Drechsler, U. Schlichtmann, and B. Li. "CorrectBench: Automatic Testbench Generation with Functional Self-Correction using LLMs for HDL Design." arXiv:2411.08510, 2024.
+
+[28] J. Huang, X. Chen, S. Mishra, H. S. Zheng, A. W. Yu, X. Song, and D. Zhou. "Large Language Models Cannot Self-Correct Reasoning Yet." ICLR 2024. arXiv:2310.01798, 2023.
+
+[29] Z. Zhong, A. Raghunathan, and N. Carlini. "ImpossibleBench: Measuring LLMs' Propensity of Exploiting Test Cases." arXiv:2510.20270, 2025.
+
+[30] Y. Wang, W. Ye, Y. He, Y. Chen, G. Qu, and A. Li. "MCP4EDA: LLM-Powered Model Context Protocol RTL-to-GDSII Automation with Backend Aware Synthesis Optimization." arXiv:2507.19570, 2025.
