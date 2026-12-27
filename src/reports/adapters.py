@@ -17,6 +17,7 @@ from src.reports import inputs as inputs_mod
 from src.reports.model import (
     Artifact, Check, Finding, Findings, InputFile, Inputs, Metric, Result, Step,
 )
+from src.tools import layout_records
 
 _SYNTH_STATUS = {"completed": "passed", "failed": "failed", "running": "running", "queued": "running"}
 _STAGE_STATUS = {"completed": "passed", "failed": "failed", "running": "running",
@@ -233,6 +234,9 @@ def _synth_artifacts(workspace: str, run_dir: str, meta: Dict[str, Any]) -> List
     add("report", _find_artifact_file(run_dir, "orfs_reports", "synth_stat.txt"))
     for sta_id in list_sta_ids(run_dir):
         out.append(Artifact(role="run", label=sta_id, path=f"{os.path.basename(run_dir)}.{sta_id}"))
+    for kind in layout_records.KINDS:
+        for rec in layout_records.list_records(run_dir, kind):
+            out.append(Artifact(role="run", label=rec["id"].partition(".")[2], path=rec["id"]))
     return out
 
 
@@ -519,6 +523,58 @@ def sta_result(workspace: str, synth_run_id: str, sta_id: str) -> Optional[Resul
                 "stage": stage, "clock_period_ns": data.get("requested_period_ns")}.items() if v is not None}),
             checks=checks, metrics=metrics, findings=Findings.of(findings),
             artifacts=[Artifact(role="log", label="sta.log", path=log_rel)] if log_rel else [],
+        )
+    except Exception:
+        return None
+
+
+# ----------------------------------------------------------- DRC and LVS --
+
+_LAYOUT_STATUS = {"queued": "running", "running": "running", "error": "error"}
+# What a person opens to see why, per kind: (file, label).
+_LAYOUT_FILES = {"drc": ("drc.log",), "lvs": ("compare.rpt", "lvs.log", "extract.log")}
+
+
+def _layout_findings(rec: Dict[str, Any]) -> List[Finding]:
+    out: List[Finding] = []
+    for r in rec.get("rules") or []:
+        at = ", ".join("(%g, %g)" % tuple(p[:2]) for p in (r.get("places_um") or [])[:3])
+        out.append(Finding(severity="error", message=f"{r['rule']}: {r['count']}" + (f", first at {at} um" if at else "")))
+    for label, key in (("nets that differ, in the layout", "layout_nets"), ("nets that differ, in the netlist", "netlist_nets"),
+                       ("cells that differ, in the layout", "layout_devices"),
+                       ("cells that differ, in the netlist", "netlist_devices")):
+        if rec.get(key):
+            out.append(Finding(severity="error", message=f"{label}: " + ", ".join(rec[key][:10])))
+    for x in rec.get("library") or []:
+        out.append(Finding(severity="info", message=(
+            f"{x['rule']}: {x['count']} inside {x['cell']}, set aside (the untouched library cell has it too)")))
+    out += [Finding(severity="info", message=n) for n in rec.get("normalised") or []]
+    out += [Finding(severity="warning", message=w) for w in rec.get("warnings") or []]
+    return out
+
+
+def layout_check_result(workspace: str, rec: Dict[str, Any]) -> Optional[Result]:
+    """One DRC or LVS record (src/tools/layout_records.py)."""
+    try:
+        run_id, kind, name = layout_records.split_id(rec["id"])
+        status = _LAYOUT_STATUS.get(rec["status"]) or ("passed" if rec["verdict"] == "pass" else "failed")
+        summary = layout_records.summary(rec)
+        source = _LAYOUT_FILES[kind][0]
+        directory = os.path.join(workspace, "synth_runs", run_id, kind, name)
+        files = [(f, _rel(workspace, os.path.join(directory, f))) for f in _LAYOUT_FILES[kind]
+                 if os.path.isfile(os.path.join(directory, f))]
+        return Result(
+            id=rec["id"], kind=kind, tool=f"run_{kind}", plugin="layout-checks", status=status,
+            started_at=rec.get("started_at") or rec.get("created_at"), finished_at=rec.get("finished_at"),
+            elapsed_sec=_num(rec.get("elapsed_sec")), parent_id=run_id,
+            note=summary if status == "error" else None,
+            # Empty, not absent: it read only its synthesis run's results, so
+            # it is as fresh as that run.
+            inputs=Inputs(top=rec.get("top"), files=[], params={"platform": rec.get("platform")}),
+            checks=[Check(id=kind, label=layout_records.LABELS[kind], verdict=rec["verdict"],
+                          detail=summary, source=source)] if status in ("passed", "failed") else [],
+            findings=Findings.of(_layout_findings(rec)),
+            artifacts=[Artifact(role="log", label=f, path=rel) for f, rel in files if rel],
         )
     except Exception:
         return None

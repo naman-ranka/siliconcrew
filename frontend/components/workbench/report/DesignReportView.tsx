@@ -315,7 +315,7 @@ export function DesignReportView({
               <span className="inline-block w-3 text-center font-mono" aria-label="not run">○</span>
               <span className="flex min-w-0 flex-wrap gap-x-3">
                 <span className="w-[8.5rem] shrink-0">{c.label}</span>
-                <span>not run</span>
+                <span>not run{c.reason ? ` · ${c.reason}` : ""}</span>
               </span>
             </div>
           ))}

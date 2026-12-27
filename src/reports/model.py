@@ -34,7 +34,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,79}$")
 # emits. A command plugin's checks live under ``plugin.<plugin name>.<id>``,
 # a namespace no core id uses, and no user plugin may take one of these names.
 CORE_CHECK_ROOTS = frozenset({
-    "lint", "syntax", "sim", "timing", "signoff", "equiv", "constraints", "drc",
+    "lint", "syntax", "sim", "timing", "signoff", "equiv", "constraints", "drc", "lvs",
     "sby", "formal", "cocotb", "xls", "plugin",
 })
 PLUGIN_CHECK_PREFIX = "plugin."

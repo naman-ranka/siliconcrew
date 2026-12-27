@@ -393,6 +393,7 @@ BENIGN: Dict[str, str] = {
     "get_synthesis_report": "deliberately fake name in a frontend test — asserts an UNREGISTERED tool falls to 'other'. The get_synthesis_* prefix heuristic it once guarded is gone; synthesis membership is now totality-tested against the backend category.",
     "rm_rf": "deliberately unknown tool in the /invoke 404 test (test_workbench_v2_api.py)",
     "synthesis_run": "SYSTEM pseudo-tool on run-completion events (attempt_logger), never a registry tool",
+    "layout_check": "SYSTEM pseudo-tool on the event a finished DRC or LVS leaves (layout_records), never a registry tool",
     "configure_tool_filter": "docs/TOOL_DESIGN_DECISIONS.md records it as REMOVED — deliberate history",
     "run_isolated_simulation": "the simulation tool's former name as it appears in RECORDED attempt_events.jsonl (examples/*); bench calibration reads those historical logs",
 }

@@ -186,6 +186,12 @@ const reportArtifact: ArtifactResolver = (args, resultText) => {
   return runId ? `report:${runId}` : null;
 };
 
+/** A DRC or LVS has its own report, under the synthesis run it checked. */
+const layoutCheckArtifact: ArtifactResolver = (_args, resultText) => {
+  const id = /\bsynth_\d+\.(?:drc|lvs)_\d+\b/.exec(resultText ?? "")?.[0];
+  return id ? `report:${id}` : null;
+};
+
 export const TOOL_ARTIFACT_RESOLVERS: Readonly<Record<string, ArtifactResolver>> = {
   write_file: mutationArtifact,
 
@@ -207,6 +213,8 @@ export const TOOL_ARTIFACT_RESOLVERS: Readonly<Record<string, ArtifactResolver>>
   retry_pd: reportArtifact,
   get_synthesis_metrics: reportArtifact,
   read_stage_report: reportArtifact,
+  run_drc: layoutCheckArtifact,
+  run_lvs: layoutCheckArtifact,
 
   get_design_report: () => "report",
   get_run_report: (args) => {

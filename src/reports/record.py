@@ -91,8 +91,8 @@ def emit_record(workspace: str, result: Result) -> Optional[str]:
 # Kinds and ids that only a run directory may speak for. An event-backed
 # record claiming one is refused on read: the run dir is the database
 # (invariant 5), and the event log is not where a sim/synth/STA verdict lives.
-_RUN_DIR_KINDS = frozenset({"synth", "sim", "sta"})
-_RUN_DIR_ID = re.compile(r"^(?:synth_\d+|sim_\d+|.*\.sta_\d+)$")
+_RUN_DIR_KINDS = frozenset({"synth", "sim", "sta", "drc", "lvs"})
+_RUN_DIR_ID = re.compile(r"^(?:synth_\d+|sim_\d+|.*\.(?:sta|drc|lvs)_\d+)$")
 
 
 def _clamp(value: Optional[str], ceiling: Optional[str]) -> Optional[str]:
@@ -109,7 +109,7 @@ def _clamp(value: Optional[str], ceiling: Optional[str]) -> Optional[str]:
 def read_records(workspace: str) -> List[Result]:
     """Every event-backed record in the workspace, oldest first. A line that
     no longer validates is skipped, never raised. A record that claims to be a
-    synthesis, simulation or STA run is refused (those come from their run
+    synthesis, simulation, STA, DRC or LVS run is refused (those come from their run
     directories only), and its timestamps are clamped to the event's own."""
     out: List[Result] = []
     try:

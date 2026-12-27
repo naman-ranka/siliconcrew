@@ -257,6 +257,8 @@ needs before any session exists.
 - `cancel_synthesis` - stop a queued or running run (a running one needs local Docker; on hosted, a queued run can be cancelled while the instance that queued it answers)
 - `retry_pd` / `compare_pd_runs` - retry with ORFS overrides, then diff parent vs child
 - `run_sta` - OpenSTA on a finished run in seconds: signed setup/hold slack, min period, top paths, and what-if clock periods without re-running place and route
+- `run_drc` - Magic design rule check of a finished layout (sky130hd, gf180; local Docker). A long one goes on in the background: poll its id with `get_synthesis_status`
+- `run_lvs` - Layout versus netlist with Magic and Netgen, down to transistors (same platforms, standard cells only)
 - `search_logs_tool` - Search synthesis logs
 
 ### Reporting (1 tool)

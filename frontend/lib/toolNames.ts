@@ -46,6 +46,8 @@ export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   // Notes live in report_notes.jsonl in the workspace.
   "remove_report_note",
   "retry_pd",
+  "run_drc",
+  "run_lvs",
   "run_simulation",
   "run_python_analysis",
   "run_sta",
@@ -68,6 +70,9 @@ export const RUN_DIR_PREFIX: Readonly<Record<string, string>> = {
   [TOOL.retryPd]: "synth_runs",
   // writes its record under synth_runs/<run>/sta/
   run_sta: "synth_runs",
+  // write their records under synth_runs/<run>/drc/ and /lvs/
+  run_drc: "synth_runs",
+  run_lvs: "synth_runs",
   // writes the run's ending into its run_meta.json
   cancel_synthesis: "synth_runs",
 };

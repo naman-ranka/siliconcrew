@@ -72,7 +72,7 @@ def design_report_text(rep: Dict[str, Any], full_notes: bool = False) -> str:
         for n in row.get("earlier") or []:
             stale_reasons.append(f"earlier, not the newest synthesis run — {n}")
     for nr in rep.get("not_run") or []:
-        table.append([" -- ", nr["id"], "not run", "", ""])
+        table.append([" -- ", nr["id"], "not run" + (f" ({nr['reason']})" if nr.get("reason") else ""), "", ""])
     lines += _table(table) or ["(nothing has run yet)"]
     if stale_reasons:
         lines.append("")
