@@ -3,6 +3,13 @@
 **Model:** claude-sonnet-5 · **Prompt:** lean benchmark prompt (golden-model-first, cocotb + SymbiYosys verification, no architect prompt, RTL-simulation only) · **Date:** 2026-07-03
 **Result: 60 / 92 clean PASS (65%)** — every run container-graded and leak-gated; 0 contaminated passes counted.
 
+> **Corrections (2026-12-27); the text below is left as written in July.** (1) `swizzler_0005` is not
+> unsolvable: `8'hA5` is a parameter default printed in the problem's prompt, and the problem passed a
+> leak-clean run on 2026-06-10. (2) §5 counts `event_storing_0001` as a false positive, but the re-run
+> addendum shows it was a grading error. Corrected: 57 true and 28 false among 85 self-reported passes
+> (67% precision), and 10/19 (53%) wrong on hard problems, not 11/19 (58%). `WHITEPAPER.md` uses the
+> corrected figures.
+
 > This is a standalone final-results report. The chronological engineering log lives in `ITERATION_LOG.md`. The exact runs behind every number are frozen in `bench-orchestrator/final_runs/` (92 canonical dirs + `FINAL_MANIFEST.json`), so every figure here is traceable to a specific run directory.
 
 ---

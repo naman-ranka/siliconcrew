@@ -34,10 +34,10 @@ grader calibration added in `cvdp-pipeline/bench.py`. **Nothing here has been fi
 
 ## Not drafted, on purpose
 
-- **`swizzler_0005`.** `CVDP_FINAL_RESULTS.md` and the whitepaper call it unsolvable (a secret `0xA5`
-  and undocumented supervisor behaviour), but `ITERATION_LOG.md` (2026-06-10, "DIAGNOSTIC RUN —
-  CONCLUSION") records a leak-clean **PASS** on it. Until that conflict is resolved, do not file it,
-  and the whitepaper's "at least two problems are provably unsolvable" claim should be re-checked.
+- **`swizzler_0005`.** Not a defect; do not file. `CVDP_FINAL_RESULTS.md` called it unsolvable because of a
+  secret `0xA5`, but that value is the `EXPECTED_CHECKSUM` default printed in the problem's prompt
+  (checked against dataset v1.0.2 on 2026-12-27), and `ITERATION_LOG.md` (2026-06-10) records a leak-clean
+  PASS.
 - **`event_storing_0001`** ("possible patch-apply artifact"): it was our grading bug (dataset-path
   redaction), fixed and re-graded to PASS. Not a CVDP defect.
 - **Golden solutions that fail in the reference image.** NVIDIA's own v1.1.0 migration commit
