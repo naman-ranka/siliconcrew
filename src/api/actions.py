@@ -379,6 +379,8 @@ def _synth_to_run(workspace: str, item: Dict[str, Any]) -> Dict[str, Any]:
         # and one-line cause without opening logs. Absent → null.
         "currentStage": item.get("current_stage"),
         "checkNotes": item.get("check_notes"),
+        # Stopped by request: "failed" is about the run, not the design.
+        "cancelled": bool(item.get("cancelled")),
     }
 
 

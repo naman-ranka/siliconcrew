@@ -235,6 +235,10 @@ describe("Home — fact cells", () => {
     expect(cell.text).toBe("unknown");
     expect(cell.extra).toBe("open to check");
   });
+  it("a cancelled run is not shown as a failure", () => {
+    const cell = synthCell({ ...base, lastSynth: { ...base.lastSynth!, status: "failed", cancelled: true } })!;
+    expect(cell).toMatchObject({ tone: "none", text: "cancelled" });
+  });
   it("negative slack is flagged", () => {
     const cell = synthCell({ ...base, lastSynth: { ...base.lastSynth!, worstSlackNs: -0.31 } })!;
     expect(cell.text).toBe("-0.31 ns");

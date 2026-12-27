@@ -195,9 +195,33 @@ def test_native_without_the_flow_says_so(tmp_path, monkeypatch):
     run_dir = _make_run(tmp_path)
     monkeypatch.setattr(rs, "get_tool_engine", lambda: NativeToolEngine())
     monkeypatch.setenv("ORFS_FLOW_HOME", str(tmp_path / "no_flow_here"))
+    _orfs_engine(monkeypatch, "cloud_job")
     res = rs.run_sta(str(run_dir), platform="sky130hd")
     assert res["status"] == "error"
     assert "not installed on this server" in res["message"]
+
+
+def _orfs_engine(monkeypatch, value):
+    import dataclasses
+
+    from src.platform_engines import settings as st
+
+    patched = dataclasses.replace(st.get_settings(), orfs_engine=value)
+    monkeypatch.setattr(st, "get_settings", lambda: patched)
+
+
+def test_native_sim_with_docker_synthesis_times_in_the_orfs_image(tmp_path, monkeypatch):
+    """SIM_ENGINE=native is about simulators; the flow is still in the image."""
+    run_dir = _make_run(tmp_path)
+    docker = _Recorder(stdout=_CANNED)
+    monkeypatch.setattr(rs, "get_tool_engine", lambda: NativeToolEngine())
+    monkeypatch.setattr(rs, "DockerToolEngine", lambda: docker)
+    monkeypatch.setattr(rs, "local_image_exists", lambda image: True)
+    monkeypatch.setenv("ORFS_FLOW_HOME", str(tmp_path / "no_flow_here"))
+    _orfs_engine(monkeypatch, "local_docker")
+    res = rs.run_sta(str(run_dir), platform="sky130hd", image="img")
+    assert res["status"] == "ok", res
+    assert len(docker.calls) == 1 and "/workspace/" in docker.calls[0]["command"]
 
 
 def test_output_without_markers_is_an_error_not_a_zero(tmp_path, monkeypatch):

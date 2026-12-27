@@ -29,9 +29,10 @@ failure in this work, and it is silent: a green run and a wrong chip.
   (a UART RX that drops 15 of 16 back-to-back frames passes a test like that).
   Drive at least one zero-idle-cycle burst, plus mid-operation reset, empty/full
   and arithmetic overflow/boundary cases.
-- **Timeouts / hangs.** Non-termination is a failure, never an inconclusive
-  result. Suspect a combinational loop or broken handshake before raising
-  `timeout_sec`.
+- **Timeouts / hangs.** A run stopped at its time limit is never a pass. Read
+  the output it left: if it was still advancing, the test is slow, so raise
+  `timeout_sec` or run fewer cycles; if not, suspect a combinational loop or
+  broken handshake.
 - **Empty assertions.** A pass marker printed with no real assertions or error
   counter only proves the design compiled.
 

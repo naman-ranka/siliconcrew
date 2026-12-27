@@ -216,11 +216,19 @@ def run_docker_command(command, image="openroad/orfs:latest", cwd="/OpenROAD-flo
         # supplied, hard-kill the container too.
         if name:
             subprocess.run(["docker", "kill", name], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if proc: proc.kill()
+        # What the run printed before it was stopped is the only clue to whether
+        # it was slow or stuck, so keep it.
+        stdout, stderr = "", ""
+        if proc:
+            proc.kill()
+            try:
+                stdout, stderr = proc.communicate(timeout=10)
+            except (subprocess.SubprocessError, OSError, ValueError):
+                pass
         return {
             "success": False,
-            "stdout": "",
-            "stderr": "Error: Docker command timed out.",
+            "stdout": stdout or "",
+            "stderr": ((stderr or "").rstrip() + "\nError: Docker command timed out.").lstrip(),
             "command": " ".join(docker_cmd),
             "timed_out": True,
         }

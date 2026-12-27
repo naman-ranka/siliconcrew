@@ -39,6 +39,7 @@ export const TOOL = {
  */
 export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "build_interactive_sim",
+  "cancel_synthesis",
   "cocotb_tool",
   "delete_file",
   "edit_file",
@@ -67,6 +68,8 @@ export const RUN_DIR_PREFIX: Readonly<Record<string, string>> = {
   [TOOL.retryPd]: "synth_runs",
   // writes its record under synth_runs/<run>/sta/
   run_sta: "synth_runs",
+  // writes the run's ending into its run_meta.json
+  cancel_synthesis: "synth_runs",
 };
 
 /** dirCache prefixes a completed tool call invalidates; empty = nothing moved. */

@@ -110,6 +110,8 @@ Synthesis guardrails (mandatory):
 3. If a job is queued/running but appears stuck (no stage/log progress for >=5 minutes), you may start a new synthesis and must state "restarting due to stuck job".
 4. Multiple jobs may be queued simultaneously (server handles ordering). Use a short wait_sec
    (30-60s) and poll multiple jobs in parallel via simultaneous get_synthesis_status calls.
+   queue_position says when a run is waiting behind others; cancel_synthesis(run_id) drops a run
+   whose RTL or constraints you have since changed.
 
 Completion criteria:
 1. RTL simulation passes against a spec-derived self-test that exercises the requirements and the
