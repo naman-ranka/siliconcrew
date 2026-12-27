@@ -1951,6 +1951,22 @@ def _run_orfs(
     )
 
 
+# gf180's stock power grid breaks its own metal spacing rule: it cuts each
+# strap-to-rail via stack into 0.52 um Metal3 pads every 0.56 um (one track),
+# 0.04 um apart where the rule is 0.28 (M3.2a). Two tracks is the closest pitch
+# that is legal. This reads the platform's own file and changes only that
+# number, so it does nothing once ORFS ships a fixed one.
+GF180_PDN_FILENAME = "gf180_pdn.tcl"
+_GF180_PDN_TCL = """\
+# Written by Silicon Crew: the stock gf180 power grid, with Metal3 via pads two
+# tracks apart instead of one (0.04 um gaps break the 0.28 um rule, M3.2a).
+set sc_file [open $::env(PLATFORM_DIR)/openROAD/pdn/pdn_grid_strategy_$::env(TRACK_OPTION)_6M.cfg]
+set sc_grid [read $sc_file]
+close $sc_file
+eval [string map {"-split_cuts {Metal3 0.56}" "-split_cuts {Metal3 1.12}"} $sc_grid]
+"""
+
+
 def _write_orfs_config(
     run_dir: str,
     top_module: str,
@@ -1987,6 +2003,10 @@ def _write_orfs_config(
         # run_meta.json (retry), which lives in the user-writable workspace.
         _check_orfs_override(str(key), value)
         lines.append(f"export {key} = {value}")
+    if platform == "gf180":
+        with open(os.path.join(run_dir, GF180_PDN_FILENAME), "w", encoding="utf-8") as f:
+            f.write(_GF180_PDN_TCL)
+        lines.append(f"export PDN_TCL = /workspace/{GF180_PDN_FILENAME}")
     if _restage_pin_constraints(run_dir):
         # After the overrides, which can never name IO_CONSTRAINTS anyway.
         lines.append(f"export IO_CONSTRAINTS = {pin_constraints.PIN_CONSTRAINTS_CONTAINER_PATH}")
